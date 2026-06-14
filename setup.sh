@@ -330,7 +330,7 @@ PACKAGES=(
     python3-pam
 )
 [[ "$MOD_FAIL2BAN" == "true" ]] && PACKAGES+=(fail2ban)
-[[ "$MOD_NGINX" == "true" ]] && PACKAGES+=(certbot python3-certbot-nginx)
+[[ "$MOD_NGINX" == "true" ]] && PACKAGES+=(certbot python3-certbot-nginx python3-certbot-dns-cloudflare)
 [[ "$MOD_WIREGUARD" == "true" ]] && PACKAGES+=(wireguard wireguard-tools)
 
 for pkg in "${PACKAGES[@]}"; do
@@ -659,7 +659,7 @@ if [[ "$MOD_NGINX" == "true" ]]; then
         info "$(L ssl_skip_domain)"
         detail "$(L ssl_hint)"
     else
-        if certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos --register-unsafely-without-email >> /tmp/floppyops-lite-setup.log 2>&1; then
+        if /usr/bin/certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos --register-unsafely-without-email >> /tmp/floppyops-lite-setup.log 2>&1; then
             ok "SSL-Zertifikat fuer $DOMAIN aktiviert"
         else
             warn "SSL fehlgeschlagen — Domain muss auf diesen Server zeigen"
@@ -694,6 +694,16 @@ RLEOF
     # Certbot timer
     systemctl enable certbot.timer >> /tmp/floppyops-lite-setup.log 2>&1 || true
     systemctl start certbot.timer >> /tmp/floppyops-lite-setup.log 2>&1 || true
+
+    # Globaler Deploy-Hook: nach JEDER Erneuerung (Timer, CLI, Panel) nginx neu
+    # laden. certbot lädt sonst nur bei installer=nginx neu — DNS-01/dns-cloudflare-
+    # Zerts (certonly, kein Installer) würden sonst nach Auto-Renew nicht ausgeliefert.
+    install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
+    cat > /etc/letsencrypt/renewal-hooks/deploy/00-reload-nginx.sh <<'HOOK'
+#!/bin/sh
+systemctl reload nginx 2>/dev/null || true
+HOOK
+    chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/00-reload-nginx.sh
     ok "$(L certbot_renew)"
 else
     info "$(L nginx_label) — $(L skipped)"
@@ -745,10 +755,11 @@ ok "$(L nginx_reloaded)"
 step "$(L step_sudoers)"
 
 # sudoers aus gemeinsamer Quelle erzeugen (identisch zu update.sh, keine Drift).
+# install_sudoers_file() schreibt atomar: tmp → visudo-Gate → install 0440 root:root.
+# So bleibt bei einer ungültigen Generierung die bestehende Datei unangetastet,
+# statt eine kaputte/halbe Datei in /etc/sudoers.d/ zu hinterlassen.
 source "$SCRIPT_DIR/helpers/sudoers-rules.sh"
-emit_sudoers_rules > /etc/sudoers.d/server-admin
-chmod 440 /etc/sudoers.d/server-admin
-visudo -cf /etc/sudoers.d/server-admin >/dev/null || die "Sudoers-Regeln fehlerhaft"
+install_sudoers_file || die "Sudoers-Regeln fehlerhaft"
 ok "$(L sudoers_created)"
 
 # ══════════════════════════════════════════════════════════

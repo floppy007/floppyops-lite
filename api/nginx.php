@@ -136,7 +136,207 @@ function nginxEnsureNatBridgeRules(string $content, string $bridge, string $subn
     return ['ok' => true, 'content' => $updated];
 }
 
+/**
+ * Baut die nginx-Site-Config für einen Reverse-Proxy.
+ *
+ * Unterstützt Haupt-Domains (proxyen aufs Backend) und Alias-Domains
+ * (301-Redirect auf die Hauptdomain). Aliase werden ins Zertifikat
+ * aufgenommen, damit auch https://alias ohne Warnung umleitet.
+ *
+ * @param array $o domains[], aliases[], target, ws, forceSsl, maxUpload (int|-1),
+ *                 timeout, ssl (Zert vorhanden → 443-Blöcke), stage (Acquisition:
+ *                 alle Namen auf :80 proxyen, damit HTTP-01 validieren kann),
+ *                 mainDomain (Lineage-/Live-Pfad-Name)
+ */
+function nginxBuildSiteConfig(array $o): string {
+    // Duplikate raus + Aliase, die schon Haupt-Domains sind, entfernen — sonst
+    // doppelte/kollidierende server_name-Einträge in der generierten Config.
+    $domains   = array_values(array_unique($o['domains']));
+    $aliases   = array_values(array_diff(array_unique($o['aliases'] ?? []), $domains));
+    $target    = $o['target'];
+    $ws        = !empty($o['ws']);
+    $forceSsl  = !empty($o['forceSsl']);
+    $maxUpload = array_key_exists('maxUpload', $o) ? $o['maxUpload'] : -1;
+    $timeout   = (int)($o['timeout'] ?? 0);
+    $ssl       = !empty($o['ssl']);
+    $stage     = !empty($o['stage']);
+    $main      = $o['mainDomain'] ?? $domains[0];
+
+    $serverNames = implode(' ', $domains);
+    $aliasNames  = implode(' ', $aliases);
+
+    // options-ssl-nginx.conf existiert nur, wenn certbot-nginx je lief; bei reinen
+    // DNS-01-Hosts fehlt sie → dann sichere Inline-Defaults statt include.
+    $sslOpts = is_file('/etc/letsencrypt/options-ssl-nginx.conf')
+        ? "    include /etc/letsencrypt/options-ssl-nginx.conf;\n"
+        : "    ssl_protocols TLSv1.2 TLSv1.3;\n    ssl_prefer_server_ciphers off;\n";
+    $sslLines = "    ssl_certificate /etc/letsencrypt/live/$main/fullchain.pem;\n"
+              . "    ssl_certificate_key /etc/letsencrypt/live/$main/privkey.pem;\n"
+              . $sslOpts;
+
+    $bodySize = '';
+    if (is_int($maxUpload) && $maxUpload > 0) $bodySize = "    client_max_body_size {$maxUpload}m;\n";
+    elseif ($maxUpload === 0)                 $bodySize = "    client_max_body_size 0;\n";
+
+    $proxy  = "    location / {\n";
+    $proxy .= "        proxy_pass $target;\n";
+    $proxy .= "        proxy_set_header Host \$host;\n";
+    $proxy .= "        proxy_set_header X-Real-IP \$remote_addr;\n";
+    $proxy .= "        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;\n";
+    $proxy .= "        proxy_set_header X-Forwarded-Proto \$scheme;\n";
+    if ($ws) {
+        $proxy .= "        proxy_http_version 1.1;\n";
+        $proxy .= "        proxy_set_header Upgrade \$http_upgrade;\n";
+        $proxy .= "        proxy_set_header Connection \"upgrade\";\n";
+    }
+    if ($timeout > 0) {
+        $proxy .= "        proxy_connect_timeout {$timeout}s;\n";
+        $proxy .= "        proxy_send_timeout {$timeout}s;\n";
+        $proxy .= "        proxy_read_timeout {$timeout}s;\n";
+    }
+    $proxy .= "    }\n";
+
+    // Acquisition-Staging: alle Namen (Haupt + Alias) auf :80 proxyen, damit certbot
+    // die HTTP-01-Challenge für jeden Namen ausliefern kann. Nur temporär.
+    if ($stage) {
+        $allNames = trim($serverNames . ' ' . $aliasNames);
+        return "server {\n    listen 80;\n    listen [::]:80;\n    server_name $allNames;\n\n$bodySize$proxy}\n";
+    }
+
+    if ($ssl) {
+        $conf = '';
+        if ($forceSsl) {
+            $conf .= "server {\n    listen 80;\n    listen [::]:80;\n    server_name $serverNames;\n    return 301 https://\$host\$request_uri;\n}\n\n";
+        } else {
+            $conf .= "server {\n    listen 80;\n    listen [::]:80;\n    server_name $serverNames;\n\n$bodySize$proxy}\n\n";
+        }
+        $conf .= "server {\n    listen 443 ssl;\n    listen [::]:443 ssl;\n    http2 on;\n    server_name $serverNames;\n\n$sslLines\n$bodySize$proxy}\n";
+        if (!empty($aliases)) {
+            // Alias → 301 auf Hauptdomain, http UND https (Zert deckt Aliase ab).
+            $conf .= "\nserver {\n    listen 80;\n    listen [::]:80;\n    listen 443 ssl;\n    listen [::]:443 ssl;\n    http2 on;\n    server_name $aliasNames;\n\n$sslLines\n    return 301 https://$main\$request_uri;\n}\n";
+        }
+        return $conf;
+    }
+
+    // Reines HTTP (kein Zert): Haupt proxyen, Aliase per 301 auf http://Haupt.
+    $conf = "server {\n    listen 80;\n    listen [::]:80;\n    server_name $serverNames;\n\n$bodySize$proxy}\n";
+    if (!empty($aliases)) {
+        $conf .= "\nserver {\n    listen 80;\n    listen [::]:80;\n    server_name $aliasNames;\n    return 301 http://$main\$request_uri;\n}\n";
+    }
+    return $conf;
+}
+
+/**
+ * Holt ein Zertifikat via certbot certonly (HTTP-01 über nginx-Plugin ODER
+ * DNS-01 über Cloudflare). Liefert [ok, output].
+ *
+ * @param string   $mainDomain  Lineage-Name (--cert-name) und Live-Pfad
+ * @param string[] $certDomains alle abzudeckenden Domains (Haupt + Alias)
+ * @param string   $method      'dns' | 'nginx'
+ * @param string   $credFile    Pfad zur CF-Credentials-Datei (nur bei dns)
+ */
+/** Liest die SAN-Liste einer Lineage via `certbot certificates` (www-data-tauglich). */
+function nginxCertSans(string $mainDomain): array {
+    $cl = []; exec('LC_ALL=C sudo /usr/bin/certbot certificates --cert-name ' . escapeshellarg($mainDomain) . ' 2>/dev/null', $cl);
+    foreach ($cl as $line) {
+        if (preg_match('/^\s*Domains:\s*(.+)$/', $line, $m)) return preg_split('/\s+/', trim($m[1]));
+    }
+    return [];
+}
+
+/**
+ * Deckt die SAN-Liste alle benötigten Domains ab? Wildcard-SANs (*.example.com)
+ * decken genau eine Subdomain-Ebene ab (a.example.com, nicht a.b.example.com).
+ */
+function nginxCertCovers(array $sans, array $need): bool {
+    foreach ($need as $d) {
+        $hit = false;
+        foreach ($sans as $s) {
+            if ($s === $d) { $hit = true; break; }
+            if (str_starts_with($s, '*.')) {
+                $suffix = substr($s, 1); // ".example.com"
+                if (str_ends_with($d, $suffix)) {
+                    $head = substr($d, 0, -strlen($suffix));
+                    if ($head !== '' && strpos($head, '.') === false) { $hit = true; break; }
+                }
+            }
+        }
+        if (!$hit) return false;
+    }
+    return true;
+}
+
+function nginxAcquireCert(string $mainDomain, array $certDomains, string $method, string $credFile = '', bool $force = false): array {
+    $dArgs = implode(' ', array_map(fn($d) => '-d ' . escapeshellarg($d), $certDomains));
+    $name  = escapeshellarg($mainDomain);
+    // --force-renewal erzwingt Neuausstellung (und schreibt dabei den aktuellen
+    // Credentials-Pfad in die Renewal-Config — wichtig beim Token-Wechsel). Sonst
+    // --keep-until-expiring: kein unnötiges Reissue, wenn das Zert schon passt.
+    $renewFlag = $force ? ' --force-renewal' : ' --keep-until-expiring';
+    if ($method === 'dns') {
+        // DNS-Plugin sicherstellen (auf frischen Hosts nicht vorinstalliert).
+        $pl = shell_exec('LC_ALL=C sudo /usr/bin/certbot plugins 2>&1') ?? '';
+        if (strpos($pl, 'dns-cloudflare') === false) {
+            shell_exec('sudo /usr/bin/apt-get install -y python3-certbot-dns-cloudflare 2>&1');
+            $pl = shell_exec('LC_ALL=C sudo /usr/bin/certbot plugins 2>&1') ?? '';
+            if (strpos($pl, 'dns-cloudflare') === false) {
+                return ['ok' => false, 'output' => "Cloudflare-DNS-Plugin (python3-certbot-dns-cloudflare) ist nicht installiert und konnte nicht installiert werden.\n" . trim($pl)];
+            }
+        }
+        $cmd = "timeout 180 sudo /usr/bin/certbot certonly --dns-cloudflare"
+             . " --dns-cloudflare-credentials " . escapeshellarg($credFile)
+             . " --dns-cloudflare-propagation-seconds 30"
+             . " --cert-name $name $dArgs --non-interactive --agree-tos"
+             . " --register-unsafely-without-email" . $renewFlag;
+    } else {
+        $cmd = "timeout 180 sudo /usr/bin/certbot certonly --nginx"
+             . " --cert-name $name $dArgs --non-interactive --agree-tos"
+             . " --register-unsafely-without-email" . $renewFlag;
+    }
+    // LC_ALL=C → stabile, locale-unabhängige certbot-Ausgabe (sonst greift die
+    // Phrasen-Erkennung auf nicht-englischen Hosts nicht).
+    $lines = []; $rc = 1;
+    exec("LC_ALL=C " . $cmd . " 2>&1", $lines, $rc);
+    $out = implode("\n", $lines);
+
+    // Erfolg primär über Exit-Code UND tatsächliche Abdeckung des Zerts (Wahrheit),
+    // nicht über (locale-/versionsabhängige) Ausgabe-Phrasen. Fängt auch den
+    // --keep-until-expiring-No-Op ab (rc=0, aber Zert deckt neue Aliase nicht).
+    $evalOk = function (int $rc, string $main, array $need): bool {
+        if ($rc !== 0) return false;
+        $sans = nginxCertSans($main);
+        if (!empty($sans)) return nginxCertCovers($sans, $need);
+        return true; // SAN-Liste nicht lesbar → rc=0 als bestes Signal akzeptieren
+    };
+    $ok = $evalOk($rc, $mainDomain, $certDomains);
+
+    // rc=0 aber Abdeckung unvollständig (z.B. neuer Alias auf bestehende Lineage,
+    // certbot machte nur einen No-Op) → einmalig per Force neu ausstellen.
+    if (!$ok && $rc === 0 && !$force) {
+        $cmd2 = str_replace(' --keep-until-expiring', ' --force-renewal', $cmd);
+        $lines = []; $rc = 1;
+        exec("LC_ALL=C " . $cmd2 . " 2>&1", $lines, $rc);
+        $out = implode("\n", $lines);
+        $ok = $evalOk($rc, $mainDomain, $certDomains);
+    }
+    return ['ok' => $ok, 'output' => $out];
+}
+
 function handleNginxAPI(string $action): bool {
+    // Concurrency-Guard: mutierende nginx/SSL-Aktionen serialisieren. Zwei parallele
+    // (oder doppelt abgeschickte) Requests würden sonst Config-Writes, nginx -t/Reload
+    // und certbot gegeneinander laufen lassen (kaputte Config, Rollback-Clobber,
+    // Rate-Limit-Burn). $lockFp bleibt bis Funktionsende offen → Lock so lange gehalten.
+    $lockFp = null;
+    $mutating = ['nginx-add', 'nginx-update', 'nginx-save', 'nginx-delete', 'nginx-renew', 'ssl-fix-ipv6only', 'nginx-fix'];
+    if (in_array($action, $mutating, true) && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+        $lockFp = @fopen('/tmp/floppyops-nginx.lock', 'c');
+        if ($lockFp && !flock($lockFp, LOCK_EX | LOCK_NB)) {
+            echo json_encode(['ok' => false, 'error' => 'Eine andere nginx/SSL-Operation läuft gerade — bitte einen Moment warten und erneut versuchen.']);
+            return true;
+        }
+    }
+
     $iptables = findExecutable(['/usr/sbin/iptables', '/sbin/iptables']);
 
     // GET: System-Checks (IP-Forwarding, NAT, Bridges, Nginx, Certbot)
@@ -192,7 +392,7 @@ function handleNginxAPI(string $action): bool {
 
         // Certbot
         $certbotOk = file_exists('/usr/bin/certbot');
-        $checks[] = ['id' => 'certbot', 'label' => 'Certbot (SSL)', 'ok' => $certbotOk, 'value' => $certbotOk ? 'Installiert' : 'Fehlt', 'fix' => 'apt install -y certbot python3-certbot-nginx'];
+        $checks[] = ['id' => 'certbot', 'label' => 'Certbot (SSL)', 'ok' => $certbotOk, 'value' => $certbotOk ? 'Installiert' : 'Fehlt', 'fix' => 'apt-get install -y certbot python3-certbot-nginx'];
 
         echo json_encode(['ok' => true, 'checks' => $checks]);
         return true;
@@ -350,22 +550,54 @@ function handleNginxAPI(string $action): bool {
             foreach (array_diff(scandir($dir), ['.', '..', 'default', 'server-admin']) as $file) {
                 $path = "$dir/$file";
                 $content = file_get_contents($path) ?: '';
-                preg_match_all('/server_name\s+([^;]+);/', $content, $sn);
-                $domains = [];
-                foreach ($sn[1] ?? [] as $d) {
-                    foreach (preg_split('/\s+/', trim($d)) as $dd) {
-                        if ($dd && $dd !== '_') $domains[] = $dd;
+
+                // Pro server{}-Block klassifizieren: Proxy-Block → Haupt-Domain(s);
+                // Alias-Redirect-Block (return 301 auf eine feste Domain, nicht $host)
+                // → Alias-Domains; der http→https-Redirect des Hauptblocks ($host)
+                // zählt weiter zu den Haupt-Domains.
+                $mainDomains = []; $aliasDomains = [];
+                if (preg_match_all('/server\s*\{(.*?)\n\}/s', $content, $blocks)) {
+                    foreach ($blocks[1] as $body) {
+                        preg_match_all('/server_name\s+([^;]+);/', $body, $bn);
+                        $names = [];
+                        foreach ($bn[1] ?? [] as $d) {
+                            foreach (preg_split('/\s+/', trim($d)) as $dd) { if ($dd && $dd !== '_') $names[] = $dd; }
+                        }
+                        if (!$names) continue;
+                        $isAliasRedirect = preg_match('/return\s+301\s+https?:\/\/[a-zA-Z0-9.-]+\$request_uri/', $body) && strpos($body, '$host') === false;
+                        if (strpos($body, 'proxy_pass') !== false) { $mainDomains = array_merge($mainDomains, $names); }
+                        elseif ($isAliasRedirect)                   { $aliasDomains = array_merge($aliasDomains, $names); }
+                        else                                        { $mainDomains = array_merge($mainDomains, $names); }
                     }
                 }
-                $domains = array_unique($domains);
+                if (!$mainDomains) { // Fallback: altes Schema ohne erkennbare Blöcke
+                    preg_match_all('/server_name\s+([^;]+);/', $content, $sn);
+                    foreach ($sn[1] ?? [] as $d) foreach (preg_split('/\s+/', trim($d)) as $dd) if ($dd && $dd !== '_') $mainDomains[] = $dd;
+                }
+                $mainDomains  = array_values(array_unique($mainDomains));
+                $aliasDomains = array_values(array_diff(array_unique($aliasDomains), $mainDomains));
+
                 preg_match('/proxy_pass\s+(https?:\/\/[^;]+);/', $content, $pp);
                 $target = $pp[1] ?? '';
                 $ssl = (bool)preg_match('/listen\s+443\s+ssl/', $content);
+
+                // Aktuelle Validierungsmethode aus der Renewal-Config der Hauptdomain.
+                $sslMethod = 'nginx';
+                if ($ssl && !empty($mainDomains)) {
+                    $confR = '/etc/letsencrypt/renewal/' . $mainDomains[0] . '.conf';
+                    $confTxt = is_readable($confR) ? (string)@file_get_contents($confR) : '';
+                    if ($confTxt && preg_match('/authenticator\s*=\s*(\S+)/i', $confTxt, $am)) {
+                        $sslMethod = (stripos($am[1], 'cloudflare') !== false || stripos($am[1], 'dns') !== false) ? 'dns' : 'nginx';
+                    }
+                }
+
                 $sites[] = [
                     'file' => $file,
-                    'domains' => array_values($domains),
+                    'domains' => $mainDomains,
+                    'aliases' => $aliasDomains,
                     'target' => $target,
                     'ssl' => $ssl,
+                    'ssl_method' => $sslMethod,
                     'ssl_expiry' => null,
                     'ssl_days_left' => null,
                     'content' => $content,
@@ -423,150 +655,194 @@ function handleNginxAPI(string $action): bool {
             return true;
         }
         foreach ($domains as $d) {
-            if (!preg_match('/\A[a-zA-Z0-9.*-]+\.[a-zA-Z]{2,}\z/', $d)) {
+            if (!preg_match('/\A(\*\.)?([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}\z/', $d)) {
                 echo json_encode(['ok' => false, 'error' => "Ungültiger Domain-Name: $d"]);
                 return true;
             }
         }
-        if (!preg_match('/\Ahttps?:\/\/[\d.:]+\z/', $target)) {
+        // Ziel: IP oder Hostname mit optionalem Port, http/https (konsistent mit nginx-update).
+        if (!preg_match('/\Ahttps?:\/\/[a-zA-Z0-9.\-]+(:\d{1,5})?\z/', $target)) {
             echo json_encode(['ok' => false, 'error' => 'Ungültiges Ziel (z.B. http://10.10.10.100:80)']);
             return true;
         }
 
-        $withWs = ($_POST['ws'] ?? '') === '1';
-        $forceSsl = ($_POST['force_ssl'] ?? '') === '1';
-        $maxUpload = (int)($_POST['max_upload'] ?? 0);
-        $timeout = (int)($_POST['timeout'] ?? 0);
-
-        $serverNames = implode(' ', $domains);
-        $safeFile = preg_replace('/[^a-zA-Z0-9.-]/', '_', $domains[0]);
-        $conf = "server {\n    listen 80;\n    listen [::]:80;\n    server_name $serverNames;\n\n";
-        if ($forceSsl) {
-            $conf .= "    return 301 https://\$host\$request_uri;\n}\n\n";
-            $conf .= "server {\n    listen 443 ssl;\n    listen [::]:443 ssl;\n    server_name $serverNames;\n\n";
-        }
-        if ($maxUpload > 0) {
-            $conf .= "    client_max_body_size {$maxUpload}m;\n";
-        } elseif ($maxUpload === 0 && isset($_POST['max_upload']) && $_POST['max_upload'] === '0') {
-            $conf .= "    client_max_body_size 0;\n";
-        }
-        $conf .= "\n    location / {\n";
-        $conf .= "        proxy_pass $target;\n";
-        $conf .= "        proxy_set_header Host \$host;\n";
-        $conf .= "        proxy_set_header X-Real-IP \$remote_addr;\n";
-        $conf .= "        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;\n";
-        $conf .= "        proxy_set_header X-Forwarded-Proto \$scheme;\n";
-        if ($withWs) {
-            $conf .= "        proxy_http_version 1.1;\n";
-            $conf .= "        proxy_set_header Upgrade \$http_upgrade;\n";
-            $conf .= "        proxy_set_header Connection \"upgrade\";\n";
-        }
-        if ($timeout > 0) {
-            $conf .= "        proxy_connect_timeout {$timeout}s;\n";
-            $conf .= "        proxy_send_timeout {$timeout}s;\n";
-            $conf .= "        proxy_read_timeout {$timeout}s;\n";
-        }
-        $conf .= "    }\n}\n";
-
-        $availPath = NGINX_SITES_AVAILABLE . "/$safeFile";
-        $enablePath = NGINX_SITES_DIR . "/$safeFile";
-
-        if (!@file_put_contents($availPath, $conf)) {
-            // Fallback: write via sudo
-            $tmpFile = tempnam('/tmp', 'nginx_');
-            file_put_contents($tmpFile, $conf);
-            shell_exec('sudo cp ' . escapeshellarg($tmpFile) . ' ' . escapeshellarg($availPath) . ' && sudo chmod 644 ' . escapeshellarg($availPath) . ' 2>&1');
-            @unlink($tmpFile);
-            if (!file_exists($availPath)) {
-                echo json_encode(['ok' => false, 'error' => 'Konnte Config nicht schreiben (Berechtigungen)']);
+        // Alias-Domains (301-Redirect auf Hauptdomain). Validieren, Überschneidung
+        // mit den Haupt-Domains ausschließen.
+        $aliasRaw = trim($_POST['alias_domains'] ?? '');
+        $aliases = array_values(array_filter(array_map('trim', preg_split('/[\s,]+/', $aliasRaw))));
+        foreach ($aliases as $a) {
+            if (!preg_match('/\A(\*\.)?([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}\z/', $a)) {
+                echo json_encode(['ok' => false, 'error' => "Ungültige Alias-Domain: $a"]);
                 return true;
             }
         }
-        if (!file_exists($enablePath)) {
-            if (!@symlink($availPath, $enablePath)) {
-                shell_exec('sudo ln -sf ' . escapeshellarg($availPath) . ' ' . escapeshellarg($enablePath) . ' 2>&1');
-            }
+        $aliases = array_values(array_diff($aliases, $domains));
+
+        $withWs = ($_POST['ws'] ?? '') === '1';
+        $forceSsl = ($_POST['force_ssl'] ?? '') === '1';
+        $maxUploadSet = isset($_POST['max_upload']) && $_POST['max_upload'] !== '';
+        $maxUpload = $maxUploadSet ? (int)$_POST['max_upload'] : -1;
+        $timeout = (int)($_POST['timeout'] ?? 0);
+
+        // SSL-Validierungsmethode: 'dns' (Cloudflare DNS-01) oder 'nginx' (HTTP-01).
+        $sslMethod = ($_POST['ssl_method'] ?? 'nginx') === 'dns' ? 'dns' : 'nginx';
+        $cfToken   = trim($_POST['cf_token'] ?? '');
+
+        $mainDomain = $domains[0];
+        // Hauptdomain bestimmt Zert-Lineage + Live-Pfad → darf kein Wildcard sein.
+        if (str_starts_with($mainDomain, '*.')) {
+            echo json_encode(['ok' => false, 'error' => 'Die erste Domain darf kein Wildcard sein (sie bestimmt den Zertifikatspfad). Wildcard als zusätzliche Domain/Alias eintragen.']);
+            return true;
         }
+        $safeFile = preg_replace('/[^a-zA-Z0-9.-]/', '_', $mainDomain);
+        $credFile = '/etc/letsencrypt/cloudflare-' . $safeFile . '.ini';
+        $certDomains = array_values(array_unique(array_merge($domains, $aliases)));
 
-        $steps = [];
-        $steps[] = ['id' => 'config', 'label' => 'Nginx-Config geschrieben', 'ok' => true, 'output' => "$availPath\n(symlink: $enablePath)"];
-
-        // Test config
-        $test = shell_exec('sudo nginx -t 2>&1') ?? '';
-        $testOk = strpos($test, 'successful') !== false;
-        $steps[] = ['id' => 'nginx-test', 'label' => 'nginx -t (Syntax-Check)', 'ok' => $testOk, 'output' => trim($test)];
-        if (!$testOk) {
-            @unlink($enablePath);
-            @unlink($availPath);
-            echo json_encode(['ok' => false, 'error' => 'Nginx-Config ungültig', 'steps' => $steps]);
+        // HTTP-01 (nginx) kann Wildcards nicht validieren → DNS-01 erzwingen.
+        $hasWildcard = false;
+        foreach ($certDomains as $d) { if (str_starts_with($d, '*.')) { $hasWildcard = true; break; } }
+        if ($withSsl && $hasWildcard && $sslMethod !== 'dns') {
+            echo json_encode(['ok' => false, 'error' => 'Wildcard-Domains brauchen die SSL-Validierung „Cloudflare DNS" (HTTP-01 kann *.… nicht prüfen).']);
             return true;
         }
 
-        $reloadOut = shell_exec('sudo systemctl reload nginx 2>&1') ?? '';
-        $steps[] = ['id' => 'nginx-reload', 'label' => 'Nginx Reload', 'ok' => true, 'output' => trim($reloadOut) ?: 'OK'];
-
-        // Pre-flight DNS check: do domains point to this server?
-        $serverIps = [];
-        foreach (preg_split('/\s+/', trim(shell_exec('hostname -I 2>/dev/null') ?? '')) as $ip) { if ($ip) $serverIps[] = $ip; }
-        foreach (preg_split('/\s+/', trim(shell_exec("ip -6 addr show scope global 2>/dev/null | grep -oP 'inet6 \\K[^/]+'") ?? '')) as $ip) { if ($ip) $serverIps[] = $ip; }
-
-        $dnsLines = [];
-        $dnsAllMatch = true;
-        $dnsAnyResolves = false;
-        foreach ($domains as $d) {
-            if (str_starts_with($d, '*.')) { $dnsLines[] = "$d → Wildcard (skip)"; continue; }
-            $a   = array_filter(array_map('trim', explode("\n", shell_exec('dig +short A '   . escapeshellarg($d) . ' 2>/dev/null') ?? '')));
-            $aaa = array_filter(array_map('trim', explode("\n", shell_exec('dig +short AAAA ' . escapeshellarg($d) . ' 2>/dev/null') ?? '')));
-            $hasAny = !empty($a) || !empty($aaa);
-            if ($hasAny) $dnsAnyResolves = true;
-            $matchA = false; foreach ($a   as $ip) if (in_array($ip, $serverIps, true)) { $matchA = true; break; }
-            $matchV = false; foreach ($aaa as $ip) if (in_array($ip, $serverIps, true)) { $matchV = true; break; }
-            $matches = $matchA || $matchV;
-            if ($hasAny && !$matches) $dnsAllMatch = false;
-            $dnsLines[] = "$d → A: " . (empty($a) ? '—' : implode(',', $a)) . '  AAAA: ' . (empty($aaa) ? '—' : implode(',', $aaa)) . '  ' . ($matches ? '✓ Match' : ($hasAny ? '✗ Zeigt nicht auf diesen Server' : '✗ Keine DNS-Antwort'));
-        }
-        $dnsHeader = "Server-IPs: " . implode(', ', $serverIps) . "\n\n" . implode("\n", $dnsLines);
-        $steps[] = [
-            'id' => 'dns-precheck',
-            'label' => 'DNS Pre-Flight Check',
-            'ok' => $dnsAllMatch && $dnsAnyResolves,
-            'warn' => !$dnsAllMatch,
-            'output' => $dnsHeader,
+        $confOpts = [
+            'domains' => $domains, 'aliases' => $aliases, 'target' => $target,
+            'ws' => $withWs, 'forceSsl' => $forceSsl, 'maxUpload' => $maxUpload,
+            'timeout' => $timeout, 'mainDomain' => $mainDomain,
         ];
 
-        // Optionally run certbot for all domains
-        if ($withSsl) {
-            if (!$dnsAllMatch) {
-                $steps[] = [
-                    'id' => 'cert-acquire',
-                    'label' => 'Let\'s Encrypt Zertifikat',
-                    'ok' => false,
-                    'skipped' => true,
-                    'output' => "Übersprungen: DNS zeigt nicht auf diesen Server.\nLet's Encrypt HTTP-01 Challenge würde fehlschlagen.\n\nLösung:\n  • DNS A/AAAA Record auf eine Server-IP zeigen\n  • Oder: Cloudflare-Proxy temporär deaktivieren (orange Wolke → grau)\n  • Anschließend: Edit → SSL erneuern",
-                ];
-            } else {
-                $certArgs = implode(' ', array_map(fn($d) => '-d ' . escapeshellarg($d), $domains));
-                $certOut = shell_exec("sudo certbot --nginx $certArgs --non-interactive --agree-tos --register-unsafely-without-email 2>&1") ?? '';
-                $certOk = str_contains($certOut, 'Successfully') || str_contains($certOut, 'Congratulations');
-                $steps[] = ['id' => 'cert-acquire', 'label' => 'Let\'s Encrypt Zertifikat', 'ok' => $certOk, 'output' => trim($certOut)];
+        $availPath  = NGINX_SITES_AVAILABLE . "/$safeFile";
+        $enablePath = NGINX_SITES_DIR . "/$safeFile";
 
-                // Verify cert is actually served
-                if ($certOk) {
-                    $mainDomain = $domains[0];
-                    $verify = shell_exec("echo | openssl s_client -servername " . escapeshellarg($mainDomain) . " -connect 127.0.0.1:443 2>/dev/null | openssl x509 -noout -subject -ext subjectAltName 2>/dev/null") ?? '';
-                    $verifyOk = false;
-                    foreach ($domains as $d) {
-                        if (preg_match('/DNS:' . preg_quote($d, '/') . '\b/', $verify)) { $verifyOk = true; break; }
-                    }
-                    $steps[] = ['id' => 'cert-verify', 'label' => 'Zertifikat-Auslieferung verifiziert', 'ok' => $verifyOk, 'output' => trim($verify) ?: 'Kein Output'];
+        $writeConf = function (string $conf) use ($availPath, $enablePath): bool {
+            if (!@file_put_contents($availPath, $conf)) {
+                $tmpFile = tempnam('/tmp', 'nginx_');
+                file_put_contents($tmpFile, $conf);
+                shell_exec('sudo cp ' . escapeshellarg($tmpFile) . ' ' . escapeshellarg($availPath) . ' && sudo chmod 644 ' . escapeshellarg($availPath) . ' 2>&1');
+                @unlink($tmpFile);
+                if (!file_exists($availPath)) return false;
+            }
+            if (!file_exists($enablePath)) {
+                if (!@symlink($availPath, $enablePath)) {
+                    shell_exec('sudo ln -sf ' . escapeshellarg($availPath) . ' ' . escapeshellarg($enablePath) . ' 2>&1');
                 }
+            }
+            return true;
+        };
+        $testReload = function (): array {
+            $test = shell_exec('sudo nginx -t 2>&1') ?? '';
+            $ok = strpos($test, 'successful') !== false;
+            if ($ok) shell_exec('sudo systemctl reload nginx 2>&1');
+            return ['ok' => $ok, 'out' => trim($test)];
+        };
+
+        $steps = [];
+
+        // DNS-01 braucht den CF-Token (pro Domain eine Credentials-Datei). Bei einer
+        // neuen Site muss er mitgegeben werden.
+        if ($withSsl && $sslMethod === 'dns') {
+            if ($cfToken === '' && !is_file($credFile)) {
+                echo json_encode(['ok' => false, 'error' => 'Cloudflare-API-Token erforderlich für DNS-Validierung']);
+                return true;
+            }
+            if ($cfToken !== '') {
+                if (!preg_match('/\A[A-Za-z0-9_-]{20,200}\z/', $cfToken)) {
+                    echo json_encode(['ok' => false, 'error' => 'Ungültiges Token-Format']);
+                    return true;
+                }
+                $tmp = tempnam('/tmp', 'cf_cred_');
+                file_put_contents($tmp, "dns_cloudflare_api_token = " . $cfToken . "\n");
+                shell_exec('sudo cp ' . escapeshellarg($tmp) . ' ' . escapeshellarg($credFile)
+                    . ' && sudo chmod 600 ' . escapeshellarg($credFile)
+                    . ' && sudo chown root:root ' . escapeshellarg($credFile) . ' 2>&1');
+                @unlink($tmp);
+                $steps[] = ['id' => 'cf-token', 'label' => 'Cloudflare-Token gespeichert', 'ok' => is_file($credFile), 'output' => $credFile . ' (root:root, 0600)'];
+            }
+        }
+
+        // Phase 1 (nur bei SSL): Staging-HTTP-Config schreiben, damit der Server läuft
+        // und HTTP-01 validieren kann. Ohne SSL: direkt finale HTTP-Config.
+        $stageConf = $withSsl
+            ? nginxBuildSiteConfig($confOpts + ['stage' => true])
+            : nginxBuildSiteConfig($confOpts + ['ssl' => false]);
+        if (!$writeConf($stageConf)) {
+            echo json_encode(['ok' => false, 'error' => 'Konnte Config nicht schreiben (Berechtigungen)']);
+            return true;
+        }
+        $tr = $testReload();
+        $steps[] = ['id' => 'nginx-test', 'label' => 'nginx -t (Syntax-Check)', 'ok' => $tr['ok'], 'output' => $tr['out']];
+        if (!$tr['ok']) {
+            @unlink($enablePath); @unlink($availPath);
+            shell_exec('sudo rm -f ' . escapeshellarg($enablePath) . ' ' . escapeshellarg($availPath) . ' 2>&1');
+            echo json_encode(['ok' => false, 'error' => 'Nginx-Config ungültig', 'steps' => $steps]);
+            return true;
+        }
+        $steps[] = ['id' => 'config', 'label' => 'Nginx-Config geschrieben', 'ok' => true, 'output' => "$availPath\n(symlink: $enablePath)"];
+
+        // DNS-Pre-Flight nur für HTTP-01 sinnvoll (Domain muss auf Server zeigen).
+        // DNS-01 funktioniert unabhängig davon (z.B. hinter Cloudflare-Proxy).
+        if ($withSsl && $sslMethod === 'nginx') {
+            $serverIps = [];
+            foreach (preg_split('/\s+/', trim(shell_exec('hostname -I 2>/dev/null') ?? '')) as $ip) { if ($ip) $serverIps[] = $ip; }
+            foreach (preg_split('/\s+/', trim(shell_exec("ip -6 addr show scope global 2>/dev/null | grep -oP 'inet6 \\K[^/]+'") ?? '')) as $ip) { if ($ip) $serverIps[] = $ip; }
+            $dnsLines = []; $dnsAllMatch = true; $dnsAnyResolves = false;
+            foreach ($certDomains as $d) {
+                if (str_starts_with($d, '*.')) { $dnsLines[] = "$d → Wildcard (skip)"; continue; }
+                $a   = array_filter(array_map('trim', explode("\n", shell_exec('dig +short +time=3 +tries=1 A '   . escapeshellarg($d) . ' 2>/dev/null') ?? '')));
+                $aaa = array_filter(array_map('trim', explode("\n", shell_exec('dig +short +time=3 +tries=1 AAAA ' . escapeshellarg($d) . ' 2>/dev/null') ?? '')));
+                $hasAny = !empty($a) || !empty($aaa);
+                if ($hasAny) $dnsAnyResolves = true;
+                $matchA = false; foreach ($a   as $ip) if (in_array($ip, $serverIps, true)) { $matchA = true; break; }
+                $matchV = false; foreach ($aaa as $ip) if (in_array($ip, $serverIps, true)) { $matchV = true; break; }
+                $matches = $matchA || $matchV;
+                if ($hasAny && !$matches) $dnsAllMatch = false;
+                $dnsLines[] = "$d → A: " . (empty($a) ? '—' : implode(',', $a)) . '  AAAA: ' . (empty($aaa) ? '—' : implode(',', $aaa)) . '  ' . ($matches ? '✓ Match' : ($hasAny ? '✗ Zeigt nicht auf diesen Server' : '✗ Keine DNS-Antwort'));
+            }
+            $steps[] = [
+                'id' => 'dns-precheck', 'label' => 'DNS Pre-Flight Check',
+                'ok' => $dnsAllMatch && $dnsAnyResolves, 'warn' => !$dnsAllMatch,
+                'output' => "Server-IPs: " . implode(', ', $serverIps) . "\n\n" . implode("\n", $dnsLines)
+                    . (!$dnsAllMatch ? "\n\nTipp: Bei Cloudflare-Proxy (orange Wolke) auf SSL-Methode 'Cloudflare DNS' umstellen — dann ist kein direkter A-Record auf den Server nötig." : ''),
+            ];
+        }
+
+        // Zertifikat holen + finale SSL-Config ausrollen.
+        if ($withSsl) {
+            $acq = nginxAcquireCert($mainDomain, $certDomains, $sslMethod, $credFile);
+            $steps[] = ['id' => 'cert-acquire', 'label' => "Let's Encrypt Zertifikat (" . ($sslMethod === 'dns' ? 'DNS-01/Cloudflare' : 'HTTP-01/nginx') . ")", 'ok' => $acq['ok'], 'output' => trim($acq['output'])];
+
+            if ($acq['ok']) {
+                // Phase 3: finale Config mit 443-Blöcken + Alias-301.
+                $finalConf = nginxBuildSiteConfig($confOpts + ['ssl' => true]);
+                $writeConf($finalConf);
+                $tr2 = $testReload();
+                $steps[] = ['id' => 'ssl-config', 'label' => 'SSL-Config aktiviert', 'ok' => $tr2['ok'], 'output' => $tr2['out']];
+                if (!$tr2['ok']) {
+                    // SSL-Config kaputt → auf saubere HTTP-Config (mit Alias-301) zurück,
+                    // NICHT die Staging-Config (alle Namen proxied, kein Redirect) lassen.
+                    $writeConf(nginxBuildSiteConfig($confOpts + ['ssl' => false]));
+                    $testReload();
+                }
+            } else {
+                // Zert fehlgeschlagen: Staging-Config (alle Namen auf :80 ohne 301/SSL)
+                // NICHT live lassen — auf reine HTTP-Config mit Alias-301 zurückfallen.
+                $writeConf(nginxBuildSiteConfig($confOpts + ['ssl' => false]));
+                $fr = $testReload();
+                if (!$fr['ok']) {
+                    @unlink($enablePath); @unlink($availPath);
+                    shell_exec('sudo rm -f ' . escapeshellarg($enablePath) . ' ' . escapeshellarg($availPath) . ' 2>&1');
+                }
+                // Wenn die Site auf HTTP läuft, ist das eine Warnung (Site online, nur kein
+                // Zert) — kein harter Gesamtfehler. Nur wenn auch HTTP scheitert: Fehler.
+                $steps[count($steps) - 1]['warn'] = $fr['ok'];   // cert-acquire-Step
+                $steps[] = ['id' => 'ssl-config', 'label' => $fr['ok'] ? 'Kein Zertifikat — Site läuft auf HTTP' : 'Fehlgeschlagen — Site entfernt', 'ok' => false, 'warn' => $fr['ok'], 'output' => $fr['out']];
             }
         }
 
         $overall = true;
         foreach ($steps as $s) { if (!($s['ok'] ?? false) && empty($s['warn']) && empty($s['skipped'])) { $overall = false; break; } }
-        // SSL skip should not fail overall — site is still created
-        echo json_encode(['ok' => $overall, 'message' => "Site " . $domains[0] . " erstellt", 'steps' => $steps]);
+        echo json_encode(['ok' => $overall, 'message' => "Site " . $mainDomain . " erstellt", 'steps' => $steps]);
         return true;
     }
 
@@ -575,30 +851,38 @@ function handleNginxAPI(string $action): bool {
         csrf_check();
         $file = basename($_POST['file'] ?? '');
         $domainsRaw = trim($_POST['domains'] ?? '');
+        $aliasRaw = trim($_POST['alias_domains'] ?? '');
         $ip = trim($_POST['ip'] ?? '');
         $port = trim($_POST['port'] ?? '80');
         $withWs = ($_POST['ws'] ?? '') === '1';
         $forceSsl = ($_POST['force_ssl'] ?? '') === '1';
-        $maxUpload = $_POST['max_upload'] ?? '';
-        $timeout = $_POST['timeout'] ?? '';
+        $withSsl = ($_POST['ssl'] ?? '') === '1';
+        $maxUploadRaw = $_POST['max_upload'] ?? '';
+        $timeout = (int)($_POST['timeout'] ?? 0);
+        $sslMethod = ($_POST['ssl_method'] ?? 'nginx') === 'dns' ? 'dns' : 'nginx';
+        $cfToken = trim($_POST['cf_token'] ?? '');
 
         if (!$file || !$domainsRaw || !$ip) {
             echo json_encode(['ok' => false, 'error' => 'Fehlende Felder']);
             return true;
         }
 
-        $domains = array_filter(array_map('trim', preg_split('/[\s,]+/', $domainsRaw)));
+        $domains = array_values(array_unique(array_filter(array_map('trim', preg_split('/[\s,]+/', $domainsRaw)))));
+        $aliases = array_values(array_unique(array_filter(array_map('trim', preg_split('/[\s,]+/', $aliasRaw)))));
+        if (empty($domains)) {
+            echo json_encode(['ok' => false, 'error' => 'Mindestens eine Domain erforderlich']);
+            return true;
+        }
 
         // Werte validieren, bevor sie in die nginx-Config interpoliert werden.
-        // Ohne Prüfung könnte ein Newline/Leerzeichen in $ip/$port/$domain
-        // beliebige Direktiven einschleusen (z.B. `alias /;` für Datei-Lesen
-        // oder ein internes proxy_pass). \A…\z statt ^…$ gegen Trailing-Newline.
-        foreach ($domains as $d) {
-            if (!preg_match('/\A[a-zA-Z0-9.*-]+\.[a-zA-Z]{2,}\z/', $d)) {
+        // \A…\z statt ^…$ gegen Trailing-Newline-Injection.
+        foreach (array_merge($domains, $aliases) as $d) {
+            if (!preg_match('/\A(\*\.)?([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}\z/', $d)) {
                 echo json_encode(['ok' => false, 'error' => 'Ungültiger Domainname: ' . $d]);
                 return true;
             }
         }
+        $aliases = array_values(array_diff($aliases, $domains));
         if (filter_var($ip, FILTER_VALIDATE_IP) === false && !preg_match('/\A[a-zA-Z0-9.\-]+\z/', $ip)) {
             echo json_encode(['ok' => false, 'error' => 'Ungültige Ziel-IP/Host']);
             return true;
@@ -607,122 +891,156 @@ function handleNginxAPI(string $action): bool {
             echo json_encode(['ok' => false, 'error' => 'Ungültiger Port']);
             return true;
         }
-        if ($maxUpload !== '' && !preg_match('/\A\d{1,6}\z/', (string)$maxUpload)) {
+        if ($maxUploadRaw !== '' && !preg_match('/\A\d{1,6}\z/', (string)$maxUploadRaw)) {
             echo json_encode(['ok' => false, 'error' => 'Ungültige Upload-Größe']);
             return true;
         }
-        if ($timeout !== '' && !preg_match('/\A\d{1,5}\z/', (string)$timeout)) {
-            echo json_encode(['ok' => false, 'error' => 'Ungültiger Timeout']);
+
+        $maxUpload   = $maxUploadRaw === '' ? -1 : (int)$maxUploadRaw;
+        $target      = "http://$ip:$port";
+        $mainDomain  = $domains[0];
+        if (str_starts_with($mainDomain, '*.')) {
+            echo json_encode(['ok' => false, 'error' => 'Die erste Domain darf kein Wildcard sein (sie bestimmt den Zertifikatspfad).']);
             return true;
         }
+        $safeMain    = preg_replace('/[^a-zA-Z0-9.-]/', '_', $mainDomain);
+        $credFile    = '/etc/letsencrypt/cloudflare-' . $safeMain . '.ini';
+        $certDomains = array_values(array_unique(array_merge($domains, $aliases)));
+        $hasWildcard = false;
+        foreach ($certDomains as $d) { if (str_starts_with($d, '*.')) { $hasWildcard = true; break; } }
+        if ($withSsl && $hasWildcard && $sslMethod !== 'dns') {
+            echo json_encode(['ok' => false, 'error' => 'Wildcard-Domains brauchen die SSL-Validierung „Cloudflare DNS".']);
+            return true;
+        }
+        $confOpts = [
+            'domains' => $domains, 'aliases' => $aliases, 'target' => $target,
+            'ws' => $withWs, 'forceSsl' => $forceSsl, 'maxUpload' => $maxUpload,
+            'timeout' => $timeout, 'mainDomain' => $mainDomain,
+        ];
 
         $availPath = NGINX_SITES_AVAILABLE . "/$file";
         $enablePath = NGINX_SITES_DIR . "/$file";
-        $targetPath = file_exists($availPath) ? $availPath : $enablePath;
-        $content = @file_get_contents($targetPath) ?: '';
-        if (!$content) {
-            $content = @shell_exec('sudo cat ' . escapeshellarg($targetPath) . ' 2>/dev/null') ?: '';
-        }
+        $targetPath = file_exists($availPath) ? $availPath : (file_exists($enablePath) ? $enablePath : $availPath);
 
-        if ($content) {
-            // Update server_name (all occurrences)
-            $serverNames = implode(' ', $domains);
-            $content = preg_replace('/server_name\s+[^;]+;/', "server_name $serverNames;", $content);
-            // Update proxy_pass
-            $newTarget = "http://$ip:$port";
-            $content = preg_replace('/proxy_pass\s+https?:\/\/[^;]+;/', "proxy_pass $newTarget;", $content);
+        $prevConf = @file_get_contents($targetPath);
+        if ($prevConf === false || $prevConf === '') $prevConf = @shell_exec('sudo cat ' . escapeshellarg($targetPath) . ' 2>/dev/null') ?: '';
 
-            // Toggle WebSocket
-            $hasWs = (bool)preg_match('/proxy_set_header Upgrade/', $content);
-            if ($withWs && !$hasWs) {
-                $content = preg_replace('/(proxy_set_header X-Forwarded-Proto[^;]*;)/', "$1\n        proxy_http_version 1.1;\n        proxy_set_header Upgrade \$http_upgrade;\n        proxy_set_header Connection \"upgrade\";", $content);
-            } elseif (!$withWs && $hasWs) {
-                $content = preg_replace('/\s*proxy_http_version 1\.1;\s*\n/', "\n", $content);
-                $content = preg_replace('/\s*proxy_set_header Upgrade[^;]*;\s*\n/', "\n", $content);
-                $content = preg_replace('/\s*proxy_set_header Connection "upgrade";\s*\n/', "\n", $content);
+        $writeConf = function (string $conf) use ($targetPath): void {
+            if (!@file_put_contents($targetPath, $conf)) {
+                $tmpFile = tempnam('/tmp', 'nginx_');
+                file_put_contents($tmpFile, $conf);
+                shell_exec('sudo cp ' . escapeshellarg($tmpFile) . ' ' . escapeshellarg($targetPath) . ' && sudo chmod 644 ' . escapeshellarg($targetPath) . ' 2>&1');
+                @unlink($tmpFile);
             }
+        };
+        $testReload = function (): array {
+            $test = shell_exec('sudo nginx -t 2>&1') ?? '';
+            $ok = strpos($test, 'successful') !== false;
+            if ($ok) shell_exec('sudo systemctl reload nginx 2>&1');
+            return ['ok' => $ok, 'out' => trim($test)];
+        };
 
-            // Toggle Force SSL
-            $hasForceSsl = (bool)preg_match('/return 301 https/', $content);
-            if ($forceSsl && !$hasForceSsl) {
-                // Add redirect to first server block (port 80)
-                $content = preg_replace('/(listen \[::\]:80;[^\n]*\n\s*server_name [^;]+;\s*\n)/', "$1\n    return 301 https://\$host\$request_uri;\n", $content, 1);
-            } elseif (!$forceSsl && $hasForceSsl) {
-                $content = preg_replace('/\s*return 301 https:\/\/\$host\$request_uri;\s*\n/', "\n", $content);
-            }
-
-            // Update client_max_body_size
-            $hasUpload = (bool)preg_match('/client_max_body_size/', $content);
-            if ($maxUpload !== '') {
-                $val = $maxUpload === '0' ? '0' : "{$maxUpload}m";
-                if ($hasUpload) {
-                    $content = preg_replace('/client_max_body_size\s+[^;]+;/', "client_max_body_size $val;", $content);
-                } else {
-                    $content = preg_replace('/(server_name [^;]+;\s*\n)/', "$1    client_max_body_size $val;\n", $content);
+        if ($withSsl) {
+            // CF-Token (DNS-01) sicherstellen.
+            if ($sslMethod === 'dns') {
+                if ($cfToken === '' && !is_file($credFile)) {
+                    echo json_encode(['ok' => false, 'error' => 'Cloudflare-API-Token erforderlich für DNS-Validierung']);
+                    return true;
                 }
-            } elseif ($hasUpload) {
-                $content = preg_replace('/\s*client_max_body_size[^;]*;\s*\n/', "\n", $content);
+                if ($cfToken !== '') {
+                    if (!preg_match('/\A[A-Za-z0-9_-]{20,200}\z/', $cfToken)) {
+                        echo json_encode(['ok' => false, 'error' => 'Ungültiges Token-Format']);
+                        return true;
+                    }
+                    $tmp = tempnam('/tmp', 'cf_cred_');
+                    file_put_contents($tmp, "dns_cloudflare_api_token = " . $cfToken . "\n");
+                    shell_exec('sudo cp ' . escapeshellarg($tmp) . ' ' . escapeshellarg($credFile)
+                        . ' && sudo chmod 600 ' . escapeshellarg($credFile)
+                        . ' && sudo chown root:root ' . escapeshellarg($credFile) . ' 2>&1');
+                    @unlink($tmp);
+                }
             }
 
-            // Update proxy timeouts
-            $hasTimeout = (bool)preg_match('/proxy_read_timeout/', $content);
-            if ($timeout !== '') {
-                $tv = "{$timeout}s";
-                if ($hasTimeout) {
-                    $content = preg_replace('/proxy_connect_timeout\s+[^;]+;/', "proxy_connect_timeout $tv;", $content);
-                    $content = preg_replace('/proxy_send_timeout\s+[^;]+;/', "proxy_send_timeout $tv;", $content);
-                    $content = preg_replace('/proxy_read_timeout\s+[^;]+;/', "proxy_read_timeout $tv;", $content);
-                } else {
-                    $content = preg_replace('/(proxy_pass [^;]+;\s*\n)/', "$1        proxy_connect_timeout $tv;\n        proxy_send_timeout $tv;\n        proxy_read_timeout $tv;\n", $content, 1);
-                }
-            } elseif ($hasTimeout) {
-                $content = preg_replace('/\s*proxy_connect_timeout[^;]*;\s*\n/', "\n", $content);
-                $content = preg_replace('/\s*proxy_send_timeout[^;]*;\s*\n/', "\n", $content);
-                $content = preg_replace('/\s*proxy_read_timeout[^;]*;\s*\n/', "\n", $content);
+            // Neu beziehen nur wenn nötig: Zert fehlt, deckt nicht alle Domains ab,
+            // Validierungsmethode umgestellt — oder es wurde ein neuer Token gesetzt
+            // (dann Reissue erzwingen, damit der korrekte Credentials-Pfad in die
+            // Renewal-Config geschrieben wird, z.B. weg vom toten /tmp-Pfad).
+            // Zert-Status via `certbot certificates` lesen — www-data kann
+            // /etc/letsencrypt/live/ (0700 root) NICHT direkt einsehen.
+            $cl = []; exec('LC_ALL=C sudo /usr/bin/certbot certificates --cert-name ' . escapeshellarg($mainDomain) . ' 2>/dev/null', $cl);
+            $certExists = false; $sans = []; $certExpired = false;
+            foreach ($cl as $line) {
+                if (preg_match('/Certificate Name:\s*(\S+)/', $line, $cm) && $cm[1] === $mainDomain) $certExists = true;
+                if (preg_match('/^\s*Domains:\s*(.+)$/', $line, $m)) $sans = preg_split('/\s+/', trim($m[1]));
+                // Bereits abgelaufen/ungültig → neu beziehen, sonst würde eine 443-Config
+                // auf ein totes Zert zeigen.
+                if (preg_match('/INVALID/i', $line) && stripos($line, 'Expiry') !== false) $certExpired = true;
+                elseif (preg_match('/VALID:\s*(-?\d+)\s*day/i', $line, $vm) && (int)$vm[1] <= 0) $certExpired = true;
             }
+            // Renewal-Config einmal lesen (für Authenticator + Credentials-Pfad).
+            $confR = '/etc/letsencrypt/renewal/' . $mainDomain . '.conf';
+            $confTxt = is_readable($confR) ? (string)@file_get_contents($confR) : '';
+
+            // CF-Token gesetzt → Reissue NUR erzwingen, wenn die Renewal-Config noch
+            // nicht auf die korrekte Credentials-Datei zeigt (erstmaliger Fix weg vom
+            // toten /tmp-Pfad). Reine Token-Rotation bei korrektem Pfad braucht KEIN
+            // Reissue (neue Token-Datei wird ohnehin geschrieben) → kein Rate-Limit-Burn.
+            $credPathOk = false;
+            if ($confTxt && preg_match('/dns_cloudflare_credentials\s*=\s*(\S+)/', $confTxt, $pm)) {
+                $credPathOk = (trim($pm[1]) === $credFile);
+            }
+            $forceReissue = ($sslMethod === 'dns' && $cfToken !== '' && !$credPathOk);
+            $needAcquire = $forceReissue || !$certExists || $certExpired;
+            if (!$needAcquire) {
+                // Wildcard-fähige Abdeckungsprüfung (vermeidet unnötiges Reissue, wenn
+                // ein *.domain-Zert die Subdomain bereits abdeckt → kein Rate-Limit-Burn).
+                if (!nginxCertCovers($sans, $certDomains)) $needAcquire = true;
+                $curAuth = '';
+                if ($confTxt && preg_match('/^\s*authenticator\s*=\s*(\S+)/mi', $confTxt, $am)) $curAuth = strtolower($am[1]);
+                $wantAuth = $sslMethod === 'dns' ? 'dns-cloudflare' : 'nginx';
+                if ($curAuth && $curAuth !== $wantAuth) $needAcquire = true;
+            }
+
+            if ($needAcquire) {
+                // HTTP-01 braucht die Domains auf :80 ausgeliefert → Staging-Config NUR,
+                // wenn die Site aktuell KEIN SSL hat. Hat sie bereits ein 443-Zert, würde
+                // die Staging-Config (kein 443-Block) HTTPS kurzzeitig wegnehmen — dann
+                // lieber gegen die bestehende Config validieren (certbot --nginx hängt die
+                // Challenge an die vorhandenen Server-Blöcke). DNS-01 braucht kein Staging.
+                if ($sslMethod === 'nginx' && strpos($prevConf, 'listen 443 ssl') === false) {
+                    $writeConf(nginxBuildSiteConfig($confOpts + ['stage' => true]));
+                    $st = $testReload();
+                    if (!$st['ok']) { $writeConf($prevConf); $testReload();
+                        echo json_encode(['ok' => false, 'error' => 'Staging-Config ungültig: ' . $st['out']]); return true; }
+                }
+                $acq = nginxAcquireCert($mainDomain, $certDomains, $sslMethod, $credFile, $forceReissue);
+                if (!$acq['ok']) {
+                    $writeConf($prevConf); $testReload();
+                    echo json_encode(['ok' => false, 'error' => 'Zertifikat konnte nicht bezogen werden', 'output' => trim($acq['output'])]);
+                    return true;
+                }
+            }
+            $writeConf(nginxBuildSiteConfig($confOpts + ['ssl' => true]));
         } else {
-            // Fallback: generate fresh config (same as nginx-add)
-            $serverNames = implode(' ', $domains);
-            $content = "server {\n    listen 80;\n    listen [::]:80;\n    server_name $serverNames;\n\n";
-            if ($forceSsl) {
-                $content .= "    return 301 https://\$host\$request_uri;\n}\n\n";
-                $content .= "server {\n    listen 443 ssl;\n    listen [::]:443 ssl;\n    server_name $serverNames;\n\n";
-            }
-            if ($maxUpload !== '') {
-                $val = $maxUpload === '0' ? '0' : "{$maxUpload}m";
-                $content .= "    client_max_body_size $val;\n";
-            }
-            $content .= "\n    location / {\n";
-            $content .= "        proxy_pass http://$ip:$port;\n";
-            $content .= "        proxy_set_header Host \$host;\n";
-            $content .= "        proxy_set_header X-Real-IP \$remote_addr;\n";
-            $content .= "        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;\n";
-            $content .= "        proxy_set_header X-Forwarded-Proto \$scheme;\n";
-            if ($withWs) {
-                $content .= "        proxy_http_version 1.1;\n";
-                $content .= "        proxy_set_header Upgrade \$http_upgrade;\n";
-                $content .= "        proxy_set_header Connection \"upgrade\";\n";
-            }
-            if ($timeout !== '') {
-                $content .= "        proxy_connect_timeout {$timeout}s;\n";
-                $content .= "        proxy_send_timeout {$timeout}s;\n";
-                $content .= "        proxy_read_timeout {$timeout}s;\n";
-            }
-            $content .= "    }\n}\n";
+            $writeConf(nginxBuildSiteConfig($confOpts + ['ssl' => false]));
         }
 
-        if (!@file_put_contents($targetPath, $content)) {
-            $tmpFile = tempnam('/tmp', 'nginx_');
-            file_put_contents($tmpFile, $content);
-            shell_exec('sudo cp ' . escapeshellarg($tmpFile) . ' ' . escapeshellarg($targetPath) . ' && sudo chmod 644 ' . escapeshellarg($targetPath) . ' 2>&1');
-            @unlink($tmpFile);
-        }
-        $test = shell_exec('sudo nginx -t 2>&1');
-        if (strpos($test, 'successful') === false) {
-            echo json_encode(['ok' => false, 'error' => 'Nginx-Config ungueltig: ' . $test]);
+        $tr = $testReload();
+        if (!$tr['ok']) {
+            $writeConf($prevConf); $testReload();
+            echo json_encode(['ok' => false, 'error' => 'Nginx-Config ungueltig: ' . $tr['out']]);
             return true;
         }
-        shell_exec('sudo systemctl reload nginx 2>&1');
+
+        // Hauptdomain umbenannt? Dann zeigt die alte Lineage (aus $prevConf) ins Leere
+        // und würde weiter sinnlos auto-erneuert → verwaiste Lineage entfernen.
+        // Erst NACH erfolgreichem Reload, damit nichts mehr den alten Pfad referenziert.
+        if ($withSsl && preg_match('#ssl_certificate\s+/etc/letsencrypt/live/([^/]+)/fullchain\.pem#', $prevConf, $om)) {
+            $oldMain = $om[1];
+            if ($oldMain !== '' && $oldMain !== $mainDomain) {
+                shell_exec('sudo /usr/bin/certbot delete --cert-name ' . escapeshellarg($oldMain) . ' --non-interactive 2>&1');
+            }
+        }
         echo json_encode(['ok' => true]);
         return true;
     }
@@ -779,6 +1097,12 @@ function handleNginxAPI(string $action): bool {
                 if (file_exists($availPath)) $errors[] = "sites-available/$file";
             }
         }
+        // Verwaiste Cloudflare-Token-Datei dieser Site mit aufräumen (Dateiname =
+        // sanitisierte Hauptdomain = Config-Dateiname).
+        $credFile = '/etc/letsencrypt/cloudflare-' . $file . '.ini';
+        if (is_file($credFile)) {
+            shell_exec('sudo rm -f ' . escapeshellarg($credFile) . ' 2>&1');
+        }
         shell_exec('sudo systemctl reload nginx 2>&1');
         if ($errors) {
             echo json_encode(['ok' => false, 'error' => 'Konnte nicht löschen: ' . implode(', ', $errors)]);
@@ -792,18 +1116,79 @@ function handleNginxAPI(string $action): bool {
     if ($action === 'nginx-renew' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
         $domain = trim($_POST['domain'] ?? '');
-        if (!preg_match('/\A[a-zA-Z0-9.*-]+\.[a-zA-Z]{2,}\z/', $domain)) {
+        if (!preg_match('/\A(\*\.)?([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}\z/', $domain)) {
             echo json_encode(['ok' => false, 'error' => 'Ungültiger Domain-Name']);
             return true;
         }
-        $out = shell_exec("sudo certbot renew --cert-name " . escapeshellarg($domain) . " --force-renewal 2>&1") ?? '';
-        $success = str_contains($out, 'Successfully') || str_contains($out, 'renewed') || str_contains($out, 'Congratulations');
-        if (!$success) {
-            // Try with certbot --nginx as fallback
-            $out = shell_exec("sudo certbot --nginx -d " . escapeshellarg($domain) . " --non-interactive --agree-tos --register-unsafely-without-email --force-renewal 2>&1") ?? '';
-            $success = str_contains($out, 'Successfully') || str_contains($out, 'renewed') || str_contains($out, 'Congratulations');
+        // --force-renewal nur auf ausdrücklichen Wunsch (force=1). Standard ist ein
+        // fälligkeitsbasiertes Renew, damit wiederholte Klicks nicht das Let's-Encrypt-
+        // Limit (5 identische Zertifikate/Woche) verbrennen.
+        $force      = ($_POST['force'] ?? '') === '1';
+        $forceArg   = $force ? ' --force-renewal' : '';
+        $isWildcard = str_starts_with($domain, '*.');
+
+        // Externe Aufrufe zeitlich begrenzen, sonst hängt der PHP-FPM-Worker bei
+        // ACME-/Netzwerkproblemen unbegrenzt. exit 124 = Timeout.
+        $run = function (string $cmd): array {
+            $lines = []; $rc = 1;
+            exec("timeout 180 " . $cmd . " 2>&1", $lines, $rc);
+            return [implode("\n", $lines), $rc];
+        };
+        // certbot liefert bei echtem Fehler einen Exit-Code != 0. "not yet due"
+        // beendet sich mit 0 ohne Neuausstellung. Reines String-Matching auf
+        // 'renewed' ist falsch ("could not be renewed" enthält den Substring).
+        $evalSuccess = function (int $rc, string $out): bool {
+            if ($rc !== 0) return false;
+            if (str_contains($out, 'could not be renewed') || str_contains($out, 'renewals failed')) return false;
+            return true;
+        };
+
+        // Primär: bestehende Lineage erneuern — nutzt den gespeicherten Authenticator
+        // (z.B. dns-cloudflare) korrekt weiter.
+        [$out, $rc] = $run("sudo /usr/bin/certbot renew --cert-name " . escapeshellarg($domain) . $forceArg . " --no-random-sleep-on-renew");
+        $notDue  = str_contains($out, 'not yet due') || str_contains($out, 'No renewals were attempted');
+        $success = $notDue || $evalSuccess($rc, $out);
+
+        // Fallback auf --nginx NUR für nginx-authentifizierte, nicht-Wildcard-Zertifikate.
+        // Sonst würde ein dns-cloudflare-/anderer Authenticator dauerhaft auf HTTP-01
+        // umgeschrieben und damit alle künftigen Auto-Renewals zerstört.
+        if (!$success && !$isWildcard) {
+            $confPath = '/etc/letsencrypt/renewal/' . $domain . '.conf';
+            $isNginxAuth = is_readable($confPath)
+                && preg_match('/^\s*authenticator\s*=\s*nginx\s*$/mi', (string)@file_get_contents($confPath));
+            if ($isNginxAuth) {
+                // --cert-name bindet an die bestehende Lineage, sonst kann certbot eine
+                // neue/parallele Lineage (domain-0001) anlegen statt die vorhandene zu erneuern.
+                [$out, $rc] = $run("sudo /usr/bin/certbot --nginx --cert-name " . escapeshellarg($domain) . " -d " . escapeshellarg($domain) . " --non-interactive --agree-tos --register-unsafely-without-email" . $forceArg);
+                $success = $evalSuccess($rc, $out);
+            }
         }
-        echo json_encode(['ok' => $success, 'output' => trim($out)]);
+
+        // Frisch erneuertes Zertifikat auch ausliefern: certbot lädt nginx nur bei
+        // installer=nginx neu, nicht bei dns-cloudflare-Zertifikaten.
+        if ($success && !$notDue) {
+            shell_exec("sudo /usr/bin/systemctl reload nginx 2>&1");
+        }
+
+        // Kurzer, lesbarer Hinweis für häufige Fehler (volle Ausgabe bleibt in 'output').
+        $hint = '';
+        if (!$success) {
+            if (str_contains($out, 'too many') || stripos($out, 'rate limit') !== false) {
+                $hint = "Let's-Encrypt-Limit erreicht — später erneut versuchen.";
+            } elseif (str_contains($out, 'No certificate found with name')) {
+                $hint = 'Kein Zertifikat mit diesem Namen gefunden.';
+            } elseif (str_contains($out, 'DNS problem') || str_contains($out, 'NXDOMAIN')) {
+                $hint = 'DNS-Problem: Domain zeigt nicht auf diesen Server.';
+            } elseif (str_contains($out, 'File not found')) {
+                $hint = 'Credentials-Datei fehlt (z.B. Cloudflare-DNS-Token) — Pfad in /etc/letsencrypt/renewal/<domain>.conf prüfen.';
+            } elseif ($rc === 124) {
+                $hint = 'Zeitüberschreitung (Timeout) bei certbot.';
+            } else {
+                $hint = 'Erneuerung fehlgeschlagen.';
+            }
+        }
+        $msg = $notDue ? 'Zertifikat noch gültig (nicht fällig).' : trim($out);
+        echo json_encode(['ok' => $success, 'error' => $hint, 'output' => $msg]);
         return true;
     }
 
@@ -875,7 +1260,7 @@ function handleNginxAPI(string $action): bool {
                 $certSans = [];
                 $certExpiry = null;
                 $certDaysLeft = null;
-                $certRaw = shell_exec("echo | openssl s_client -servername " . escapeshellarg($mainDomain) . " -connect 127.0.0.1:443 2>/dev/null | openssl x509 -noout -enddate -ext subjectAltName 2>/dev/null") ?? '';
+                $certRaw = shell_exec("echo | timeout 5 openssl s_client -servername " . escapeshellarg($mainDomain) . " -connect 127.0.0.1:443 2>/dev/null | openssl x509 -noout -enddate -ext subjectAltName 2>/dev/null") ?? '';
                 if (preg_match('/notAfter=(.+)/', $certRaw, $em)) {
                     $ts = strtotime(trim($em[1]));
                     if ($ts) { $certExpiry = date('Y-m-d', $ts); $certDaysLeft = (int)round(($ts - time()) / 86400); }
@@ -889,7 +1274,7 @@ function handleNginxAPI(string $action): bool {
                     $checkDomain = $isWildcard ? substr($domain, 2) : $domain;
 
                     // DNS A record
-                    $dnsA = trim(shell_exec("dig +short A " . escapeshellarg($checkDomain) . " 2>/dev/null") ?? '');
+                    $dnsA = trim(shell_exec("dig +short +time=3 +tries=1 A " . escapeshellarg($checkDomain) . " 2>/dev/null") ?? '');
                     $dnsAIps = array_map('trim', array_filter(explode("\n", $dnsA)));
                     $dnsAMatch = false;
                     foreach ($dnsAIps as $ip) { if (in_array($ip, $serverIps, true)) { $dnsAMatch = true; break; } }
@@ -899,7 +1284,7 @@ function handleNginxAPI(string $action): bool {
                     }
 
                     // DNS AAAA record
-                    $dnsAAAA = trim(shell_exec("dig +short AAAA " . escapeshellarg($checkDomain) . " 2>/dev/null") ?? '');
+                    $dnsAAAA = trim(shell_exec("dig +short +time=3 +tries=1 AAAA " . escapeshellarg($checkDomain) . " 2>/dev/null") ?? '');
                     $dnsAAAAIps = array_map('trim', array_filter(explode("\n", $dnsAAAA)));
                     $dnsAAAAMatch = false;
                     $hasAAAA = !empty($dnsAAAAIps);
@@ -909,21 +1294,17 @@ function handleNginxAPI(string $action): bool {
                         foreach ($dnsAAAAIps as $ip) { $cdn = $detectCdn($ip); if ($cdn) { $dnsAAAACdn = $cdn; break; } }
                     }
 
-                    // Cert match
-                    $certMatch = false;
-                    foreach ($certSans as $san) {
-                        if ($san === $domain) { $certMatch = true; break; }
-                        if (str_starts_with($san, '*.') && str_ends_with($domain, substr($san, 1))) { $certMatch = true; break; }
-                        if ($isWildcard && $san === $domain) { $certMatch = true; break; }
-                    }
+                    // Cert match — zentrale, wildcard-korrekte Prüfung (*.x deckt genau
+                    // EINE Subdomain-Ebene ab, nicht a.b.x).
+                    $certMatch = nginxCertCovers($certSans, [$domain]);
 
                     // IPv4 vs IPv6 cert consistency
                     $v4v6Match = true;
                     if ($hasAAAA && !$isWildcard) {
-                        $v4Cert = trim(shell_exec("echo | openssl s_client -servername " . escapeshellarg($domain) . " -connect " . escapeshellarg($dnsAIps[0] ?? '127.0.0.1') . ":443 2>/dev/null | openssl x509 -noout -subject 2>/dev/null") ?? '');
+                        $v4Cert = trim(shell_exec("echo | timeout 7 openssl s_client -servername " . escapeshellarg($domain) . " -connect " . escapeshellarg($dnsAIps[0] ?? '127.0.0.1') . ":443 2>/dev/null | openssl x509 -noout -subject 2>/dev/null") ?? '');
                         foreach ($dnsAAAAIps as $v6) {
                             $v6 = trim($v6);
-                            $v6Cert = trim(shell_exec("echo | openssl s_client -servername " . escapeshellarg($domain) . " -connect " . escapeshellarg("[$v6]") . ":443 2>/dev/null | openssl x509 -noout -subject 2>/dev/null") ?? '');
+                            $v6Cert = trim(shell_exec("echo | timeout 7 openssl s_client -servername " . escapeshellarg($domain) . " -connect " . escapeshellarg("[$v6]") . ":443 2>/dev/null | openssl x509 -noout -subject 2>/dev/null") ?? '');
                             if ($v6Cert && $v4Cert && $v6Cert !== $v4Cert) { $v4v6Match = false; break; }
                         }
                     }
@@ -960,16 +1341,40 @@ function handleNginxAPI(string $action): bool {
         $availDir = defined('NGINX_SITES_AVAILABLE') ? NGINX_SITES_AVAILABLE : '/etc/nginx/sites-available';
         $path = "$availDir/$file";
         if (!file_exists($path)) { echo json_encode(['error' => 'File not found']); return true; }
-        $content = file_get_contents($path);
-        $content = str_replace('ipv6only=on', '', $content);
-        // Clean up double spaces
-        $content = preg_replace('/listen\s+\[::]:(\d+)\s+ssl\s+;/', 'listen [::]:$1 ssl;', $content);
-        file_put_contents($path, $content);
+        $prev = @file_get_contents($path);
+        if ($prev === false || $prev === '') $prev = @shell_exec('sudo cat ' . escapeshellarg($path) . ' 2>/dev/null') ?: '';
+        $content = str_replace('ipv6only=on', '', $prev);
+        // Whitespace auf ALLEN listen-Zeilen säubern (auch 'ssl http2', IPv4 + IPv6),
+        // nicht nur die enge IPv6-ssl-Variante.
+        $content = preg_replace_callback('/^[ \t]*listen\b[^;\n]*;/m', function ($m) {
+            $l = preg_replace('/[ \t]{2,}/', ' ', $m[0]); // Mehrfach-Leerzeichen
+            return preg_replace('/\s+;/', ';', $l);        // Leerzeichen vor ;
+        }, $content);
+
+        // Schreiben: bei root-eigener Datei via sudo cp; Erfolg prüfen statt blind reloaden.
+        $written = @file_put_contents($path, $content) !== false;
+        if (!$written) {
+            $tmpFile = tempnam('/tmp', 'nginx_');
+            file_put_contents($tmpFile, $content);
+            shell_exec('sudo cp ' . escapeshellarg($tmpFile) . ' ' . escapeshellarg($path) . ' && sudo chmod 644 ' . escapeshellarg($path) . ' 2>&1');
+            @unlink($tmpFile);
+            $check = @shell_exec('sudo cat ' . escapeshellarg($path) . ' 2>/dev/null') ?: '';
+            $written = ($check === $content);
+        }
+        if (!$written) { echo json_encode(['error' => 'Konnte Config nicht schreiben (Berechtigungen)']); return true; }
+
         $test = shell_exec('sudo nginx -t 2>&1');
         if (str_contains($test, 'successful')) {
             shell_exec('sudo systemctl reload nginx 2>&1');
             echo json_encode(['ok' => true]);
         } else {
+            // Rollback auf den vorherigen Stand, damit nginx lauffähig bleibt.
+            if (@file_put_contents($path, $prev) === false) {
+                $tmpFile = tempnam('/tmp', 'nginx_');
+                file_put_contents($tmpFile, $prev);
+                shell_exec('sudo cp ' . escapeshellarg($tmpFile) . ' ' . escapeshellarg($path) . ' && sudo chmod 644 ' . escapeshellarg($path) . ' 2>&1');
+                @unlink($tmpFile);
+            }
             echo json_encode(['error' => 'Nginx config test failed: ' . $test]);
         }
         return true;

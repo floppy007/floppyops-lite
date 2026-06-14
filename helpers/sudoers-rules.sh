@@ -46,6 +46,17 @@ emit_sudoers_rules() {
         # root ausführen; per sudo-Glob nicht abschaltbar. Nur der authentifizierte
         # Admin (CSRF-geschützt) erreicht diesen Pfad — bewusst akzeptiertes Risiko.
         echo "www-data ALL=(root) NOPASSWD: /usr/bin/certbot *"
+        # Cloudflare-DNS-01-Validierung: pro-Domain API-Token-Datei. www-data legt sie
+        # via /tmp/cf_cred_* an; Ziel ist /etc/letsencrypt/cloudflare-<domain>.ini, das
+        # PHP aus einer sanitisierten Domain ([a-zA-Z0-9.-]) bildet. Hinweis: sudo-Globs
+        # nutzen fnmatch OHNE FNM_PATHNAME, d.h. '*' matcht auch '/'. Die Begrenzung auf
+        # diese Dateien beruht daher auf der PHP-seitigen Sanitisierung des Arguments,
+        # nicht auf dem Glob — wie bei der akzeptierten certbot-*-Regel (Bedrohungsmodell:
+        # bereits kompromittiertes www-data). Datei wird root:root 0600 (nur root liest Token).
+        echo "www-data ALL=(root) NOPASSWD: /usr/bin/cp /tmp/cf_cred_* /etc/letsencrypt/cloudflare-*.ini"
+        echo "www-data ALL=(root) NOPASSWD: /usr/bin/chmod 600 /etc/letsencrypt/cloudflare-*.ini"
+        echo "www-data ALL=(root) NOPASSWD: /usr/bin/chown root\\:root /etc/letsencrypt/cloudflare-*.ini"
+        echo "www-data ALL=(root) NOPASSWD: /usr/bin/rm -f /etc/letsencrypt/cloudflare-*.ini"
         echo "www-data ALL=(root) NOPASSWD: /usr/sbin/iptables -t nat -L POSTROUTING -n"
         echo "www-data ALL=(root) NOPASSWD: /usr/sbin/iptables -t nat -C POSTROUTING -s * -o * -j MASQUERADE"
         echo "www-data ALL=(root) NOPASSWD: /usr/sbin/iptables -t nat -A POSTROUTING -s * -o * -j MASQUERADE"
@@ -70,6 +81,7 @@ emit_sudoers_rules() {
         echo "www-data ALL=(root) NOPASSWD: /usr/sbin/sysctl -w net.ipv6.conf.all.forwarding=1"
         echo "www-data ALL=(root) NOPASSWD: /usr/sbin/sysctl -w net.ipv6.conf.all.proxy_ndp=1"
         echo "www-data ALL=(root) NOPASSWD: /usr/bin/apt-get install -y certbot python3-certbot-nginx"
+        echo "www-data ALL=(root) NOPASSWD: /usr/bin/apt-get install -y python3-certbot-dns-cloudflare"
     fi
     if [[ "$mod_wireguard" == "true" ]]; then
         echo "www-data ALL=(root) NOPASSWD: /usr/bin/wg show *"

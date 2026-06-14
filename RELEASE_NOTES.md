@@ -10,7 +10,7 @@ in [CHANGELOG.md](CHANGELOG.md).
 
 ## Upgrade / Update
 
-### 🇩🇪 Deutsch
+### DE — Deutsch
 
 **Normales Update (ab v1.2.1):**
 
@@ -33,7 +33,7 @@ Ab v1.3.1 aufwärts genügt **ein** `update.sh`-Lauf: die Datei
 `update.sh`. Einmal `sudo ./setup.sh` ausführen; danach funktioniert `update.sh`
 dauerhaft.
 
-### 🇬🇧 English
+### EN — English
 
 **Normal update (v1.2.1 and newer):**
 
@@ -57,9 +57,56 @@ and validates `/etc/sudoers.d/server-admin`.
 
 ---
 
+## v1.4.0 (2026-06-14)
+
+### DE — Deutsch
+
+**Alias-Domains, Cloudflare-DNS-Zertifikate und ein rundum gehärteter SSL-Teil.**
+
+**Neu**
+- **Alias-Domains (301-Weiterleitung).** Im Reverse-Proxy kannst du jetzt Alias-Domains
+  (z.B. `www.example.com`, `example.net`) angeben, die dauerhaft auf die Hauptdomain
+  umleiten. Die Aliase kommen ins Zertifikat — auch `https://alias` leitet ohne Warnung
+  um. In der Übersicht erscheinen sie als `↳ alias → 301`.
+- **SSL-Validierung pro Site umstellbar.** Im Hinzufügen-/Bearbeiten-Dialog wählst du
+  `nginx` (HTTP-01) oder `Cloudflare DNS` (DNS-01). DNS-01 funktioniert auch für Domains
+  hinter dem Cloudflare-Proxy (orange Wolke) und für Wildcards — dafür einen Cloudflare-
+  API-Token eintragen (wird pro Domain, nur für root lesbar, gespeichert). Methode jederzeit
+  wechselbar.
+
+**Behoben**
+- Das Renewal scheiterte mit „sudo: a password is required" (falscher certbot-Pfad) —
+  jetzt behoben. Erfolg wird zuverlässig (Exit-Code + tatsächliche Domain-Abdeckung,
+  sprachunabhängig) erkannt; ein Deploy-Hook lädt nginx nach jeder Erneuerung neu, sodass
+  auch DNS-Zertifikate sofort ausgeliefert werden. Kein versehentliches Verbrennen des
+  Let's-Encrypt-Limits mehr; fehlgeschlagene Ausstellungen fallen sauber auf HTTP zurück
+  statt einen unsicheren Zustand zu hinterlassen.
+
+### EN — English
+
+**Alias domains, Cloudflare DNS certificates, and a thoroughly hardened SSL path.**
+
+**New**
+- **Alias domains (301 redirect).** Reverse-proxy sites can list alias domains
+  (e.g. `www.example.com`, `example.net`) that permanently redirect to the main domain.
+  Aliases are included in the certificate, so `https://alias` redirects without a warning;
+  they show as `↳ alias → 301` in the overview.
+- **SSL validation method per site.** Choose `nginx` (HTTP-01) or `Cloudflare DNS`
+  (DNS-01) in the add/edit dialog. DNS-01 works behind the Cloudflare proxy and for
+  wildcards — enter a per-domain Cloudflare API token (stored root-only). Switch anytime.
+
+**Fixed**
+- Renewal no longer fails with "sudo: a password is required" (absolute certbot path).
+  Success is detected reliably (exit code + actual SAN coverage, locale-independent); a
+  deploy hook reloads nginx after every renewal so DNS certs are served immediately. No
+  more accidental Let's Encrypt rate-limit burn; failed issuance falls back cleanly to
+  HTTP instead of an insecure state.
+
+---
+
 ## v1.3.1 (2026-05-31)
 
-### 🇩🇪 Deutsch
+### DE — Deutsch
 
 **Sicherheits-Audit: alle Befunde behoben und nachgeprüft.** Diese Version
 schließt mehrere Wege, über die ein angemeldeter (auch nicht-root-)Benutzer oder
@@ -106,7 +153,7 @@ konnte.
 
 Keine manuellen Schritte nötig: `update.sh` schreibt das gehärtete sudoers-Regelwerk mit.
 
-### 🇬🇧 English
+### EN — English
 
 **Security audit: all findings fixed and re-verified.** This release closes
 several paths by which a logged-in (including non-root) user, or an admin browser

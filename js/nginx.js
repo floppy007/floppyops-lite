@@ -74,6 +74,13 @@ async function loadNginx() {
 
         sitesData.forEach((s, i) => {
             const domainTags = s.domains.map(d => `<span class="tag tag-accent">${escapeHtml(d)}</span>`).join(' ');
+            const mainForAlias = s.domains[0] || '';
+            const aliasList = s.aliases || [];
+            const aliasTags = aliasList.length
+                ? `<div class="domains" style="margin-top:3px">` + aliasList.map(d =>
+                    `<span class="tag tag-muted" title="301-Weiterleitung auf ${escapeHtml(mainForAlias)}">↳ ${escapeHtml(d)} <span style="opacity:.55;font-size:.9em">Alias&nbsp;→&nbsp;301</span></span>`
+                  ).join(' ') + `</div>`
+                : '';
             let sslTag = '<span class="tag tag-muted">HTTP</span>';
             let sslInfo = '';
             let renewBtn = '';
@@ -99,6 +106,7 @@ async function loadNginx() {
                         <span class="ssl-tag">${sslTag}</span>
                         <div>
                             <div class="domains">${domainTags}</div>
+                            ${aliasTags}
                             <span class="ssl-info">${sslInfo}</span>
                         </div>
                     </div>
@@ -165,7 +173,18 @@ function showAddSite() {
     document.getElementById('newWs').checked = false;
     document.getElementById('newMaxUpload').value = '100';
     document.getElementById('newTimeout').value = '60';
+    document.getElementById('newAlias').value = '';
+    document.getElementById('newSslMethod').value = 'nginx';
+    document.getElementById('newCfToken').value = '';
+    toggleCfToken('new');
     openModal('addSiteModal');
+}
+
+// Token-Feld nur bei SSL-Methode 'Cloudflare DNS' zeigen.
+function toggleCfToken(prefix) {
+    const method = document.getElementById(prefix + 'SslMethod').value;
+    const row = document.getElementById(prefix + 'CfTokenRow');
+    if (row) row.style.display = method === 'dns' ? '' : 'none';
 }
 
 function renderProgressStep(step, state) {
@@ -247,26 +266,32 @@ async function addSite() {
     const ws = document.getElementById('newWs').checked ? '1' : '0';
     const maxUpload = document.getElementById('newMaxUpload').value;
     const timeout = document.getElementById('newTimeout').value;
+    const aliasDomains = document.getElementById('newAlias').value.trim();
+    const sslMethod = document.getElementById('newSslMethod').value;
+    const cfToken = document.getElementById('newCfToken').value.trim();
     const target = 'http://' + ip + ':' + port;
 
     if (!domain || !ip) { toast('Domain und IP erforderlich', 'error'); return; }
+    if (ssl === '1' && sslMethod === 'dns' && !cfToken) { toast('Cloudflare-Token erforderlich für DNS-Validierung', 'error'); return; }
 
     closeModal('addSiteModal');
 
+    // Geplante Schritte spiegeln die tatsächlich vom Backend gelieferten step-IDs
+    // wider (werden bei Abschluss durch die echten Steps ersetzt).
     const plannedSteps = [
-        { step: { id: 'config', label: 'Nginx-Config schreiben' }, state: 'running' },
-        { step: { id: 'nginx-test', label: 'nginx -t (Syntax-Check)' }, state: 'pending' },
-        { step: { id: 'nginx-reload', label: 'Nginx Reload' }, state: 'pending' },
-        { step: { id: 'dns-precheck', label: 'DNS Pre-Flight Check' }, state: 'pending' },
+        { step: { id: 'nginx-test', label: 'nginx -t (Syntax-Check)' }, state: 'running' },
+        { step: { id: 'config', label: 'Nginx-Config geschrieben' }, state: 'pending' },
     ];
     if (ssl === '1') {
+        if (sslMethod !== 'dns') plannedSteps.push({ step: { id: 'dns-precheck', label: 'DNS Pre-Flight Check' }, state: 'pending' });
+        if (sslMethod === 'dns') plannedSteps.push({ step: { id: 'cf-token', label: 'Cloudflare-Token gespeichert' }, state: 'pending' });
         plannedSteps.push({ step: { id: 'cert-acquire', label: 'Let\'s Encrypt Zertifikat' }, state: 'pending' });
-        plannedSteps.push({ step: { id: 'cert-verify', label: 'Zertifikat-Auslieferung verifizieren' }, state: 'pending' });
+        plannedSteps.push({ step: { id: 'ssl-config', label: 'SSL-Config aktiviert' }, state: 'pending' });
     }
     showAddSiteProgress(plannedSteps);
 
     try {
-        const res = await api('nginx-add', 'POST', { domain, target, ssl, ws, force_ssl: forceSsl, max_upload: maxUpload, timeout });
+        const res = await api('nginx-add', 'POST', { domain, alias_domains: aliasDomains, target, ssl, ws, force_ssl: forceSsl, max_upload: maxUpload, timeout, ssl_method: sslMethod, cf_token: cfToken });
         const steps = res.steps || [];
         if (!steps.length) {
             // Legacy/error response
@@ -284,13 +309,18 @@ function editSite(index) {
     document.getElementById('editSiteFile').value = s.file;
     document.getElementById('editSiteTitle').textContent = s.domains.join(', ') || s.file;
     document.getElementById('editDomains').value = s.domains.join(', ');
-    const m = (s.target || '').match(/https?:\/\/([\d.]+):?(\d*)/);
+    document.getElementById('editAlias').value = (s.aliases || []).join(', ');
+    const m = (s.target || '').match(/^https?:\/\/([a-zA-Z0-9.\-]+)(?::(\d+))?/);
     document.getElementById('editTargetIp').value = m ? m[1] : '';
     document.getElementById('editTargetPort').value = m && m[2] ? m[2] : '80';
     document.getElementById('editWs').checked = /proxy_set_header Upgrade/.test(s.content);
-    document.getElementById('editForceSsl').checked = /return 301 https/.test(s.content);
-    // Parse max_upload from content
-    const uploadM = s.content.match(/client_max_body_size\s+(\d+)m/i);
+    document.getElementById('editForceSsl').checked = /return 301 https:\/\/\$host/.test(s.content);
+    document.getElementById('editSsl').checked = !!s.ssl;
+    document.getElementById('editSslMethod').value = s.ssl_method === 'dns' ? 'dns' : 'nginx';
+    document.getElementById('editCfToken').value = '';
+    toggleCfToken('edit');
+    // Parse max_upload from content (n MB, "0" = unlimited, or none)
+    const uploadM = s.content.match(/client_max_body_size\s+(\d+)\s*m?\s*;/i);
     document.getElementById('editMaxUpload').value = uploadM ? uploadM[1] : '';
     // Parse timeout from content
     const timeoutM = s.content.match(/proxy_read_timeout\s+(\d+)/);
@@ -315,19 +345,24 @@ async function saveSite() {
     }
 
     const domains = document.getElementById('editDomains').value.trim();
+    const aliasDomains = document.getElementById('editAlias').value.trim();
     const ip = document.getElementById('editTargetIp').value.trim();
     const port = document.getElementById('editTargetPort').value.trim() || '80';
     const ws = document.getElementById('editWs').checked ? '1' : '0';
     const forceSsl = document.getElementById('editForceSsl').checked ? '1' : '0';
+    const ssl = document.getElementById('editSsl').checked ? '1' : '0';
+    const sslMethod = document.getElementById('editSslMethod').value;
+    const cfToken = document.getElementById('editCfToken').value.trim();
     const maxUpload = document.getElementById('editMaxUpload').value;
     const timeout = document.getElementById('editTimeout').value;
 
     if (!domains || !ip) { toast('Domain und IP erforderlich', 'error'); return; }
 
     try {
-        const res = await api('nginx-update', 'POST', { file, domains, ip, port, ws, force_ssl: forceSsl, max_upload: maxUpload, timeout });
+        toast('Wird gespeichert…');
+        const res = await api('nginx-update', 'POST', { file, domains, alias_domains: aliasDomains, ip, port, ws, force_ssl: forceSsl, ssl, ssl_method: sslMethod, cf_token: cfToken, max_upload: maxUpload, timeout });
         if (res.ok) { toast('OK'); closeModal('editSiteModal'); loadNginx(); }
-        else { toast(res.error || 'Fehler', 'error'); }
+        else { toast((res.error || 'Fehler') + (res.output ? ': ' + res.output.split('\n').slice(-3).join(' ') : ''), 'error'); }
     } catch (e) { toast('Fehler: ' + e.message, 'error'); }
 }
 

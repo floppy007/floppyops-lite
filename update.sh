@@ -187,6 +187,21 @@ SECEOF
     fi
 }
 
+# Globaler certbot-Deploy-Hook: nach JEDER Erneuerung nginx neu laden, damit auch
+# DNS-01/dns-cloudflare-Zerts (ohne Installer) nach Auto-Renew sofort ausgeliefert
+# werden. Idempotent — wird bei jedem Update überschrieben.
+install_certbot_deploy_hook() {
+    command -v certbot >/dev/null 2>&1 || return 0
+    run_root_cmd true 2>/dev/null || return 0
+    run_root_cmd install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
+    run_root_cmd tee /etc/letsencrypt/renewal-hooks/deploy/00-reload-nginx.sh >/dev/null <<'HOOK'
+#!/bin/sh
+systemctl reload nginx 2>/dev/null || true
+HOOK
+    run_root_cmd chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/00-reload-nginx.sh
+    ok "Certbot Deploy-Hook (nginx reload nach Renew) installiert"
+}
+
 set_permissions() {
     find "$INSTALL_DIR" -type d -exec chmod 755 {} + 2>/dev/null || true
     find "$INSTALL_DIR" -type f -exec chmod 644 {} + 2>/dev/null || true
@@ -313,6 +328,7 @@ info "config.php bleibt unveraendert"
 install_pam_helper
 install_sudoers
 install_security_headers
+install_certbot_deploy_hook
 reload_php_fpm
 
 # ── Ergebnis ─────────────────────────────────────────────

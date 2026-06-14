@@ -11,7 +11,7 @@
 // ║    5. JavaScript Module                      (js/*.js)         ║
 // ╚══════════════════════════════════════════════════════════════════╝
 
-define('APP_VERSION', '1.3.1');
+define('APP_VERSION', '1.4.0');
 require_once __DIR__ . '/config.php';
 // Harden session cookie before the session is started: HttpOnly blocks JS access,
 // Secure pins the cookie to TLS connections (the panel is reachable on :8443 with
@@ -2941,6 +2941,11 @@ AllowedIPs = ..."></textarea>
                 <input class="form-input" id="newDomain" placeholder="example.com, www.example.com">
                 <div class="form-hint"><?= __('multi_domain_hint') ?></div>
             </div>
+            <div class="form-group">
+                <label class="form-label"><?= $lang === 'de' ? 'Alias-Domains (301-Weiterleitung)' : 'Alias domains (301 redirect)' ?></label>
+                <input class="form-input" id="newAlias" placeholder="www.example.com, example.net">
+                <div class="form-hint"><?= $lang === 'de' ? 'Leiten dauerhaft (301) auf die erste Domain oben um. Werden ins Zertifikat aufgenommen, damit auch https://alias sauber umleitet.' : 'Permanently (301) redirect to the first domain above. Included in the certificate so https://alias also redirects cleanly.' ?></div>
+            </div>
             <div class="form-row" style="display:grid;grid-template-columns:1fr 100px;gap:8px">
                 <div class="form-group">
                     <label class="form-label"><?= __('target_ip') ?></label>
@@ -2955,6 +2960,18 @@ AllowedIPs = ..."></textarea>
                 <label class="form-check"><input type="checkbox" id="newSsl" checked> <?= __('enable_ssl') ?></label>
                 <label class="form-check"><input type="checkbox" id="newForceSsl" checked> <?= __('force_ssl') ?></label>
                 <label class="form-check"><input type="checkbox" id="newWs"> <?= __('enable_ws') ?></label>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:8px;align-items:center" id="newSslMethodRow">
+                <label style="font-size:.7rem;color:var(--text2);white-space:nowrap"><?= $lang === 'de' ? 'SSL-Validierung' : 'SSL validation' ?></label>
+                <select class="form-input" id="newSslMethod" style="width:210px;padding:4px 6px;font-size:.7rem" onchange="toggleCfToken('new')">
+                    <option value="nginx">nginx (HTTP-01)</option>
+                    <option value="dns">Cloudflare DNS (DNS-01)</option>
+                </select>
+            </div>
+            <div class="form-group" id="newCfTokenRow" style="display:none;margin-top:8px">
+                <label class="form-label"><?= $lang === 'de' ? 'Cloudflare API-Token' : 'Cloudflare API token' ?></label>
+                <input class="form-input" id="newCfToken" type="password" autocomplete="off" placeholder="<?= $lang === 'de' ? 'Token mit DNS-Edit-Recht für die Zone' : 'Token with DNS edit permission for the zone' ?>">
+                <div class="form-hint"><?= $lang === 'de' ? 'Nötig für Domains hinter Cloudflare-Proxy (orange Wolke). Wird pro Domain root-only (0600) gespeichert.' : 'Needed for domains behind the Cloudflare proxy (orange cloud). Stored per-domain, root-only (0600).' ?></div>
             </div>
             <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
                 <label style="font-size:.7rem;color:var(--text2);white-space:nowrap"><?= __('max_upload') ?></label>
@@ -3015,6 +3032,11 @@ AllowedIPs = ..."></textarea>
                 <label class="form-label"><?= __('domains') ?></label>
                 <input class="form-input" id="editDomains" placeholder="example.com, www.example.com">
             </div>
+            <div class="form-group">
+                <label class="form-label"><?= $lang === 'de' ? 'Alias-Domains (301-Weiterleitung)' : 'Alias domains (301 redirect)' ?></label>
+                <input class="form-input" id="editAlias" placeholder="www.example.com, example.net">
+                <div class="form-hint"><?= $lang === 'de' ? 'Leiten dauerhaft (301) auf die erste Domain oben um. Werden ins Zertifikat aufgenommen.' : 'Permanently (301) redirect to the first domain above. Included in the certificate.' ?></div>
+            </div>
             <div class="form-row" style="display:grid;grid-template-columns:1fr 100px;gap:8px">
                 <div class="form-group">
                     <label class="form-label"><?= __('target_ip') ?></label>
@@ -3026,8 +3048,21 @@ AllowedIPs = ..."></textarea>
                 </div>
             </div>
             <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+                <label class="form-check"><input type="checkbox" id="editSsl"> <?= __('enable_ssl') ?></label>
                 <label class="form-check"><input type="checkbox" id="editForceSsl"> <?= __('force_ssl') ?></label>
                 <label class="form-check"><input type="checkbox" id="editWs"> <?= __('enable_ws') ?></label>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:8px;align-items:center" id="editSslMethodRow">
+                <label style="font-size:.7rem;color:var(--text2);white-space:nowrap"><?= $lang === 'de' ? 'SSL-Validierung' : 'SSL validation' ?></label>
+                <select class="form-input" id="editSslMethod" style="width:210px;padding:4px 6px;font-size:.7rem" onchange="toggleCfToken('edit')">
+                    <option value="nginx">nginx (HTTP-01)</option>
+                    <option value="dns">Cloudflare DNS (DNS-01)</option>
+                </select>
+            </div>
+            <div class="form-group" id="editCfTokenRow" style="display:none;margin-top:8px">
+                <label class="form-label"><?= $lang === 'de' ? 'Cloudflare API-Token' : 'Cloudflare API token' ?></label>
+                <input class="form-input" id="editCfToken" type="password" autocomplete="off" placeholder="<?= $lang === 'de' ? 'Leer lassen = gespeicherten Token behalten' : 'Leave empty = keep stored token' ?>">
+                <div class="form-hint"><?= $lang === 'de' ? 'Nötig für Domains hinter Cloudflare-Proxy. Wird root-only (0600) gespeichert. Methode jederzeit umstellbar.' : 'Needed for domains behind the Cloudflare proxy. Stored root-only (0600). Method switchable anytime.' ?></div>
             </div>
             <div style="display:flex;gap:8px;margin-top:8px;margin-bottom:12px;align-items:center">
                 <label style="font-size:.7rem;color:var(--text2);white-space:nowrap"><?= __('max_upload') ?></label>

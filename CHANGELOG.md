@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.4.0 (2026-06-14) — Alias domains, Cloudflare DNS-01, cert-path hardening
+
+Reverse-proxy sites can now redirect **alias domains** to a main domain and validate certificates via **Cloudflare DNS-01**, plus a three-pass audit of the whole nginx/cert subsystem.
+
+### Added
+- **Alias domains with 301 redirect.** A site can list alias domains (e.g. `www.example.com`, `example.net`) that permanently (301) redirect to the main domain. Aliases are included in the certificate, so `https://alias` redirects without a certificate warning. Aliases are shown in the site overview as `↳ <domain> Alias → 301` pills, and prefilled in the edit dialog.
+- **SSL validation method per site (HTTP-01 ↔ Cloudflare DNS-01).** A dropdown in the add/edit dialog selects `nginx` (HTTP-01) or `Cloudflare DNS` (DNS-01). DNS-01 issues via `certbot certonly --dns-cloudflare` and works for domains behind the Cloudflare proxy (orange cloud) and for wildcards, where HTTP-01 cannot. The validation method can be switched at any time on an existing site.
+- **Per-domain Cloudflare API token.** Entered in the UI, stored at `/etc/letsencrypt/cloudflare-<domain>.ini` (root:root, `0600`) so only root/certbot can read it. `setup.sh` now installs `python3-certbot-dns-cloudflare`; the token file is removed when its site is deleted.
+- **Global certbot deploy hook.** `/etc/letsencrypt/renewal-hooks/deploy/00-reload-nginx.sh` reloads nginx after **every** renewal (timer, CLI or panel), so DNS-01 certificates — which have no nginx installer — are actually served after an automatic renewal. Shipped and installed by `setup.sh` and `update.sh`.
+
+### Fixed
+- **SSL renewal failed with "sudo: a password is required".** The panel called `sudo certbot` by name; because `secure_path` lists `/usr/local/bin` (a pip certbot) before `/usr/bin` (the apt certbot in the sudoers allowlist), it resolved to the un-allowlisted binary and was refused. All call sites now use the absolute `/usr/bin/certbot`; `setup.sh` first-issuance too.
+- **Renewal could report success on failure.** Success detection matched the substring `renewed`, which also appears in certbot's failure line "could not be renewed". Success is now determined by the process exit code plus actual certificate SAN coverage (read via `certbot certificates`), and is locale-independent (`LC_ALL=C`) so it works on non-English hosts.
+- **Renewing a freshly issued cert is now served.** The renew handler and the deploy hook reload nginx on success; the `--nginx` fallback is gated on `authenticator = nginx` (never rewrites a dns-cloudflare cert to HTTP-01) and passes `--cert-name` (no forked/duplicate lineage).
+- **No more accidental Let's Encrypt rate-limit burn.** The renew button no longer force-renews by default; wildcard-aware coverage checks avoid unnecessary reissues; re-entering a Cloudflare token only forces a reissue when the renewal config still points at a stale credentials path.
+- **Cert-acquisition failures never leave an insecure/serving-wrong state.** Add/edit use a staging→issue→final two-phase rollout with rollback; on failure the site falls back to a clean HTTP config (with alias 301s) instead of leaving the staging block live, and editing a live SSL site no longer briefly drops HTTPS. An expired/invalid existing cert now forces a reissue instead of being served.
+- **Hardening.** Strict domain regex (only a leading `*.` wildcard); wildcard domains require DNS-01; `http2 on;` on generated 443 blocks; `options-ssl-nginx.conf` include is conditional with safe inline TLS defaults; timeouts on all certbot/openssl/dig calls; `ssl-fix-ipv6only` writes via the privileged path with rollback; a `flock` guard serializes concurrent add/update/renew requests.
+- **Install/update integrity.** `setup.sh` now writes `/etc/sudoers.d/server-admin` atomically (temp file → `visudo` gate → atomic install) instead of writing the live file before validating it.
+
 ## v1.3.1 (2026-05-31) — Security Audit Follow-up
 
 Full-application security audit (command injection, config injection, XSS, sudo least-privilege) with every finding fixed and re-verified.

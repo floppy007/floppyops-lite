@@ -9,12 +9,12 @@ Designed for **one rented server, one admin surface, no cluster overhead**.
 [![License](https://img.shields.io/badge/License-MIT-1f6feb)](LICENSE)
 [![PHP](https://img.shields.io/badge/PHP-8.x-777bb4)](#requirements)
 [![Proxmox VE](https://img.shields.io/badge/Proxmox_VE-8%2B-e57000)](#requirements)
-[![Version](https://img.shields.io/badge/Version-v1.3.0-0a7f5a)](#whats-new-in-v130)
+[![Version](https://img.shields.io/badge/Version-v1.4.0-0a7f5a)](#whats-new-in-v140)
 [![Issues](https://img.shields.io/badge/GitHub-Issues-111111?logo=github)](https://github.com/floppy007/floppyops-lite/issues)
 
 **[Deutsch](#deutsch)** | **[English](#english)**
 
-Current version: **`v1.3.0`**
+Current version: **`v1.4.0`**
 
 Quick links:
 - [Installation](#installation)
@@ -37,6 +37,15 @@ When you rent a dedicated server with Proxmox VE, too many routine tasks still f
 - **ZFS & VM/CT tooling**: snapshot, rollback, clone, and adjust guest hardware/network settings
 
 FloppyOps Lite gives you a direct, self-hosted control surface for exactly those jobs, without adding an external SaaS layer or cluster management complexity.
+
+## What's new in v1.4.0?
+
+Reverse-proxy alias redirects and Cloudflare DNS-01, plus a three-pass hardening of the whole nginx/cert subsystem. Read the [CHANGELOG](CHANGELOG.md) for details.
+
+- **Alias domains with 301 redirect.** Add alias domains (e.g. `www.example.com`, `example.net`) that permanently redirect to a site's main domain. Aliases are included in the certificate, so `https://alias` redirects without a warning, and they appear as `↳ alias → 301` pills in the site overview.
+- **Cloudflare DNS-01 validation, switchable per site.** A dropdown selects `nginx` (HTTP-01) or `Cloudflare DNS` (DNS-01). DNS-01 works for domains behind the Cloudflare proxy and for wildcards, where HTTP-01 cannot — enter a per-domain Cloudflare API token (stored root-only, `0600`). Switch the method anytime.
+- **Renewals are reliable and actually served.** Fixed the `sudo: a password is required` failure (absolute `/usr/bin/certbot`), exit-code + SAN-coverage success detection (locale-independent), a global deploy hook that reloads nginx after every renewal (so DNS-01 certs are served), and rate-limit-safe defaults.
+- **Robust two-phase rollout.** Add/edit stage → issue → finalize with rollback; failures fall back to a clean HTTP config instead of an insecure state; editing a live SSL site no longer drops HTTPS; concurrent operations are serialized.
 
 ## What's new in v1.3.1?
 
@@ -93,6 +102,8 @@ This is a **security release** with breaking auth changes. Read the [CHANGELOG](
 ### Nginx Reverse Proxy
 - All proxy sites with domain, target, SSL status + expiry date
 - **New site** creation (multi-domain, SSL via Certbot)
+- **Alias domains** *(new in v1.4.0)* - alias domains that 301-redirect to the site's main domain, included in the certificate (so `https://alias` redirects without a warning); shown as `↳ alias → 301` in the overview
+- **SSL validation method per site** *(new in v1.4.0)* - choose `nginx` (HTTP-01) or `Cloudflare DNS` (DNS-01); DNS-01 works behind the Cloudflare proxy and for wildcards. Per-domain Cloudflare API token, stored root-only (`0600`). Switchable anytime.
 - Edit site (config editor) and delete
 - **SSL Renew** button per site
 - **SSL Health Check** *(new in v1.1.0)* - Automated check of all sites:
@@ -336,6 +347,14 @@ Wenn du einen Dedicated Server mit Proxmox VE mietest, landest du für viele All
 
 FloppyOps Lite bringt genau diese Aufgaben in eine direkte, selbst gehostete Web-Oberfläche auf deinem Proxmox-Host, ohne externe Plattform und ohne Cluster-Overhead.
 
+### Was ist neu in v1.4.0?
+
+Alias-Weiterleitungen im Reverse Proxy und Cloudflare DNS-01, plus eine dreifache Härtung des gesamten nginx/cert-Teils. Details im [CHANGELOG](CHANGELOG.md).
+
+- **Alias-Domains mit 301-Weiterleitung.** Eine Site kann Alias-Domains (z.B. `www.example.com`, `example.net`) listen, die dauerhaft auf die Hauptdomain umleiten. Die Aliase kommen ins Zertifikat — auch `https://alias` leitet ohne Warnung um; in der Übersicht erscheinen sie als `↳ alias → 301`.
+- **SSL-Validierung pro Site umstellbar (HTTP-01 ↔ Cloudflare DNS-01).** Ein Dropdown wählt `nginx` (HTTP-01) oder `Cloudflare DNS` (DNS-01). DNS-01 funktioniert auch hinter dem Cloudflare-Proxy und für Wildcards, wo HTTP-01 nicht kann — dafür einen Cloudflare-API-Token eintragen (pro Domain, nur für root lesbar `0600`). Methode jederzeit wechselbar.
+- **Erneuerungen laufen zuverlässig und werden ausgeliefert.** Behoben: der „sudo: a password is required"-Fehler (absoluter `/usr/bin/certbot`), Erfolgserkennung über Exit-Code + tatsächliche Zert-Abdeckung (sprachunabhängig), ein Deploy-Hook lädt nginx nach jeder Erneuerung neu (DNS-01-Zerts werden so ausgeliefert), rate-limit-sichere Defaults und ein sauberer HTTP-Rückfall bei Fehlern.
+
 ### Was ist neu in v1.3.0?
 
 Das ist ein **Security-Release** mit Breaking Changes bei der Auth. Vor dem Upgrade bitte das [CHANGELOG](CHANGELOG.md) lesen.
@@ -354,7 +373,7 @@ Das ist ein **Security-Release** mit Breaking Changes bei der Auth. Vor dem Upgr
 | **VMs/CTs** | Status, Start/Stop/Restart, Clone (Full/Linked), Hardware anpassen, IPv4/IPv6 Netzwerk |
 | **Firewall Templates** | 18 Built-in + Custom Templates, editierbare Ports/Sources, Duplikat-Erkennung, VM/CT Firewall-Tabelle |
 | **Fail2ban** | Jails, gebannte IPs, Unban, Config-Editor, Ban-Log |
-| **Nginx Proxy** | Sites, SSL-Ablauf/Renew, Multi-Domain, SSL Health Check, Cloudflare Proxy Support, Setup-Guide |
+| **Nginx Proxy** | Sites, SSL-Ablauf/Renew, Multi-Domain, **Alias-Domains (301)**, **SSL-Validierung wählbar (nginx/Cloudflare DNS-01)**, SSL Health Check, Cloudflare Proxy Support, Setup-Guide |
 | **ZFS** | Eigener Tab - Pools, Datasets, Snapshots, Rollback, Clone (mit IPv6), Auto-Snapshots |
 | **WireGuard** | Tunnel-Info, Live Traffic, Peer Wizard, Config Import, Setup Scripts, Downloads, Log Viewer, Auto-Refresh, Firewall-Integration |
 | **Security** | Port-Scanner, PVE Firewall, Regeln verwalten, One-Click Block, Standard-Regeln, IPv6 NDP Proxy Check |
