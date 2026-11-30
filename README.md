@@ -1,10 +1,8 @@
 # FloppyOps Lite
 
-**Open-source server admin panel for single-host Proxmox VE setups**
+Open-source admin panel for single-host Proxmox VE servers
 
-FloppyOps Lite is a lightweight web UI that runs directly on your Proxmox VE host and brings the day-to-day terminal work for a dedicated server into one focused panel: updates, firewalling, reverse proxying, WireGuard, ZFS, Fail2ban, and VM/CT operations.
-
-Designed for **one rented server, one admin surface, no cluster overhead**.
+FloppyOps Lite is a web UI that runs directly on your Proxmox VE host. It covers the routine work on a dedicated server that otherwise happens in the terminal: updates, firewall, reverse proxy, WireGuard, ZFS, Fail2ban and VM/CT operations. It is meant for one rented server and needs no cluster.
 
 [![License](https://img.shields.io/badge/License-MIT-1f6feb)](LICENSE)
 [![PHP](https://img.shields.io/badge/PHP-8.x-777bb4)](#requirements)
@@ -12,203 +10,200 @@ Designed for **one rented server, one admin surface, no cluster overhead**.
 [![Version](https://img.shields.io/badge/Version-v1.4.0-0a7f5a)](#whats-new-in-v140)
 [![Issues](https://img.shields.io/badge/GitHub-Issues-111111?logo=github)](https://github.com/floppy007/floppyops-lite/issues)
 
-**[Deutsch](#deutsch)** | **[English](#english)**
+[Deutsch](#deutsch) | [English](#english)
 
-Current version: **`v1.4.0`**
+Current version: `v1.4.0`
 
 Quick links:
 - [Installation](#installation)
 - [Updating](#updating)
 - [Features](#features)
-- [Deutsch](#deutsch)
-
----
 
 <a id="english"></a>
 
 ## Why FloppyOps Lite?
 
-When you rent a dedicated server with Proxmox VE, too many routine tasks still fall back to SSH:
+On a rented dedicated server with Proxmox VE, many routine tasks still mean logging in over SSH:
 
-- **Updates & repos**: keep both the host and the app itself current without hand-rolling shell commands
-- **WireGuard**: create tunnels, add peers, import/export configs, inspect logs, and manage peer workflows from the UI
-- **Nginx & SSL**: run reverse proxies, issue certificates, and check certificate health
-- **Security**: review exposed ports, manage host firewall rules, and keep Fail2ban visible
-- **ZFS & VM/CT tooling**: snapshot, rollback, clone, and adjust guest hardware/network settings
+- Updates and repositories for the host and for the app itself
+- WireGuard: creating tunnels, adding peers, importing and exporting configs, reading logs
+- Nginx and SSL: running reverse proxies, issuing certificates, checking certificate health
+- Security: exposed ports, host firewall rules, Fail2ban
+- ZFS and VMs/CTs: snapshots, rollback, clones, guest hardware and network settings
 
-FloppyOps Lite gives you a direct, self-hosted control surface for exactly those jobs, without adding an external SaaS layer or cluster management complexity.
+FloppyOps Lite handles these jobs from a self-hosted web UI, without an external SaaS service and without cluster management.
 
 ## What's new in v1.4.0?
 
-Reverse-proxy alias redirects and Cloudflare DNS-01, plus a three-pass hardening of the whole nginx/cert subsystem. Read the [CHANGELOG](CHANGELOG.md) for details.
+Alias redirects and Cloudflare DNS-01 for the reverse proxy, plus three rounds of hardening for the whole nginx/certificate code. See the [CHANGELOG](CHANGELOG.md) for details.
 
-- **Alias domains with 301 redirect.** Add alias domains (e.g. `www.example.com`, `example.net`) that permanently redirect to a site's main domain. Aliases are included in the certificate, so `https://alias` redirects without a warning, and they appear as `↳ alias → 301` pills in the site overview.
-- **Cloudflare DNS-01 validation, switchable per site.** A dropdown selects `nginx` (HTTP-01) or `Cloudflare DNS` (DNS-01). DNS-01 works for domains behind the Cloudflare proxy and for wildcards, where HTTP-01 cannot — enter a per-domain Cloudflare API token (stored root-only, `0600`). Switch the method anytime.
-- **Renewals are reliable and actually served.** Fixed the `sudo: a password is required` failure (absolute `/usr/bin/certbot`), exit-code + SAN-coverage success detection (locale-independent), a global deploy hook that reloads nginx after every renewal (so DNS-01 certs are served), and rate-limit-safe defaults.
-- **Robust two-phase rollout.** Add/edit stage → issue → finalize with rollback; failures fall back to a clean HTTP config instead of an insecure state; editing a live SSL site no longer drops HTTPS; concurrent operations are serialized.
+- Alias domains with 301 redirect. Alias domains (e.g. `www.example.com`, `example.net`) redirect permanently to a site's main domain. They are included in the certificate, so `https://alias` redirects without a warning, and they appear as `↳ alias → 301` pills in the site overview.
+- Cloudflare DNS-01 validation, selectable per site. A dropdown selects `nginx` (HTTP-01) or `Cloudflare DNS` (DNS-01). DNS-01 also works for domains behind the Cloudflare proxy and for wildcards, where HTTP-01 fails. It needs a Cloudflare API token per domain (stored root-only, `0600`). You can switch the method at any time.
+- Renewals succeed and the new certificates are served. Fixes: the `sudo: a password is required` failure (absolute `/usr/bin/certbot`), success detection via exit code and SAN coverage (independent of locale), a global deploy hook that reloads nginx after every renewal (so DNS-01 certificates are served), and defaults that stay within rate limits.
+- Two-phase rollout. Adding or editing a site runs stage → issue → finalize with rollback. A failure falls back to a clean HTTP config instead of an insecure state, editing a live SSL site keeps HTTPS, and concurrent operations run one after another.
 
 ## What's new in v1.3.1?
 
-Security-audit follow-up: every finding fixed and re-verified. Read the [CHANGELOG](CHANGELOG.md) for details.
+Follow-up to the security audit: every finding is fixed and was checked again. See the [CHANGELOG](CHANGELOG.md) for details.
 
-- **Command/config injection closed in WireGuard.** Live peer changes (`wg set`) no longer go through a shell, and every field written into a tunnel `.conf` is type-validated and CR/LF-rejected, so an authenticated non-root user can no longer smuggle a root `PostUp`.
-- **nginx reverse-proxy editing is validated.** `ip`/`port`/`domain` inputs can no longer inject nginx directives (e.g. `alias /;` for arbitrary file read).
-- **XSS closed across the UI.** All attacker-influenceable server data (log lines, peer/VM names, IPs, cert fields, the `Host` header) is HTML-escaped before rendering.
-- **sudo allowlist tightened to least privilege.** Catch-all rules (`cp *`, `chmod *`, `chown *`, `iptables *`, `pvesh *`, `cat /etc/pve/*`) that allowed a trivial `www-data` → root escape are replaced with rules scoped to the exact commands the panel runs. `setup.sh` generates the hardened ruleset for fresh installs.
+- Command/config injection in WireGuard closed. Live peer changes (`wg set`) no longer go through a shell, and every field written into a tunnel `.conf` is type-checked and rejected if it contains CR/LF, so an authenticated non-root user can no longer slip in a root `PostUp`.
+- nginx reverse proxy editing is validated. The `ip`/`port`/`domain` inputs can no longer inject nginx directives (e.g. `alias /;` for reading arbitrary files).
+- XSS closed across the UI. All server data an attacker could influence (log lines, peer/VM names, IPs, certificate fields, the `Host` header) is HTML-escaped before rendering.
+- sudo allowlist reduced to least privilege. Catch-all rules (`cp *`, `chmod *`, `chown *`, `iptables *`, `pvesh *`, `cat /etc/pve/*`) that allowed a trivial `www-data` → root escape are replaced by rules for exactly the commands the panel runs. `setup.sh` writes the hardened ruleset on fresh installs.
 
 ## What's new in v1.3.0?
 
-This is a **security release** with breaking auth changes. Read the [CHANGELOG](CHANGELOG.md) before upgrading.
+This is a security release with breaking changes to authentication. Read the [CHANGELOG](CHANGELOG.md) before upgrading.
 
-- **Panel access now requires admin-level authorization, not just a valid login.** The panel mirrors PVE's own model: after authentication it checks `Sys.Modify` + `Sys.PowerMgmt` on `/`. PAM users must be root or in the `sudo`/`wheel` group. A read-only PVE user no longer gets full panel control.
-- **WireGuard PostUp/PostDown lines are now allowlist-validated.** The wizard's NAT/Forwarding/sysctl patterns still work; arbitrary shell commands (which `wg-quick` would run as root) are rejected on create/edit and stripped with a warning on import.
-- **Session and login hardening.** Session cookie is now HttpOnly + Secure + SameSite=Strict, session id is regenerated on login (no more fixation), login form is CSRF-protected via a double-submit cookie, and the PVE API call verifies TLS against PVE's own root CA.
-- **nginx security headers refreshed on every update**, with a real Content-Security-Policy and `X-Frame-Options: DENY`. Previously the headers were only written on first install.
-- Carry-overs from v1.2.21-23: **autostart toggle** for WireGuard tunnels and a clearer **BOOT AN** badge in the tunnel card header.
+- Panel access now requires admin rights in addition to a valid login. Like PVE itself, the panel checks `Sys.Modify` + `Sys.PowerMgmt` on `/` after authentication. PAM users must be root or in the `sudo`/`wheel` group. A read-only PVE user no longer gets full control of the panel.
+- WireGuard PostUp/PostDown lines are checked against an allowlist. The wizard's NAT/forwarding/sysctl patterns still work. Arbitrary shell commands (which `wg-quick` would run as root) are rejected on create/edit and removed with a warning on import.
+- Session and login hardening. The session cookie is HttpOnly + Secure + SameSite=Strict, the session ID is regenerated on login (no more session fixation), the login form is protected against CSRF with a double-submit cookie, and the PVE API call verifies TLS against PVE's own root CA.
+- nginx security headers are refreshed on every update and now include a real Content-Security-Policy and `X-Frame-Options: DENY`. Before, the headers were only written on the first install.
+- Carried over from v1.2.21-23: an autostart toggle for WireGuard tunnels and a clearer "BOOT AN" badge in the tunnel card header.
 
 ## Features
 
 ### Dashboard
-- Server status: Hostname, Uptime, CPU %, RAM, Disk
-- **Live Charts** - CPU, RAM, Network I/O, Disk I/O (4s refresh, Chart.js)
-- Fail2ban stats + Nginx site count + Updates count
-- **Subscription status** tile
+- Server status: hostname, uptime, CPU %, RAM, disk
+- Live charts for CPU, RAM, network I/O and disk I/O (Chart.js, refreshed every 4 s)
+- Fail2ban stats, number of Nginx sites, number of pending updates
+- Subscription status tile
 - Auto-refresh every 4 seconds
 
-### VMs & Containers (on Dashboard)
-- Compact table: Status, VMID, Name, Type, vCPU, RAM + Start/Stop/Restart buttons
-- **IP Column** - Colored dots: yellow = public IP, gray = internal IP
-- **Template Assignments** - Shows which firewall template is assigned to each VM/CT
-- **Clone** with Full/Linked Clone option
-- Adjust hardware: CPU, RAM, Swap, Onboot
-- Network: Keep, Customize (IPv4/IPv6 Address, Gateway, Bridge, DNS), or Disconnect
+### VMs and containers (on the dashboard)
+- Compact table: status, VMID, name, type, vCPU, RAM, plus start/stop/restart buttons
+- IP column with colored dots: yellow = public IP, gray = internal IP
+- Template column showing which firewall template is assigned to each VM/CT
+- Clone as full or linked clone
+- Adjust hardware: CPU, RAM, swap, onboot
+- Network: keep, customize (IPv4/IPv6 address, gateway, bridge, DNS) or disconnect
 - Auto-start after clone
 
-### Firewall Templates
-- **18 built-in templates**: Mailcow, Webserver, Database, Proxmox, Docker, DNS, WireGuard, Virtualmin Web, Virtualmin Web+Mail, Nginx Proxy, PostgreSQL, Redis, Elasticsearch, Minecraft, TeamSpeak, Nextcloud, Gitea/GitLab, Monitoring
-- **Custom Templates** - Create, save and reuse your own rule sets
-- **Editable rules** - Ports and sources can be customized before applying
-- **Duplicate detection** - Already existing rules are not created twice
-- **VM/CT Firewall Management** - View/toggle firewall per VM/CT, see status, policy, rule count and assigned template
-- **Two firewall levels**: PVE Host Firewall (Security Check) for the host, VM/CT Firewall (Templates) for individual machines
-- **Compact card layout** - icon + name + rule count inline
+### Firewall templates
+- 18 built-in templates: Mailcow, Webserver, Database, Proxmox, Docker, DNS, WireGuard, Virtualmin Web, Virtualmin Web+Mail, Nginx Proxy, PostgreSQL, Redis, Elasticsearch, Minecraft, TeamSpeak, Nextcloud, Gitea/GitLab, Monitoring
+- Custom templates: create, save and reuse your own rule sets
+- Ports and sources can be edited before a template is applied
+- Rules that already exist are not created twice
+- VM/CT firewall management: view and toggle the firewall per VM/CT, with status, policy, rule count and assigned template
+- Two firewall levels: the PVE host firewall (Security Check) for the host and the VM/CT firewall (templates) for individual machines
+- Compact cards with icon, name and rule count on one line
 
 ### Fail2ban
 - All jails with status (banned IPs, failed logins)
-- **Unban** button per IP
-- Config editor (jail.local) with save & restart
+- Unban button per IP
+- Config editor for jail.local with save and restart
 - Ban log viewer
 
-### Nginx Reverse Proxy
-- All proxy sites with domain, target, SSL status + expiry date
-- **New site** creation (multi-domain, SSL via Certbot)
-- **Alias domains** *(new in v1.4.0)* - alias domains that 301-redirect to the site's main domain, included in the certificate (so `https://alias` redirects without a warning); shown as `↳ alias → 301` in the overview
-- **SSL validation method per site** *(new in v1.4.0)* - choose `nginx` (HTTP-01) or `Cloudflare DNS` (DNS-01); DNS-01 works behind the Cloudflare proxy and for wildcards. Per-domain Cloudflare API token, stored root-only (`0600`). Switchable anytime.
-- Edit site (config editor) and delete
-- **SSL Renew** button per site
-- **SSL Health Check** *(new in v1.1.0)* - Automated check of all sites:
-  - DNS A + AAAA record verification
+### Nginx reverse proxy
+- All proxy sites with domain, target, SSL status and expiry date
+- Create new sites (multiple domains, SSL via Certbot)
+- Alias domains *(new in v1.4.0)*: alias domains that 301-redirect to the site's main domain and are included in the certificate (so `https://alias` redirects without a warning); shown as `↳ alias → 301` in the overview
+- SSL validation method per site *(new in v1.4.0)*: `nginx` (HTTP-01) or `Cloudflare DNS` (DNS-01); DNS-01 works behind the Cloudflare proxy and for wildcards. Cloudflare API token per domain, stored root-only (`0600`). Can be switched at any time.
+- Edit sites (config editor) and delete them
+- SSL renew button per site
+- SSL health check *(new in v1.1.0)* that tests all sites for:
+  - DNS A and AAAA records
   - SSL certificate validity and expiry
-  - Certificate-domain match check
+  - whether the certificate matches the domain
   - IPv4/IPv6 consistency (same certificate on both protocols)
-  - **ipv6only=on detection** with 1-click fix
-- **Cloudflare Proxy Support** - Optional during setup:
-  - Automatic `real_ip` config for correct client IP behind CF Proxy
-  - IP whitelists, logs and Fail2ban work correctly with proxied domains
-- **Setup Guide** with live system checks:
-  - IPv4/IPv6 Forwarding (with fix button)
-  - IPv6 NDP Proxy check (with fix button - needed for IPv6 between bridges)
-  - NAT/Masquerading (with activate button)
-  - **Safer system changes** - forwarding/NDP/NAT fixes now support backup, diff output and dry-run mode before writing persistent config
-  - Internal bridge detection
-  - Nginx + Certbot status
+  - `ipv6only=on`, with a one-click fix
+- Optional Cloudflare proxy support during setup:
+  - `real_ip` config so the correct client IP is seen behind the Cloudflare proxy
+  - IP whitelists, logs and Fail2ban work with proxied domains
+- Setup guide with live system checks:
+  - IPv4/IPv6 forwarding (with fix button)
+  - IPv6 NDP proxy (with fix button, needed for IPv6 between bridges)
+  - NAT/masquerading (with activate button)
+  - Forwarding/NDP/NAT fixes offer a backup, a diff and a dry run before persistent config is written
+  - Detection of internal bridges
+  - Nginx and Certbot status
 
-### ZFS Storage
-- **Pools & Datasets** - utilization, health, fragmentation
-- **Snapshots** - grouped by CT/VM with name, sortable, filterable
-  - **Rollback** - restore to previous state
-  - **Clone** - create new CT/VM from snapshot (full hardware: CPU, RAM, Swap, Onboot + IPv4/IPv6 network customization)
-  - Only 5 most recent shown, rest collapsible
-- **Auto-Snapshots** - zfs-auto-snapshot installation + retention config
-  - Per-dataset toggle
-  - **Editable retention** per interval (frequent, hourly, daily, weekly, monthly)
+### ZFS storage
+- Pools and datasets: utilization, health, fragmentation
+- Snapshots grouped by CT/VM with name, sortable and filterable
+  - Rollback to a previous state
+  - Clone a new CT/VM from a snapshot (full hardware: CPU, RAM, swap, onboot, plus IPv4/IPv6 network settings)
+  - Only the 5 most recent are shown, the rest can be expanded
+- Auto-snapshots: installs zfs-auto-snapshot and configures retention
+  - Toggle per dataset
+  - Retention editable per interval (frequent, hourly, daily, weekly, monthly)
   - Default: 4 frequent, 24 hourly, 31 daily, 8 weekly, 12 monthly (~1 year)
 
 ### WireGuard VPN
-- **Tunnel overview** with peer info (VPN IP, endpoint, handshake, transfer)
-- **Tunnel info bar** - VPN subnet, gateway, port, public key, peer count
-- **Live traffic graph** (Chart.js, 5s interval)
-- **Auto-refresh** - peer status updates every 10 seconds
-- Start / Stop / Restart per tunnel
-- **New tunnel wizard** (3 steps):
-  1. Basics: Interface, Port, IP, Keys (auto-generated)
-  2. Peer: Endpoint, Public Key, Allowed IPs, PSK
-  3. Preview + remote config for copying
-- **Add Peer Wizard** - 2-step wizard for existing tunnels (auto-generated keys, suggested IPs)
-- **Peer Edit Modal** - form-based editing (Name, Endpoint, AllowedIPs, PSK, Keepalive)
-- **Config Import** - import .conf files from other WireGuard servers (upload or paste)
-- **Setup Script Generator** - download .sh scripts for remote peers (installs WG, checks existing configs, starts tunnel)
-- **Download buttons** - .conf and .sh per peer and in wizards
-- **Interface Settings** - form-based editing (Address, Port, PostUp/Down)
-- **Log Viewer** - journalctl + dmesg per tunnel in modal
-- **Restart banner** - persistent notification when config changed since last service start
-- **Firewall Integration** - auto-add UDP port to PVE firewall when creating/importing tunnels
-- **Firewall rules wizard** - NAT, Forwarding, IP-Forward as checkboxes
+- Tunnel overview with peer info (VPN IP, endpoint, handshake, transfer)
+- Tunnel info bar: VPN subnet, gateway, port, public key, peer count
+- Live traffic graph (Chart.js, 5 s interval)
+- Peer status refreshes every 10 seconds
+- Start, stop and restart per tunnel
+- New tunnel wizard in 3 steps:
+  1. Basics: interface, port, IP, keys (generated automatically)
+  2. Peer: endpoint, public key, allowed IPs, PSK
+  3. Preview and remote config for copying
+- Add-peer wizard in 2 steps for existing tunnels (keys generated, IPs suggested)
+- Form for editing peers (name, endpoint, AllowedIPs, PSK, keepalive)
+- Config import of .conf files from other WireGuard servers (upload or paste)
+- Setup script generator: .sh scripts for remote peers that install WireGuard, check existing configs and start the tunnel
+- Download buttons for .conf and .sh per peer and in the wizards
+- Form for interface settings (address, port, PostUp/Down)
+- Log viewer with journalctl and dmesg per tunnel
+- Restart banner that stays visible when the config changed since the last service start
+- Firewall integration: the UDP port is added to the PVE firewall when a tunnel is created or imported
+- Firewall rules wizard with NAT, forwarding and IP forward as checkboxes
 
-### Security Check
-- **Port Scanner** - all listening ports with risk classification (critical/high/medium/low)
-- External vs. local-only detection
-- **PVE Firewall** - Datacenter + Node status, one-click enable (auto-adds SSH + WebUI safety rules)
-- **Firewall Rules** - view, add (modal), delete existing rules
-- **One-Click Block** - block risky ports (rpcbind, MySQL, Redis, etc.) with a single click
-- **Default Rules** - apply recommended ruleset with selectable checkboxes
-- **IPv6 NDP Proxy Check** - detects if NDP proxy is needed, one-click fix (permanent via sysctl.conf)
+### Security check
+- Port scanner: all listening ports with risk level (critical/high/medium/low)
+- Detects whether a port is reachable externally or only locally
+- PVE firewall: datacenter and node status, one-click enable (adds SSH and web UI safety rules automatically)
+- Firewall rules: view, add (modal) and delete existing rules
+- One-click block for risky ports (rpcbind, MySQL, Redis, etc.)
+- Default rules: apply a recommended ruleset, selectable via checkboxes
+- IPv6 NDP proxy check: detects whether an NDP proxy is needed, one-click fix (made permanent via sysctl.conf)
 
 ### Authentication
-- **Realm Selection** - Dropdown like PVE: Proxmox VE (PVE) or Linux (PAM)
-- **PVE Auth** - Login with Proxmox VE users (root@pam, etc.)
-- **PAM Auth** - Linux system users
+- Realm dropdown like in PVE: Proxmox VE (PVE) or Linux (PAM)
+- PVE auth: log in with Proxmox VE users (root@pam, etc.)
+- PAM auth: Linux system users
 - CSRF tokens on all forms
-- **IP Whitelist** - configured during setup (auto-detects SSH client IP)
+- IP whitelist, configured during setup (detects the SSH client IP)
 
-### PVE Dashboard Integration
-- **Toolbar Button** - FloppyOps button in PVE's top toolbar
-- **SSL Access** - Port 8443 with PVE certificate, auto HTTP->HTTPS redirect
-- **apt Hook** - auto-restores integration after PVE updates
+### PVE dashboard integration
+- FloppyOps button in PVE's top toolbar
+- SSL access on port 8443 with the PVE certificate, automatic HTTP->HTTPS redirect
+- apt hook that restores the integration after PVE updates
 
-### Updates & Repositories
-- **System Updates** - check + install (apt dist-upgrade) with one click
-- **Repository Management** - Enterprise / No-Subscription repos with toggle switches
-  - Auto-detect PVE 8 (bookworm, .list) and PVE 9 (trixie, .sources DEB822)
-  - Warnings: Enterprise without subscription, both active, no PVE repo
+### Updates and repositories
+- System updates: check and install (apt dist-upgrade) with one click
+- Repository management: Enterprise and No-Subscription repos with toggle switches
+  - Detects PVE 8 (bookworm, .list) and PVE 9 (trixie, .sources DEB822)
+  - Warnings for Enterprise without subscription, both repos active, or no PVE repo
   - Subscription status display
-- **App Self-Update** - version check against GitHub, one-click update (git pull or download)
-- **Auto-Update** - system + app auto-update with configurable schedule (day + time)
-- **Reboot detection** - banner when system restart required
+- App self-update: version check against GitHub, one-click update (git pull or download)
+- Auto-update for system and app on a configurable schedule (day and time)
+- Banner when a system reboot is required
 
 ### Navigation
-- **6 tabs**: Dashboard, Security, Network, ZFS, Updates, Help
-- **Dashboard** includes VMs/CTs table + subscription status
-- **Security** groups: Firewall Templates + Security Check + Fail2ban
-- **Network** groups: Nginx Reverse Proxy + WireGuard VPN
-- **Help** page with search and collapsible sections
-- **Spinners** on all loading states
+- 6 tabs: Dashboard, Security, Network, ZFS, Updates, Help
+- Dashboard includes the VM/CT table and the subscription status
+- Security contains firewall templates, security check and Fail2ban
+- Network contains the Nginx reverse proxy and WireGuard VPN
+- Help page with search and collapsible sections
+- Spinners on all loading states
 
 ### More
-- Deutsch / English - language toggle in topbar
+- Deutsch / English language toggle in the top bar
 - Responsive layout (mobile-friendly)
 - Dark theme with accent color
-- Login page uses local system font stacks only (no external font request)
-- Tab persists after reload (URL hash)
-- Bug report + Feature request links (GitHub Issues)
+- The login page uses local system fonts only (no external font request)
+- The current tab persists after a reload (URL hash)
+- Links for bug reports and feature requests (GitHub Issues)
 
 ## Requirements
 
-- **Proxmox VE 8+** on a dedicated server (Hetzner, OVH, Netcup, etc.)
-- **Root access** (SSH or console)
+- Proxmox VE 8+ on a dedicated server (Hetzner, OVH, Netcup, etc.)
+- Root access (SSH or console)
 - Internet connection (for package installation)
 
-> PHP, Nginx and all other dependencies are installed automatically by the setup script.
+> The setup script installs PHP, Nginx and all other dependencies.
 
 ## Installation
 
@@ -231,30 +226,30 @@ Or with a domain for automatic SSL:
 bash setup.sh --domain admin.example.com
 ```
 
-**3. The setup wizard will guide you through:**
+**3. The setup wizard asks for the following:**
 
 | Step | What happens |
 |------|-------------|
-| **Language** | Choose English or Deutsch |
-| **Modules** | Select which modules to install (Fail2ban, Nginx Proxy, ZFS, WireGuard) - or install all |
-| **Dependencies** | Installs PHP-FPM, Nginx, and selected module packages automatically |
-| **IP Whitelist** | Restrict panel access to your IP or subnet (recommended). Your SSH client IP is detected automatically |
-| **Cloudflare** | Optional: Configure `real_ip` for correct client IPs behind Cloudflare Proxy |
-| **SSL** | If `--domain` is set: automatic Let's Encrypt certificate via Certbot |
-| **PVE Integration** | Adds a FloppyOps button to the PVE toolbar + SSL access on port 8443 |
+| Language | Choose English or Deutsch |
+| Modules | Select which modules to install (Fail2ban, Nginx Proxy, ZFS, WireGuard), or all of them |
+| Dependencies | Installs PHP-FPM, Nginx and the packages for the selected modules |
+| IP Whitelist | Restrict panel access to your IP or subnet (recommended). Your SSH client IP is detected automatically |
+| Cloudflare | Optional: configure `real_ip` for correct client IPs behind the Cloudflare proxy |
+| SSL | If `--domain` is set: Let's Encrypt certificate via Certbot |
+| PVE Integration | Adds a FloppyOps button to the PVE toolbar and SSL access on port 8443 |
 
 **4. Open the panel in your browser:**
 
 | Access | URL |
 |--------|-----|
-| **HTTP** | `http://YOUR-SERVER-IP` |
-| **SSL (PVE cert)** | `https://YOUR-SERVER-IP:8443` |
-| **Custom domain** | `https://admin.example.com` (if `--domain` was used) |
-| **PVE Toolbar** | Click the FloppyOps button in your PVE web interface |
+| HTTP | `http://YOUR-SERVER-IP` |
+| SSL (PVE cert) | `https://YOUR-SERVER-IP:8443` |
+| Custom domain | `https://admin.example.com` (if `--domain` was used) |
+| PVE Toolbar | Click the FloppyOps button in your PVE web interface |
 
-Login with a **PVE user holding the Administrator role** (Sys.Modify + Sys.PowerMgmt on `/`) or a **Linux user that is root or in the `sudo`/`wheel` group**. The panel verifies the authorization rights after login, the same way PVE itself does. A valid ticket alone is not sufficient.
+Log in with a **PVE user holding the Administrator role** (Sys.Modify + Sys.PowerMgmt on `/`) or a **Linux user that is root or in the `sudo`/`wheel` group**. After login the panel checks these permissions the same way PVE does, so a valid ticket alone is not enough.
 
-### Setup Options
+### Setup options
 
 | Option | Description |
 |--------|-------------|
@@ -264,22 +259,22 @@ Login with a **PVE user holding the Administrator role** (Sys.Modify + Sys.Power
 
 ### Updating
 
-The panel has a built-in self-update feature (Updates tab). You can also update manually:
+The panel can update itself (Updates tab). You can also update manually:
 
 ```bash
 cd /var/www/server-admin
 bash update.sh
 ```
 
-`bash update.sh` is the recommended update path for both Git-based and non-Git installs.
+`bash update.sh` is the recommended way to update, for Git-based and non-Git installs alike.
 
-- Git installs: pulls the latest code, validates the release tree, creates a backup, and synchronizes the full app tree
+- Git installs: pulls the latest code, validates the release tree, creates a backup and synchronizes the full app tree
 - Non-Git installs: use `bash update.sh --from /path/to/floppyops-lite`
 - `config.php` and `data/` are preserved
 - For Git-based installs, the worktree must be clean
-- The in-app update button uses the same `update.sh` backend
+- The update button in the app uses the same `update.sh`
 
-> **Upgrading from a version before v1.3.1:** that first update is still driven by your *old* `update.sh`, which only appends sudoers rules. To fully apply the hardened ruleset (remove old `cp */chmod */pvesh *` catch-alls, add the new scoped rules), run `bash update.sh` once more afterwards, or run `sudo bash setup.sh` once. From v1.3.1 onward a single `update.sh` regenerates `/etc/sudoers.d/server-admin` completely. Versions before v1.2.1 predate `update.sh`: run `sudo bash setup.sh` once, then `update.sh` works. See [RELEASE_NOTES.md](RELEASE_NOTES.md#upgrade--update).
+> **Upgrading from a version before v1.3.1:** the first update still runs your *old* `update.sh`, which only appends sudoers rules. To apply the hardened ruleset completely (remove the old `cp */chmod */pvesh *` catch-alls, add the new scoped rules), run `bash update.sh` once more afterwards, or run `sudo bash setup.sh` once. From v1.3.1 on, a single `update.sh` run regenerates `/etc/sudoers.d/server-admin` completely. Versions before v1.2.1 have no `update.sh` yet: run `sudo bash setup.sh` once, after that `update.sh` works. See [RELEASE_NOTES.md](RELEASE_NOTES.md#upgrade--update).
 
 ## Architecture
 
@@ -321,15 +316,13 @@ setup.sh            → Automated setup script, writes /etc/sudoers.d/server-adm
 update.sh           → Update script, also refreshes sudoers + security headers
 ```
 
-Modular PHP app - no framework, no database, no external dependencies (except Chart.js for the traffic graph).
+Modular PHP app without framework, database or external dependencies (apart from Chart.js for the traffic graph).
 
 ## License
 
-MIT License - free to use and modify.
+MIT License, free to use and modify.
 
-**Footer attribution must remain** (see [LICENSE](LICENSE)).
-
----
+The footer attribution must remain (see [LICENSE](LICENSE)).
 
 <a id="deutsch"></a>
 
@@ -337,58 +330,58 @@ MIT License - free to use and modify.
 
 ### Warum FloppyOps Lite?
 
-Wenn du einen Dedicated Server mit Proxmox VE mietest, landest du für viele Alltagsaufgaben immer noch im Terminal:
+Wer einen Dedicated Server mit Proxmox VE mietet, landet für viele Alltagsaufgaben immer noch im Terminal:
 
-- **Updates & Repos**: Host und App aktuell halten, ohne ständig Shell-Kommandos von Hand abzufeuern
-- **WireGuard**: Tunnel anlegen, Peers verwalten, Configs importieren/exportieren und Logs prüfen
-- **Nginx & SSL**: Reverse Proxies betreiben, Zertifikate ausrollen und SSL-Status sauber im Blick behalten
-- **Security**: offene Ports, Host-Firewall und Fail2ban zentral sehen und bedienen
-- **ZFS & VM/CT-Workflows**: Snapshots, Rollback, Clone und Hardware-/Netzwerk-Anpassungen direkt im Panel
+- Updates und Repositories für Host und App
+- WireGuard: Tunnel anlegen, Peers verwalten, Configs importieren/exportieren, Logs prüfen
+- Nginx und SSL: Reverse Proxies betreiben, Zertifikate ausstellen, SSL-Status prüfen
+- Sicherheit: offene Ports, Host-Firewall und Fail2ban
+- ZFS und VMs/CTs: Snapshots, Rollback, Clone, Hardware- und Netzwerk-Anpassungen
 
-FloppyOps Lite bringt genau diese Aufgaben in eine direkte, selbst gehostete Web-Oberfläche auf deinem Proxmox-Host, ohne externe Plattform und ohne Cluster-Overhead.
+FloppyOps Lite erledigt diese Aufgaben in einer selbst gehosteten Weboberfläche auf deinem Proxmox-Host, ohne externe Plattform und ohne Cluster.
 
 ### Was ist neu in v1.4.0?
 
-Alias-Weiterleitungen im Reverse Proxy und Cloudflare DNS-01, plus eine dreifache Härtung des gesamten nginx/cert-Teils. Details im [CHANGELOG](CHANGELOG.md).
+Alias-Weiterleitungen im Reverse Proxy und Cloudflare DNS-01, dazu drei Härtungsrunden für den gesamten nginx/Zertifikats-Teil. Details im [CHANGELOG](CHANGELOG.md).
 
-- **Alias-Domains mit 301-Weiterleitung.** Eine Site kann Alias-Domains (z.B. `www.example.com`, `example.net`) listen, die dauerhaft auf die Hauptdomain umleiten. Die Aliase kommen ins Zertifikat — auch `https://alias` leitet ohne Warnung um; in der Übersicht erscheinen sie als `↳ alias → 301`.
-- **SSL-Validierung pro Site umstellbar (HTTP-01 ↔ Cloudflare DNS-01).** Ein Dropdown wählt `nginx` (HTTP-01) oder `Cloudflare DNS` (DNS-01). DNS-01 funktioniert auch hinter dem Cloudflare-Proxy und für Wildcards, wo HTTP-01 nicht kann — dafür einen Cloudflare-API-Token eintragen (pro Domain, nur für root lesbar `0600`). Methode jederzeit wechselbar.
-- **Erneuerungen laufen zuverlässig und werden ausgeliefert.** Behoben: der „sudo: a password is required"-Fehler (absoluter `/usr/bin/certbot`), Erfolgserkennung über Exit-Code + tatsächliche Zert-Abdeckung (sprachunabhängig), ein Deploy-Hook lädt nginx nach jeder Erneuerung neu (DNS-01-Zerts werden so ausgeliefert), rate-limit-sichere Defaults und ein sauberer HTTP-Rückfall bei Fehlern.
+- Alias-Domains mit 301-Weiterleitung. Eine Site kann Alias-Domains (z.B. `www.example.com`, `example.net`) haben, die dauerhaft auf die Hauptdomain umleiten. Die Aliase stehen mit im Zertifikat, daher leitet auch `https://alias` ohne Warnung um. In der Übersicht erscheinen sie als `↳ alias → 301`.
+- SSL-Validierung pro Site umstellbar (HTTP-01 oder Cloudflare DNS-01). Ein Dropdown wählt `nginx` (HTTP-01) oder `Cloudflare DNS` (DNS-01). DNS-01 funktioniert auch hinter dem Cloudflare-Proxy und für Wildcards, wo HTTP-01 scheitert. Dafür wird pro Domain ein Cloudflare-API-Token eingetragen (nur für root lesbar, `0600`). Die Methode lässt sich jederzeit wechseln.
+- Erneuerungen laufen zuverlässig, und die neuen Zertifikate werden auch ausgeliefert. Behoben: der Fehler „sudo: a password is required" (absoluter `/usr/bin/certbot`), Erfolgserkennung über Exit-Code und tatsächliche Zertifikatsabdeckung (sprachunabhängig), ein Deploy-Hook lädt nginx nach jeder Erneuerung neu (damit DNS-01-Zertifikate ausgeliefert werden), Standardwerte innerhalb der Rate-Limits und ein sauberer HTTP-Rückfall bei Fehlern.
 
 ### Was ist neu in v1.3.0?
 
-Das ist ein **Security-Release** mit Breaking Changes bei der Auth. Vor dem Upgrade bitte das [CHANGELOG](CHANGELOG.md) lesen.
+Das ist ein Security-Release mit Breaking Changes bei der Anmeldung. Vor dem Upgrade bitte das [CHANGELOG](CHANGELOG.md) lesen.
 
-- **Panel-Zugriff braucht jetzt Admin-Rechte, nicht nur ein gültiges Login.** Das Panel spiegelt das PVE-Modell: nach der Authentifizierung wird `Sys.Modify` + `Sys.PowerMgmt` auf `/` geprüft. PAM-User müssen root oder in der `sudo`/`wheel`-Gruppe sein. Ein Read-Only-PVE-User kommt nicht mehr ins Panel.
-- **WireGuard PostUp/PostDown gegen Allowlist validiert.** Die NAT/Forwarding/sysctl-Muster des Wizards funktionieren weiter; beliebige Shell-Befehle (die `wg-quick` als root ausführen würde) werden beim Anlegen/Editieren abgelehnt und beim Import mit Warnung entfernt.
-- **Session- und Login-Härtung.** Session-Cookie ist jetzt HttpOnly + Secure + SameSite=Strict, Session-ID wird beim Login regeneriert (keine Fixation mehr), Login-Form per Double-Submit-Cookie gegen CSRF gesichert, und der PVE-API-Call verifiziert TLS gegen PVEs eigene Root-CA.
-- **nginx-Security-Header werden bei jedem Update aktualisiert**, mit echter Content-Security-Policy und `X-Frame-Options: DENY`. Vorher wurden die Header nur beim Erstinstall geschrieben.
-- Mit übernommen aus v1.2.21-23: **Autostart-Toggle** für WireGuard-Tunnel und ein klareres **BOOT AN** Badge im Tunnel-Header.
+- Für den Panel-Zugriff reicht ein gültiges Login nicht mehr, es braucht Admin-Rechte. Wie PVE selbst prüft das Panel nach der Authentifizierung `Sys.Modify` + `Sys.PowerMgmt` auf `/`. PAM-User müssen root oder in der `sudo`/`wheel`-Gruppe sein. Ein Read-Only-PVE-User kommt nicht mehr ins Panel.
+- WireGuard PostUp/PostDown werden gegen eine Allowlist geprüft. Die NAT/Forwarding/sysctl-Muster des Wizards funktionieren weiter. Beliebige Shell-Befehle (die `wg-quick` als root ausführen würde) werden beim Anlegen/Bearbeiten abgelehnt und beim Import mit Warnung entfernt.
+- Session- und Login-Härtung. Das Session-Cookie ist HttpOnly + Secure + SameSite=Strict, die Session-ID wird beim Login neu erzeugt (keine Session Fixation mehr), das Login-Formular ist per Double-Submit-Cookie gegen CSRF gesichert, und der PVE-API-Aufruf prüft TLS gegen die eigene Root-CA von PVE.
+- Die nginx-Security-Header werden bei jedem Update aktualisiert und enthalten jetzt eine echte Content-Security-Policy und `X-Frame-Options: DENY`. Vorher wurden sie nur bei der Erstinstallation geschrieben.
+- Übernommen aus v1.2.21-23: ein Autostart-Schalter für WireGuard-Tunnel und ein deutlicheres „BOOT AN"-Badge im Tunnel-Header.
 
 ### Features
 
 | Bereich | Funktionen |
 |---------|-----------|
-| **Dashboard** | Uptime, CPU, RAM, Disk, Live-Charts, Fail2ban Stats, Nginx Sites, Subscription-Status, VMs/CTs Tabelle |
-| **VMs/CTs** | Status, Start/Stop/Restart, Clone (Full/Linked), Hardware anpassen, IPv4/IPv6 Netzwerk |
-| **Firewall Templates** | 18 Built-in + Custom Templates, editierbare Ports/Sources, Duplikat-Erkennung, VM/CT Firewall-Tabelle |
-| **Fail2ban** | Jails, gebannte IPs, Unban, Config-Editor, Ban-Log |
-| **Nginx Proxy** | Sites, SSL-Ablauf/Renew, Multi-Domain, **Alias-Domains (301)**, **SSL-Validierung wählbar (nginx/Cloudflare DNS-01)**, SSL Health Check, Cloudflare Proxy Support, Setup-Guide |
-| **ZFS** | Eigener Tab - Pools, Datasets, Snapshots, Rollback, Clone (mit IPv6), Auto-Snapshots |
-| **WireGuard** | Tunnel-Info, Live Traffic, Peer Wizard, Config Import, Setup Scripts, Downloads, Log Viewer, Auto-Refresh, Firewall-Integration |
-| **Security** | Port-Scanner, PVE Firewall, Regeln verwalten, One-Click Block, Standard-Regeln, IPv6 NDP Proxy Check |
-| **Navigation** | 6 Tabs (Dashboard, Security, Network, ZFS, Updates, Help), Spinner, Hilfe mit Suche |
-| **Auth** | Realm-Dropdown (PVE/PAM), CSRF, IP-Whitelist (im Setup konfigurierbar) |
-| **PVE Integration** | Toolbar-Button, SSL Port 8443, apt-Hook |
-| **i18n** | Deutsch + Englisch |
+| Dashboard | Uptime, CPU, RAM, Disk, Live-Charts, Fail2ban Stats, Nginx Sites, Subscription-Status, VMs/CTs Tabelle |
+| VMs/CTs | Status, Start/Stop/Restart, Clone (Full/Linked), Hardware anpassen, IPv4/IPv6 Netzwerk |
+| Firewall Templates | 18 Built-in + Custom Templates, editierbare Ports/Sources, Duplikat-Erkennung, VM/CT Firewall-Tabelle |
+| Fail2ban | Jails, gebannte IPs, Unban, Config-Editor, Ban-Log |
+| Nginx Proxy | Sites, SSL-Ablauf/Renew, Multi-Domain, Alias-Domains (301), SSL-Validierung wählbar (nginx/Cloudflare DNS-01), SSL Health Check, Cloudflare Proxy Support, Setup-Guide |
+| ZFS | Eigener Tab: Pools, Datasets, Snapshots, Rollback, Clone (mit IPv6), Auto-Snapshots |
+| WireGuard | Tunnel-Info, Live Traffic, Peer Wizard, Config Import, Setup Scripts, Downloads, Log Viewer, Auto-Refresh, Firewall-Integration |
+| Security | Port-Scanner, PVE Firewall, Regeln verwalten, One-Click Block, Standard-Regeln, IPv6 NDP Proxy Check |
+| Navigation | 6 Tabs (Dashboard, Security, Network, ZFS, Updates, Help), Spinner, Hilfe mit Suche |
+| Auth | Realm-Dropdown (PVE/PAM), CSRF, IP-Whitelist (im Setup konfigurierbar) |
+| PVE Integration | Toolbar-Button, SSL Port 8443, apt-Hook |
+| i18n | Deutsch + Englisch |
 
 ### Voraussetzungen
 
-- **Proxmox VE 8+** auf einem Dedicated Server (Hetzner, OVH, Netcup, etc.)
-- **Root-Zugriff** (SSH oder Konsole)
-- Internetverbindung (für Paketinstallation)
+- Proxmox VE 8+ auf einem Dedicated Server (Hetzner, OVH, Netcup, etc.)
+- Root-Zugriff (SSH oder Konsole)
+- Internetverbindung (für die Paketinstallation)
 
-> PHP, Nginx und alle weiteren Abhängigkeiten werden automatisch vom Setup-Script installiert.
+> PHP, Nginx und alle weiteren Abhängigkeiten installiert das Setup-Script.
 
 ### Installation
 
@@ -411,28 +404,28 @@ Oder mit Domain für automatisches SSL:
 bash setup.sh --domain admin.example.com
 ```
 
-**3. Der Setup-Wizard führt durch die Konfiguration:**
+**3. Der Setup-Wizard fragt Folgendes ab:**
 
 | Schritt | Was passiert |
 |---------|-------------|
-| **Sprache** | Deutsch oder English wählen |
-| **Module** | Welche Module installiert werden sollen (Fail2ban, Nginx Proxy, ZFS, WireGuard) - oder alle |
-| **Abhängigkeiten** | Installiert PHP-FPM, Nginx und ausgewählte Modul-Pakete automatisch |
-| **IP-Whitelist** | Panel-Zugriff auf deine IP oder Subnetz beschränken (empfohlen). Deine SSH-Client-IP wird automatisch erkannt |
-| **Cloudflare** | Optional: `real_ip` Konfiguration für korrekte Client-IPs hinter Cloudflare Proxy |
-| **SSL** | Bei `--domain`: automatisches Let's Encrypt Zertifikat via Certbot |
-| **PVE-Integration** | FloppyOps-Button in der PVE-Toolbar + SSL-Zugang auf Port 8443 |
+| Sprache | Deutsch oder English wählen |
+| Module | Welche Module installiert werden sollen (Fail2ban, Nginx Proxy, ZFS, WireGuard), oder alle |
+| Abhängigkeiten | Installiert PHP-FPM, Nginx und die Pakete der ausgewählten Module |
+| IP-Whitelist | Panel-Zugriff auf deine IP oder dein Subnetz beschränken (empfohlen). Deine SSH-Client-IP wird automatisch erkannt |
+| Cloudflare | Optional: `real_ip`-Konfiguration für korrekte Client-IPs hinter dem Cloudflare-Proxy |
+| SSL | Bei `--domain`: Let's-Encrypt-Zertifikat via Certbot |
+| PVE-Integration | FloppyOps-Button in der PVE-Toolbar und SSL-Zugang auf Port 8443 |
 
 **4. Panel im Browser öffnen:**
 
 | Zugang | URL |
 |--------|-----|
-| **HTTP** | `http://DEINE-SERVER-IP` |
-| **SSL (PVE-Zertifikat)** | `https://DEINE-SERVER-IP:8443` |
-| **Eigene Domain** | `https://admin.example.com` (wenn `--domain` gesetzt) |
-| **PVE-Toolbar** | FloppyOps-Button in der PVE-Weboberfläche |
+| HTTP | `http://DEINE-SERVER-IP` |
+| SSL (PVE-Zertifikat) | `https://DEINE-SERVER-IP:8443` |
+| Eigene Domain | `https://admin.example.com` (wenn `--domain` gesetzt) |
+| PVE-Toolbar | FloppyOps-Button in der PVE-Weboberfläche |
 
-Login mit einem **PVE-Benutzer mit Administrator-Rolle** (Sys.Modify + Sys.PowerMgmt auf `/`) oder einem **Linux-User der root ist oder in der `sudo`/`wheel`-Gruppe**. Das Panel prüft die Autorisierung nach dem Login, genau wie PVE selbst. Ein gültiges Ticket allein reicht nicht.
+Anmelden mit einem **PVE-Benutzer mit Administrator-Rolle** (Sys.Modify + Sys.PowerMgmt auf `/`) oder einem **Linux-User, der root ist oder in der `sudo`/`wheel`-Gruppe**. Das Panel prüft diese Rechte nach dem Login genauso wie PVE selbst; ein gültiges Ticket allein reicht nicht.
 
 ### Setup-Optionen
 
@@ -444,26 +437,24 @@ Login mit einem **PVE-Benutzer mit Administrator-Rolle** (Sys.Modify + Sys.Power
 
 ### Aktualisieren
 
-Das Panel hat eine eingebaute Self-Update-Funktion (Updates-Tab). Manuell geht es auch:
+Das Panel kann sich selbst aktualisieren (Updates-Tab). Manuell geht es auch:
 
 ```bash
 cd /var/www/server-admin
 bash update.sh
 ```
 
-`bash update.sh` ist der empfohlene Update-Weg für Git- und Nicht-Git-Installationen.
+`bash update.sh` ist der empfohlene Update-Weg, für Git- und Nicht-Git-Installationen.
 
-- Git-Installationen: holen den neuesten Code, validieren den Release-Dateisatz, erstellen ein Backup und synchronisieren den vollständigen App-Baum
+- Git-Installationen: holen den neuesten Code, prüfen den Release-Dateisatz, legen ein Backup an und synchronisieren den vollständigen App-Baum
 - Nicht-Git-Installationen: `bash update.sh --from /pfad/zu/floppyops-lite`
 - `config.php` und `data/` bleiben erhalten
 - Bei Git-Installationen muss der Worktree sauber sein
-- Der In-App-Update-Button nutzt denselben `update.sh`-Backend-Pfad
+- Der Update-Button in der App nutzt dasselbe `update.sh`
 
-> **Upgrade von einer Version VOR v1.3.1:** Das erste Update wird noch von deiner *alten* `update.sh` gesteuert, die sudoers-Regeln nur ergänzt. Damit das gehärtete Regelwerk vollständig greift (alte `cp */chmod */pvesh *`-Catch-alls entfernen, neue scoped Rules ergänzen), danach einmal zusätzlich `bash update.sh` ausführen, oder einmalig `sudo bash setup.sh`. Ab v1.3.1 genügt **ein** `update.sh`-Lauf: `/etc/sudoers.d/server-admin` wird komplett neu generiert. Versionen vor v1.2.1 haben noch kein `update.sh`: einmal `sudo bash setup.sh`, danach läuft `update.sh`. Siehe [RELEASE_NOTES.md](RELEASE_NOTES.md#upgrade--update).
-
----
+> **Upgrade von einer Version vor v1.3.1:** Das erste Update läuft noch über deine *alte* `update.sh`, die sudoers-Regeln nur ergänzt. Damit das gehärtete Regelwerk vollständig greift (alte `cp */chmod */pvesh *`-Catch-alls entfernen, neue eng gefasste Regeln ergänzen), danach einmal zusätzlich `bash update.sh` ausführen oder einmalig `sudo bash setup.sh`. Ab v1.3.1 genügt ein einziger `update.sh`-Lauf: `/etc/sudoers.d/server-admin` wird komplett neu erzeugt. Versionen vor v1.2.1 haben noch kein `update.sh`: einmal `sudo bash setup.sh`, danach funktioniert `update.sh`. Siehe [RELEASE_NOTES.md](RELEASE_NOTES.md#upgrade--update).
 
 ## Links
 
-- **FloppyOps PVE Manager** (Full Version): [floppyops.com](https://floppyops.com)
-- **Author**: Florian Hesse - [Comnic-IT](https://comnic-it.de)
+- FloppyOps PVE Manager (full version): [floppyops.com](https://floppyops.com)
+- Author: Florian Hesse, [Comnic-IT](https://comnic-it.de)
