@@ -4,9 +4,9 @@ Open-source admin panel for single-host Proxmox VE servers
 
 FloppyOps Lite is a web UI that runs directly on your Proxmox VE host. It covers the routine work on a dedicated server that otherwise happens in the terminal: updates, firewall, reverse proxy, WireGuard, ZFS, Fail2ban and VM/CT operations. It is meant for one rented server and needs no cluster.
 
-[![License](https://img.shields.io/badge/License-MIT-1f6feb)](LICENSE)
+[![License](https://img.shields.io/badge/License-MIT%20with%20attribution-1f6feb)](LICENSE)
 [![PHP](https://img.shields.io/badge/PHP-8.x-777bb4)](#requirements)
-[![Proxmox VE](https://img.shields.io/badge/Proxmox_VE-8%2B-e57000)](#requirements)
+[![Proxmox VE](https://img.shields.io/badge/Proxmox_VE-8%20%7C%209-e57000)](#requirements)
 [![Version](https://img.shields.io/badge/Version-v1.4.0-0a7f5a)](#whats-new-in-v140)
 [![Issues](https://img.shields.io/badge/GitHub-Issues-111111?logo=github)](https://github.com/floppy007/floppyops-lite/issues)
 
@@ -101,7 +101,7 @@ This is a security release with breaking changes to authentication. Read the [CH
 - SSL validation method per site *(new in v1.4.0)*: `nginx` (HTTP-01) or `Cloudflare DNS` (DNS-01); DNS-01 works behind the Cloudflare proxy and for wildcards. Cloudflare API token per domain, stored root-only (`0600`). Can be switched at any time.
 - Edit sites (config editor) and delete them
 - SSL renew button per site
-- SSL health check *(new in v1.1.0)* that tests all sites for:
+- SSL health check that tests all sites for:
   - DNS A and AAAA records
   - SSL certificate validity and expiry
   - whether the certificate matches the domain
@@ -199,7 +199,7 @@ This is a security release with breaking changes to authentication. Read the [CH
 
 ## Requirements
 
-- Proxmox VE 8+ on a dedicated server (Hetzner, OVH, Netcup, etc.)
+- Proxmox VE 8 or 9 on a dedicated server (Hetzner, OVH, Netcup, etc.)
 - Root access (SSH or console)
 - Internet connection (for package installation)
 
@@ -256,6 +256,8 @@ Log in with a **PVE user holding the Administrator role** (Sys.Modify + Sys.Powe
 | `--domain FQDN` | Domain for the panel - enables nginx vHost + SSL via Certbot |
 | `--dir /path` | Install directory (default: `/var/www/server-admin`) |
 | `--no-ssl` | Skip Let's Encrypt SSL certificate |
+
+The default directory name `server-admin` is historical. `setup.sh` and `update.sh` still use `/var/www/server-admin` as the default, and the sudoers file is called `/etc/sudoers.d/server-admin`.
 
 ### Updating
 
@@ -320,9 +322,9 @@ Modular PHP app without framework, database or external dependencies (apart from
 
 ## License
 
-MIT License, free to use and modify.
+MIT License with an attribution clause, free to use and modify. See [LICENSE](LICENSE).
 
-The footer attribution must remain (see [LICENSE](LICENSE)).
+The footer credit ("FloppyOps Lite", "Florian Hesse", "Comnic-IT") must stay visible and unmodified in all copies and derivative works.
 
 <a id="deutsch"></a>
 
@@ -346,7 +348,17 @@ Alias-Weiterleitungen im Reverse Proxy und Cloudflare DNS-01, dazu drei Härtung
 
 - Alias-Domains mit 301-Weiterleitung. Eine Site kann Alias-Domains (z.B. `www.example.com`, `example.net`) haben, die dauerhaft auf die Hauptdomain umleiten. Die Aliase stehen mit im Zertifikat, daher leitet auch `https://alias` ohne Warnung um. In der Übersicht erscheinen sie als `↳ alias → 301`.
 - SSL-Validierung pro Site umstellbar (HTTP-01 oder Cloudflare DNS-01). Ein Dropdown wählt `nginx` (HTTP-01) oder `Cloudflare DNS` (DNS-01). DNS-01 funktioniert auch hinter dem Cloudflare-Proxy und für Wildcards, wo HTTP-01 scheitert. Dafür wird pro Domain ein Cloudflare-API-Token eingetragen (nur für root lesbar, `0600`). Die Methode lässt sich jederzeit wechseln.
-- Erneuerungen laufen zuverlässig, und die neuen Zertifikate werden auch ausgeliefert. Behoben: der Fehler „sudo: a password is required" (absoluter `/usr/bin/certbot`), Erfolgserkennung über Exit-Code und tatsächliche Zertifikatsabdeckung (sprachunabhängig), ein Deploy-Hook lädt nginx nach jeder Erneuerung neu (damit DNS-01-Zertifikate ausgeliefert werden), Standardwerte innerhalb der Rate-Limits und ein sauberer HTTP-Rückfall bei Fehlern.
+- Erneuerungen laufen zuverlässig, und die neuen Zertifikate werden auch ausgeliefert. Behoben: der Fehler „sudo: a password is required" (absoluter `/usr/bin/certbot`), Erfolgserkennung über Exit-Code und tatsächliche Zertifikatsabdeckung (sprachunabhängig), ein Deploy-Hook lädt nginx nach jeder Erneuerung neu (damit DNS-01-Zertifikate ausgeliefert werden) und Standardwerte, die innerhalb der Rate-Limits bleiben.
+- Zweiphasiger Rollout. Anlegen oder Bearbeiten einer Site läuft in den Schritten Staging → Ausstellen → Abschluss, mit Rollback. Bei einem Fehler fällt die Site auf eine saubere HTTP-Konfiguration zurück statt in einem unsicheren Zustand zu bleiben, beim Bearbeiten einer laufenden SSL-Site bleibt HTTPS erhalten, und gleichzeitige Vorgänge laufen nacheinander.
+
+### Was ist neu in v1.3.1?
+
+Nacharbeit zum Security-Audit: Alle Befunde sind behoben und wurden erneut geprüft. Details im [CHANGELOG](CHANGELOG.md).
+
+- Command- und Config-Injection in WireGuard geschlossen. Live-Änderungen an Peers (`wg set`) laufen nicht mehr über eine Shell, und jedes Feld, das in eine Tunnel-`.conf` geschrieben wird, wird typgeprüft und bei CR/LF abgelehnt. Ein angemeldeter Benutzer ohne root-Rechte kann so kein root-`PostUp` mehr einschleusen.
+- Das Bearbeiten im nginx-Reverse-Proxy wird validiert. Über die Eingaben `ip`/`port`/`domain` lassen sich keine nginx-Direktiven mehr einschleusen (z.B. `alias /;` zum Lesen beliebiger Dateien).
+- XSS in der gesamten Oberfläche geschlossen. Alle Serverdaten, die ein Angreifer beeinflussen könnte (Logzeilen, Peer- und VM-Namen, IPs, Zertifikatsfelder, der `Host`-Header), werden vor der Ausgabe HTML-escaped.
+- sudo-Allowlist auf das Nötigste reduziert. Catch-all-Regeln (`cp *`, `chmod *`, `chown *`, `iptables *`, `pvesh *`, `cat /etc/pve/*`), mit denen `www-data` trivial zu root werden konnte, sind durch Regeln für genau die Befehle ersetzt, die das Panel ausführt. `setup.sh` schreibt das gehärtete Regelwerk bei Neuinstallationen.
 
 ### Was ist neu in v1.3.0?
 
@@ -377,7 +389,7 @@ Das ist ein Security-Release mit Breaking Changes bei der Anmeldung. Vor dem Upg
 
 ### Voraussetzungen
 
-- Proxmox VE 8+ auf einem Dedicated Server (Hetzner, OVH, Netcup, etc.)
+- Proxmox VE 8 oder 9 auf einem Dedicated Server (Hetzner, OVH, Netcup, etc.)
 - Root-Zugriff (SSH oder Konsole)
 - Internetverbindung (für die Paketinstallation)
 
@@ -434,6 +446,8 @@ Anmelden mit einem **PVE-Benutzer mit Administrator-Rolle** (Sys.Modify + Sys.Po
 | `--domain FQDN` | Domain für das Panel - aktiviert nginx vHost + SSL via Certbot |
 | `--dir /path` | Installationsverzeichnis (Standard: `/var/www/server-admin`) |
 | `--no-ssl` | Let's Encrypt SSL-Zertifikat überspringen |
+
+Der Verzeichnisname `server-admin` ist historisch gewachsen. `setup.sh` und `update.sh` verwenden weiterhin `/var/www/server-admin` als Standard, und die sudoers-Datei heißt `/etc/sudoers.d/server-admin`.
 
 ### Aktualisieren
 
