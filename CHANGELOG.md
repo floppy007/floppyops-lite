@@ -1,5 +1,35 @@
 # Changelog
 
+## v1.5.0 (2026-12-01): security fixes and a calmer interface
+
+Fixes from a new security audit, a login brake, and a reworked interface with a command palette, stacked toasts and bottom sheets on phones.
+
+### Security
+- **WireGuard hook lines are checked the way wg-quick reads them.** The allowlist now covers `PreUp` and `PreDown` as well as `PostUp`/`PostDown`, and it applies to indented lines and any capitalisation of the key. Before, such lines in a saved or imported config could run commands as root when the tunnel started.
+- **Cloning a container from a snapshot validates every field.** Host name, IPs, gateways, bridge and DNS are checked before they go into the PVE guest config; control characters are rejected.
+- **Interface and bridge names** for the NAT fix are validated before anything is written to `/etc/network/interfaces`.
+- **The raw nginx editor (`nginx-save`) only accepts safe directives.** `include` is limited to the files the panel itself uses, logs must stay under `/var/log/nginx/`, and `log_format`, `load_module`, scripting modules and temp/cache paths are refused. The panel's own vhost can no longer be edited there, and `nginx -t` output is filtered before it is shown.
+- **ZFS names:** snapshot and clone targets are validated for destroy, rollback and clone, and names may not start with `-`.
+- **Login brake.** After 5 failed logins from one IP within 15 minutes the panel waits 30 seconds, doubling up to 15 minutes. 30 failures for one user name from any IPs lock that name for 5 minutes. Failures are written to the PHP error log with user and IP. Behind Cloudflare the real client IP is used, but only for requests that come from Cloudflare's networks.
+- **Login realm:** the realm chosen in the form only counts when `AUTH_METHOD` is `auto`. With `pve` or `pam` set in `config.php`, the client can no longer switch to the other method.
+- **Login errors no longer tell whether a Linux user exists.**
+- **Redirects and logout:** after login and logout the panel only redirects to its own path, and logout needs the session token, so a foreign link can't log you out.
+- **Sessions expire** 12 hours after login or after 2 hours without a request. CSRF tokens are compared in constant time.
+- **nginx no longer serves internal files.** A snippet blocks `data/`, `helpers/`, `api/`, `pve-integration/`, `screenshots/`, dotfiles (except `.well-known`) and `*.md`/`*.sh`/`*.py`. `setup.sh` includes it in new vhosts; `update.sh` adds it to existing panel vhosts, runs `nginx -t` and restores the old files if the test fails.
+- **The PVE toolbar button no longer puts the PVE login ticket into the URL.** `update.sh` replaces an installed older copy.
+- **Chart.js is bundled** (`js/chart.umd.min.js`, 4.6.2, checksum verified against npm) instead of loaded from jsdelivr with a floating `@4` tag. See `THIRD_PARTY.md`.
+- Generated WireGuard peer setup scripts shell-quote their values and use a heredoc marker that can't collide with the config.
+- The apt upgrade script, log and state file moved from fixed names in `/tmp` to a private `data/apt-upgrade/` directory.
+- Update backups are created with mode `0700` and only the last 5 are kept.
+
+### Changed
+- **Interface:** calmer dark theme with one accent colour, system fonts, no glows, gradients, blur or animated backgrounds. Text is at least 12px and meets WCAG AA contrast. Status is shown with text or an icon, not colour alone.
+- **Command palette:** `Ctrl+K` / `Cmd+K` (or the search button in the top bar) jumps to every section and starts common actions.
+- **Toasts** stack in the bottom right, close on their own and pause while hovered.
+- **Phones:** dialogs open as bottom sheets, the tab bar scrolls so every section is reachable at 390px, and the top bar uses two rows.
+- **Login page:** plain card without effects; labels are linked to their fields.
+- UI texts in German and English are shorter and use real umlauts.
+
 ## v1.4.0 (2026-06-14): alias domains, Cloudflare DNS-01, cert-path hardening
 
 Reverse-proxy sites can redirect alias domains to a main domain and get certificates through Cloudflare DNS-01. The nginx and certificate code went through three audit passes.

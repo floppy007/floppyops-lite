@@ -57,6 +57,48 @@ and validates `/etc/sudoers.d/server-admin`.
 
 ---
 
+## v1.5.0 (2026-12-01)
+
+### DE: Deutsch
+
+**Sicherheits-Fixes und eine ruhigere Oberfläche.**
+
+**Neu**
+- Befehlspalette mit `Strg+K` (Mac: `Cmd+K`) oder über die Suche oben: springt in jeden Bereich und startet häufige Aktionen.
+- Meldungen erscheinen gestapelt unten rechts und verschwinden von selbst.
+- Auf dem Handy öffnen Dialoge als Bottom-Sheet, und alle Bereiche sind über die Tab-Leiste erreichbar.
+
+**Geändert**
+- Ruhigeres dunkles Design mit einer Akzentfarbe, Systemschriften, mindestens 12px Schriftgröße und ausreichendem Kontrast. Status wird immer auch als Text oder Symbol angezeigt.
+- Login: nach 5 Fehlversuchen von einer IP wartet das Panel, zuerst 30 Sekunden, bei weiteren Fehlversuchen bis zu 15 Minuten. Sitzungen laufen nach 12 Stunden bzw. 2 Stunden ohne Aktivität ab.
+
+**Behoben**
+- Mehrere Wege, über gespeicherte Konfigurationen (WireGuard, Container-Klon, nginx-Editor, Netzwerk-Interfaces) Befehle als root einzuschleusen, sind geschlossen.
+- nginx liefert interne Dateien des Installationsordners nicht mehr aus. `update.sh` ergänzt die Sperre in bestehenden Installationen und prüft vorher mit `nginx -t`.
+- Der FloppyOps-Knopf in der PVE-Oberfläche hängt kein PVE-Ticket mehr an die Adresse.
+- Chart.js wird mitgeliefert statt von einem CDN geladen.
+
+### EN: English
+
+**Security fixes and a calmer interface.**
+
+**New**
+- Command palette on `Ctrl+K` (Mac: `Cmd+K`) or the search button in the top bar: jump to any section and start common actions.
+- Toasts stack in the bottom right and close on their own.
+- On phones, dialogs open as bottom sheets and every section can be reached from the tab bar.
+
+**Changed**
+- Calmer dark theme with one accent colour, system fonts, text of at least 12px and enough contrast. Status is always shown as text or an icon as well.
+- Login: after 5 failed attempts from one IP the panel waits, 30 seconds at first and up to 15 minutes after more failures. Sessions expire after 12 hours, or after 2 hours without activity.
+
+**Fixed**
+- Several ways to slip root commands into saved configurations (WireGuard, container clone, nginx editor, network interfaces) are closed.
+- nginx no longer serves internal files from the install directory. `update.sh` adds the block to existing installs and checks it with `nginx -t` first.
+- The FloppyOps button in the PVE web UI no longer appends a PVE ticket to the URL.
+- Chart.js is bundled instead of loaded from a CDN.
+
+---
+
 ## v1.4.0 (2026-06-14)
 
 ### DE — Deutsch

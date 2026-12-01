@@ -7,12 +7,12 @@ FloppyOps Lite is a web UI that runs directly on your Proxmox VE host. It covers
 [![License](https://img.shields.io/badge/License-MIT%20with%20attribution-1f6feb)](LICENSE)
 [![PHP](https://img.shields.io/badge/PHP-8.x-777bb4)](#requirements)
 [![Proxmox VE](https://img.shields.io/badge/Proxmox_VE-8%20%7C%209-e57000)](#requirements)
-[![Version](https://img.shields.io/badge/Version-v1.4.0-0a7f5a)](#whats-new-in-v140)
+[![Version](https://img.shields.io/badge/Version-v1.5.0-0a7f5a)](#whats-new-in-v150)
 [![Issues](https://img.shields.io/badge/GitHub-Issues-111111?logo=github)](https://github.com/floppy007/floppyops-lite/issues)
 
 [Deutsch](#deutsch) | [English](#english)
 
-Current version: `v1.4.0`
+Current version: `v1.5.0`
 
 Quick links:
 - [Installation](#installation)
@@ -32,6 +32,15 @@ On a rented dedicated server with Proxmox VE, many routine tasks still mean logg
 - ZFS and VMs/CTs: snapshots, rollback, clones, guest hardware and network settings
 
 FloppyOps Lite handles these jobs from a self-hosted web UI, without an external SaaS service and without cluster management.
+
+## What's new in v1.5.0?
+
+Security fixes from a new audit and a calmer interface. See the [CHANGELOG](CHANGELOG.md) for details.
+
+- Saved configurations can no longer carry root commands: WireGuard `PreUp`/`PostUp` lines are checked the way wg-quick reads them, and container clones, the raw nginx editor and network interface names are validated.
+- Login brake per IP and per user name, sessions that expire, and nginx no longer serves internal files of the install directory (`update.sh` adds the block to existing installs).
+- Command palette on `Ctrl+K`, stacked toasts, bottom sheets on phones, and a dark theme without glow or gradient effects.
+- Chart.js is bundled (see `THIRD_PARTY.md`) instead of loaded from a CDN.
 
 ## What's new in v1.4.0?
 
@@ -341,6 +350,15 @@ Wer einen Dedicated Server mit Proxmox VE mietet, landet für viele Alltagsaufga
 - ZFS und VMs/CTs: Snapshots, Rollback, Clone, Hardware- und Netzwerk-Anpassungen
 
 FloppyOps Lite erledigt diese Aufgaben in einer selbst gehosteten Weboberfläche auf deinem Proxmox-Host, ohne externe Plattform und ohne Cluster.
+
+### Was ist neu in v1.5.0?
+
+Sicherheits-Fixes aus einem neuen Audit und eine ruhigere Oberfläche. Details im [CHANGELOG](CHANGELOG.md).
+
+- Gespeicherte Konfigurationen können keine root-Befehle mehr einschleusen: WireGuard-Zeilen `PreUp`/`PostUp` werden so geprüft, wie wg-quick sie liest, und Container-Klone, der nginx-Editor sowie Interface-Namen werden validiert.
+- Login-Bremse pro IP und Benutzername, Sitzungen mit Ablauf, und nginx liefert keine internen Dateien des Installationsordners mehr aus (`update.sh` ergänzt die Sperre in bestehenden Installationen).
+- Befehlspalette mit `Strg+K`, gestapelte Meldungen, Bottom-Sheets auf dem Handy und ein dunkles Design ohne Glow- oder Verlaufseffekte.
+- Chart.js wird mitgeliefert (siehe `THIRD_PARTY.md`) statt von einem CDN geladen.
 
 ### Was ist neu in v1.4.0?
 
