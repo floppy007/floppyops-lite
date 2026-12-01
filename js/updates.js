@@ -76,11 +76,11 @@ async function loadUpdates() {
             html += '<div style="display:flex;justify-content:space-between"><span style="color:var(--text3)">' + UPD_TEXT.availableLabel + ':</span><span style="font-family:var(--mono)">v' + escapeHtml(app.remote_version) + '</span></div>';
             html += '<div style="display:flex;justify-content:space-between"><span style="color:var(--text3)">' + UPD_TEXT.methodLabel + ':</span><span>' + (app.is_git ? UPD_TEXT.methodGit : UPD_TEXT.methodDownload) + '</span></div>';
             if (app.update_available) {
-                html += '<div style="margin-top:6px;padding:8px 12px;background:rgba(64,196,255,.06);border:1px solid rgba(64,196,255,.15);border-radius:6px;display:flex;align-items:center;gap:8px">';
+                html += '<div style="margin-top:6px;padding:8px 12px;background:rgba(122,180,240,.06);border:1px solid rgba(122,180,240,.15);border-radius:6px;display:flex;align-items:center;gap:8px">';
                 html += '<span style="color:var(--blue);font-weight:600">v' + escapeHtml(app.remote_version) + ' ' + UPD_TEXT.versionAvailable + '</span>';
-                html += '<button class="btn btn-sm btn-accent" onclick="appUpdate(this)" style="margin-left:auto">Update</button></div>';
+                html += '<button class="btn btn-sm" onclick="appUpdate(this)" style="margin-left:auto">Update</button></div>';
             } else {
-                html += '<div style="margin-top:4px;display:flex;align-items:center;gap:6px;color:var(--green);font-size:.72rem"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg> ' + UPD_TEXT.current + '</div>';
+                html += '<div style="margin-top:4px;display:flex;align-items:center;gap:6px;color:var(--green);font-size:.8rem"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg> ' + UPD_TEXT.current + '</div>';
             }
             html += '</div>';
             el.innerHTML = html;
@@ -111,15 +111,15 @@ async function loadUpdates() {
             }
         }
         countEl.textContent = sys.count;
-        countEl.style.background = sys.count > 0 ? 'rgba(255,89,0,.15)' : 'rgba(40,167,69,.1)';
+        countEl.style.background = sys.count > 0 ? 'rgba(255,89,0,.15)' : 'rgba(95,202,142,.1)';
         countEl.style.color = sys.count > 0 ? 'var(--accent)' : 'var(--green)';
         if (sys.count === 0) {
             iconEl.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>';
-            iconEl.style.background = 'rgba(40,167,69,.1)';
+            iconEl.style.background = 'rgba(95,202,142,.1)';
             textEl.textContent = UPD_TEXT.systemCurrent; textEl.style.color = 'var(--green)';
             subEl.textContent = ''; document.getElementById('btnAptUpgrade').style.display = 'none';
         } else {
-            iconEl.innerHTML = '<span style="font-size:1.1rem;font-weight:700;color:var(--accent)">' + sys.count + '</span>';
+            iconEl.innerHTML = '<span style="font-size:1.1rem;font-weight:600;color:var(--accent)">' + sys.count + '</span>';
             iconEl.style.background = 'rgba(255,89,0,.1)';
             textEl.textContent = sys.count + ' ' + UPD_TEXT.updatesAvailable; textEl.style.color = 'var(--accent)';
             const pve = sys.updates.filter(u => u.name.startsWith('pve-') || u.name.startsWith('proxmox-') || u.name.startsWith('qemu'));
@@ -144,10 +144,10 @@ async function loadUpdates() {
         // Subscription badge
         if (repo.has_subscription) {
             subBadge.style.display = ''; subBadge.textContent = T.updates_repo_subscription_active;
-            subBadge.style.background = 'rgba(40,167,69,.1)'; subBadge.style.color = 'var(--green)';
+            subBadge.style.background = 'rgba(95,202,142,.1)'; subBadge.style.color = 'var(--green)';
         } else {
             subBadge.style.display = ''; subBadge.textContent = T.updates_repo_no_subscription;
-            subBadge.style.background = 'rgba(255,193,7,.1)'; subBadge.style.color = 'var(--yellow)';
+            subBadge.style.background = 'rgba(227,182,79,.1)'; subBadge.style.color = 'var(--yellow)';
         }
 
         // Warnings
@@ -181,16 +181,16 @@ async function loadUpdates() {
             html += '<input type="checkbox" ' + (r.active ? 'checked' : '') + ' onchange="repoToggle(\'' + escapeJsArg(r.file||'') + '\',this.checked,\'' + escapeJsArg(r.components) + '\')" style="width:16px;height:16px;accent-color:var(--accent);cursor:pointer;flex-shrink:0">';
             // Info
             html += '<div style="flex:1;min-width:0">';
-            html += '<div style="font-size:.76rem;font-weight:600;display:flex;align-items:center;gap:6px">' + escapeHtml(label);
-            if (r._standard) html += ' <span style="font-size:.5rem;padding:1px 5px;border-radius:3px;background:rgba(255,89,0,.08);color:var(--accent)">' + T.updates_repo_pve_badge + '</span>';
-            if (isEnt && !hasSub && r.active) html += ' <span style="font-size:.5rem;padding:1px 5px;border-radius:3px;background:rgba(220,53,69,.1);color:var(--red)">' + T.updates_repo_no_license + '</span>';
-            if (isTest && r.active) html += ' <span style="font-size:.5rem;padding:1px 5px;border-radius:3px;background:rgba(255,193,7,.1);color:var(--yellow)">' + T.updates_repo_caution + '</span>';
-            if (missing) html += ' <span style="font-size:.5rem;padding:1px 5px;border-radius:3px;background:var(--surface-solid);color:var(--text3)">' + T.updates_repo_missing + '</span>';
+            html += '<div style="font-size:.8rem;font-weight:600;display:flex;align-items:center;gap:6px">' + escapeHtml(label);
+            if (r._standard) html += ' <span style="font-size:.8rem;padding:1px 5px;border-radius:3px;background:rgba(255,89,0,.08);color:var(--accent)">' + T.updates_repo_pve_badge + '</span>';
+            if (isEnt && !hasSub && r.active) html += ' <span style="font-size:.8rem;padding:1px 5px;border-radius:3px;background:rgba(240,107,116,.1);color:var(--red)">' + T.updates_repo_no_license + '</span>';
+            if (isTest && r.active) html += ' <span style="font-size:.8rem;padding:1px 5px;border-radius:3px;background:rgba(227,182,79,.1);color:var(--yellow)">' + T.updates_repo_caution + '</span>';
+            if (missing) html += ' <span style="font-size:.8rem;padding:1px 5px;border-radius:3px;background:var(--surface-solid);color:var(--text3)">' + T.updates_repo_missing + '</span>';
             html += '</div>';
-            if (desc) html += '<div style="font-size:.64rem;color:var(--text3)">' + escapeHtml(desc) + '</div>';
-            if (r.url && !missing) html += '<div style="font-family:var(--mono);font-size:.58rem;color:var(--text3);margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(r.url) + ' ' + escapeHtml(r.suite) + '</div>';
+            if (desc) html += '<div style="font-size:.8rem;color:var(--text3)">' + escapeHtml(desc) + '</div>';
+            if (r.url && !missing) html += '<div style="font-family:var(--mono);font-size:.8rem;color:var(--text3);margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(r.url) + ' ' + escapeHtml(r.suite) + '</div>';
             html += '</div>';
-            if (r.file) html += '<span style="font-size:.54rem;color:var(--text3)">' + escapeHtml(r.file) + '</span>';
+            if (r.file) html += '<span style="font-size:.8rem;color:var(--text3)">' + escapeHtml(r.file) + '</span>';
             html += '</div>';
             return html;
         }
@@ -201,7 +201,7 @@ async function loadUpdates() {
         // Other repos (separator)
         const others = repo.other_repos || [];
         if (others.length) {
-            html += '<div style="padding:6px 16px;font-size:.64rem;font-weight:600;color:var(--text3);background:rgba(0,0,0,.1)">' + T.updates_repo_other + '</div>';
+            html += '<div style="padding:6px 16px;font-size:.8rem;font-weight:600;color:var(--text3);background:rgba(0,0,0,.1)">' + T.updates_repo_other + '</div>';
             others.forEach(r => { r._label = r.components; r._desc = ''; html += repoRow(r, repo.has_subscription); });
         }
         el.innerHTML = html;
@@ -319,7 +319,7 @@ async function repoToggle(file, enable, component) {
     } catch(e) { toast('Fehler: ' + e.message, 'error'); }
 }
 
-// Alias fuer HTML onclick="repoFix()"
+// Alias für HTML onclick="repoFix()"
 const repoFix = () => repoAddNoSub();
 
 async function repoAddNoSub() {

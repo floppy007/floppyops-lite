@@ -14,7 +14,7 @@ async function loadF2b() {
         jails.forEach(j => {
             const bannedHtml = j.banned_ips.length > 0
                 ? j.banned_ips.map(ip => `<div class="banned-ip"><span>${escapeHtml(ip)}</span><button class="unban-btn" title="${T.unban}" onclick="unban('${escapeJsArg(j.name)}','${escapeJsArg(ip)}')">&#10005;</button></div>`).join('')
-                : '<span style="color:var(--text3);font-size:.78rem">Keine gebannten IPs</span>';
+                : '<span style="color:var(--text3);font-size:.8rem">Keine gebannten IPs</span>';
 
             grid.innerHTML += `
                 <div class="jail-card">

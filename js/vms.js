@@ -17,39 +17,39 @@ async function loadDashboardVms() {
         const running = d.vms.filter(v => v.status === 'running').length;
         const stopped = d.vms.length - running;
 
-        let html = '<div style="display:flex;gap:12px;margin-bottom:8px;font-size:.68rem">';
+        let html = '<div style="display:flex;gap:12px;margin-bottom:8px;font-size:.8rem">';
         html += '<span style="color:var(--green)">' + running + ' running</span>';
         html += '<span style="color:var(--text3)">' + stopped + ' stopped</span>';
         html += '</div>';
-        html += '<table style="width:100%;border-collapse:collapse;font-size:.72rem">';
+        html += '<table style="width:100%;border-collapse:collapse;font-size:.8rem">';
         html += '<thead><tr style="border-bottom:1px solid var(--border-subtle)">';
-        html += '<th style="text-align:left;padding:4px 6px;font-size:.6rem;color:var(--text3);font-weight:600">Status</th>';
-        html += '<th style="text-align:left;padding:4px 6px;font-size:.6rem;color:var(--text3);font-weight:600">VMID</th>';
-        html += '<th style="text-align:left;padding:4px 6px;font-size:.6rem;color:var(--text3);font-weight:600">Name</th>';
-        html += '<th style="text-align:left;padding:4px 6px;font-size:.6rem;color:var(--text3);font-weight:600">Typ</th>';
-        html += '<th style="text-align:left;padding:4px 6px;font-size:.6rem;color:var(--text3);font-weight:600">vCPU</th>';
-        html += '<th style="text-align:left;padding:4px 6px;font-size:.6rem;color:var(--text3);font-weight:600">RAM</th>';
-        html += '<th style="text-align:right;padding:4px 6px;font-size:.6rem;color:var(--text3);font-weight:600"></th>';
+        html += '<th style="text-align:left;padding:4px 6px;font-size:.8rem;color:var(--text3);font-weight:600">Status</th>';
+        html += '<th style="text-align:left;padding:4px 6px;font-size:.8rem;color:var(--text3);font-weight:600">VMID</th>';
+        html += '<th style="text-align:left;padding:4px 6px;font-size:.8rem;color:var(--text3);font-weight:600">Name</th>';
+        html += '<th style="text-align:left;padding:4px 6px;font-size:.8rem;color:var(--text3);font-weight:600">Typ</th>';
+        html += '<th style="text-align:left;padding:4px 6px;font-size:.8rem;color:var(--text3);font-weight:600">vCPU</th>';
+        html += '<th style="text-align:left;padding:4px 6px;font-size:.8rem;color:var(--text3);font-weight:600">RAM</th>';
+        html += '<th style="text-align:right;padding:4px 6px;font-size:.8rem;color:var(--text3);font-weight:600"></th>';
         html += '</tr></thead><tbody>';
         d.vms.sort((a, b) => a.vmid - b.vmid).forEach(v => {
             const isUp = v.status === 'running';
             const dot = isUp ? 'var(--green)' : 'var(--text3)';
-            const typeC = v.type === 'qemu' ? '#a855f7' : 'var(--blue)';
+            const typeC = v.type === 'qemu' ? 'var(--text2)' : 'var(--blue)';
             const typeL = v.type === 'qemu' ? 'VM' : 'CT';
             const memPct = v.mem > 0 ? Math.round(v.mem_used / v.mem * 100) : 0;
             html += '<tr style="border-bottom:1px solid var(--border-subtle)">';
             html += '<td style="padding:5px 6px"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:' + dot + '"></span></td>';
             html += '<td style="padding:5px 6px;font-family:var(--mono);font-weight:600">' + v.vmid + '</td>';
             html += '<td style="padding:5px 6px;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(v.name || '—') + '</td>';
-            html += '<td style="padding:5px 6px"><span style="font-size:.58rem;padding:1px 5px;border-radius:3px;background:rgba(' + (v.type==='qemu'?'168,85,247':'64,196,255') + ',.08);color:' + typeC + '">' + typeL + '</span></td>';
-            html += '<td style="padding:5px 6px;font-family:var(--mono);font-size:.68rem;color:var(--text2)">' + v.cpus + '</td>';
-            html += '<td style="padding:5px 6px;font-family:var(--mono);font-size:.68rem;color:var(--text2)">' + (isUp ? fmtBytes(v.mem_used) + ' <span style="color:var(--text3)">/ ' + fmtBytes(v.mem) + '</span>' : fmtBytes(v.mem)) + '</td>';
+            html += '<td style="padding:5px 6px"><span style="font-size:.8rem;padding:1px 5px;border-radius:3px;background:rgba(' + (v.type==='qemu'?'168,85,247':'64,196,255') + ',.08);color:' + typeC + '">' + typeL + '</span></td>';
+            html += '<td style="padding:5px 6px;font-family:var(--mono);font-size:.8rem;color:var(--text2)">' + v.cpus + '</td>';
+            html += '<td style="padding:5px 6px;font-family:var(--mono);font-size:.8rem;color:var(--text2)">' + (isUp ? fmtBytes(v.mem_used) + ' <span style="color:var(--text3)">/ ' + fmtBytes(v.mem) + '</span>' : fmtBytes(v.mem)) + '</td>';
             html += '<td style="padding:5px 6px;text-align:right;white-space:nowrap">';
             if (isUp) {
-                html += '<button class="btn btn-sm btn-red" onclick="pveVmAction(' + v.vmid + ',\'' + escapeJsArg(v.type) + '\',\'stop\')" style="padding:1px 5px;font-size:.5rem" title="Stop">Stop</button> ';
-                html += '<button class="btn btn-sm" onclick="pveVmAction(' + v.vmid + ',\'' + escapeJsArg(v.type) + '\',\'restart\')" style="padding:1px 5px;font-size:.5rem" title="Restart">Restart</button>';
+                html += '<button class="btn btn-sm btn-red" onclick="pveVmAction(' + v.vmid + ',\'' + escapeJsArg(v.type) + '\',\'stop\')" style="padding:1px 5px;font-size:.8rem" title="Stop">Stop</button> ';
+                html += '<button class="btn btn-sm" onclick="pveVmAction(' + v.vmid + ',\'' + escapeJsArg(v.type) + '\',\'restart\')" style="padding:1px 5px;font-size:.8rem" title="Restart">Restart</button>';
             } else {
-                html += '<button class="btn btn-sm btn-green" onclick="pveVmAction(' + v.vmid + ',\'' + escapeJsArg(v.type) + '\',\'start\')" style="padding:1px 5px;font-size:.5rem" title="Start">Start</button>';
+                html += '<button class="btn btn-sm btn-green" onclick="pveVmAction(' + v.vmid + ',\'' + escapeJsArg(v.type) + '\',\'start\')" style="padding:1px 5px;font-size:.8rem" title="Start">Start</button>';
             }
             html += '</td></tr>';
         });
@@ -85,19 +85,19 @@ async function loadPveVms() {
         let html = '<table class="data-table"><thead><tr><th style="width:60px">VMID</th><th>Name</th><th style="width:50px">Typ</th><th style="width:70px">Status</th><th>CPU</th><th>RAM</th><th>Disk</th><th style="width:90px"></th></tr></thead><tbody>';
         d.vms.forEach(v => {
             const isUp = v.status === 'running';
-            const statusTag = isUp ? '<span class="tag tag-green" style="font-size:.46rem">Running</span>' : '<span class="tag tag-muted" style="font-size:.46rem">Stopped</span>';
-            const typeTag = v.type === 'qemu' ? '<span style="font-size:.58rem;padding:1px 5px;border-radius:3px;background:rgba(168,85,247,.08);color:#a855f7">VM</span>' : '<span style="font-size:.58rem;padding:1px 5px;border-radius:3px;background:rgba(64,196,255,.08);color:var(--blue)">CT</span>';
+            const statusTag = isUp ? '<span class="tag tag-green" style="font-size:.8rem">Running</span>' : '<span class="tag tag-muted" style="font-size:.8rem">Stopped</span>';
+            const typeTag = v.type === 'qemu' ? '<span style="font-size:.8rem;padding:1px 5px;border-radius:3px;background:var(--surface-2);color:var(--text2)">VM</span>' : '<span style="font-size:.8rem;padding:1px 5px;border-radius:3px;background:rgba(122,180,240,.08);color:var(--blue)">CT</span>';
             const memPct = v.mem > 0 ? Math.round(v.mem_used / v.mem * 100) : 0;
             const diskPct = v.disk > 0 ? Math.round(v.disk_used / v.disk * 100) : 0;
 
             html += '<tr>' +
-                '<td style="font-family:var(--mono);font-size:.78rem;font-weight:600">' + v.vmid + '</td>' +
-                '<td style="font-size:.78rem;font-weight:500">' + escapeHtml(v.name || '—') + '</td>' +
+                '<td style="font-family:var(--mono);font-size:.8rem;font-weight:600">' + v.vmid + '</td>' +
+                '<td style="font-size:.8rem;font-weight:500">' + escapeHtml(v.name || '—') + '</td>' +
                 '<td>' + typeTag + '</td>' +
                 '<td>' + statusTag + '</td>' +
-                '<td style="font-size:.72rem;color:var(--text2)">' + v.cpus + ' vCPU</td>' +
-                '<td style="font-size:.72rem"><span style="color:var(--text2)">' + fmtBytes(v.mem_used) + '</span> <span style="color:var(--text3)">/ ' + fmtBytes(v.mem) + '</span></td>' +
-                '<td style="font-size:.72rem"><span style="color:var(--text2)">' + fmtBytes(v.disk_used) + '</span> <span style="color:var(--text3)">/ ' + fmtBytes(v.disk) + '</span></td>' +
+                '<td style="font-size:.8rem;color:var(--text2)">' + v.cpus + ' vCPU</td>' +
+                '<td style="font-size:.8rem"><span style="color:var(--text2)">' + fmtBytes(v.mem_used) + '</span> <span style="color:var(--text3)">/ ' + fmtBytes(v.mem) + '</span></td>' +
+                '<td style="font-size:.8rem"><span style="color:var(--text2)">' + fmtBytes(v.disk_used) + '</span> <span style="color:var(--text3)">/ ' + fmtBytes(v.disk) + '</span></td>' +
                 '<td style="text-align:right"><button class="btn btn-sm" onclick="pveOpenClone(' + v.vmid + ',\'' + escapeJsArg(v.type) + '\',\'' + escapeJsArg(v.name || '') + '\')" title="Clone"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Clone</button></td>' +
             '</tr>';
         });
@@ -134,7 +134,7 @@ async function pveOpenClone(vmid, type, name) {
             const net = cfg['net' + i];
             const bridge = (net.match(/bridge=([^,]+)/) || [])[1] || '?';
             const ip = (net.match(/ip=([^,]+)/) || [])[1] || 'DHCP';
-            netInfo += '<div style="font-size:.62rem;color:var(--text3);font-family:var(--mono)">net' + i + ': ' + escapeHtml(bridge) + ' &middot; ' + escapeHtml(ip) + '</div>';
+            netInfo += '<div style="font-size:.8rem;color:var(--text3);font-family:var(--mono)">net' + i + ': ' + escapeHtml(bridge) + ' &middot; ' + escapeHtml(ip) + '</div>';
         }
     }
 
@@ -148,9 +148,9 @@ async function pveOpenClone(vmid, type, name) {
 
     document.getElementById('pveCloneBody').innerHTML = `
         <div style="padding:8px 12px;background:rgba(255,255,255,.02);border:1px solid var(--border-subtle);border-radius:6px;margin-bottom:14px;display:flex;align-items:center;gap:8px">
-            <span style="font-size:.58rem;padding:2px 6px;border-radius:3px;background:${type === 'qemu' ? 'rgba(168,85,247,.08);color:#a855f7' : 'rgba(64,196,255,.08);color:var(--blue)'}">${typeLabel}</span>
+            <span style="font-size:.8rem;padding:2px 6px;border-radius:3px;background:${type === 'qemu' ? 'rgba(122,180,240,.08);color:var(--text2)' : 'rgba(122,180,240,.08);color:var(--blue)'}">${typeLabel}</span>
             <span style="font-size:.82rem;font-weight:600">${escapeHtml(name || 'ID ' + vmid)}</span>
-            <span style="font-family:var(--mono);font-size:.68rem;color:var(--text3)">${cores} vCPU &middot; ${memory} MB RAM</span>
+            <span style="font-family:var(--mono);font-size:.8rem;color:var(--text3)">${cores} vCPU &middot; ${memory} MB RAM</span>
         </div>
         <input type="hidden" id="pveCloneVmid" value="${vmid}">
         <input type="hidden" id="pveCloneType" value="${escapeHtml(type)}">
@@ -169,41 +169,41 @@ async function pveOpenClone(vmid, type, name) {
         <div style="display:flex;gap:8px;margin-bottom:12px">
             <label style="flex:1;display:flex;align-items:center;gap:8px;padding:8px 12px;border:2px solid var(--accent);border-radius:6px;cursor:pointer" id="pveCloneFullLabel">
                 <input type="radio" name="pveCloneMode" value="1" checked style="accent-color:var(--accent)" onchange="pveCloneModeChange()">
-                <div><div style="font-size:.76rem;font-weight:600">Full Clone</div><div style="font-size:.58rem;color:var(--text3)">Unabhängige Kopie</div></div>
+                <div><div style="font-size:.8rem;font-weight:600">Full Clone</div><div style="font-size:.8rem;color:var(--text3)">Unabhängige Kopie</div></div>
             </label>
             <label style="flex:1;display:flex;align-items:center;gap:8px;padding:8px 12px;border:2px solid var(--border-subtle);border-radius:6px;cursor:pointer" id="pveCloneLinkedLabel">
                 <input type="radio" name="pveCloneMode" value="0" style="accent-color:var(--accent)" onchange="pveCloneModeChange()">
-                <div><div style="font-size:.76rem;font-weight:600">Linked Clone</div><div style="font-size:.58rem;color:var(--text3)">Schnell, abhängig</div></div>
+                <div><div style="font-size:.8rem;font-weight:600">Linked Clone</div><div style="font-size:.8rem;color:var(--text3)">Schnell, abhängig</div></div>
             </label>
         </div>
 
         <!-- Hardware Settings -->
         <div style="border:1px solid var(--border-subtle);border-radius:8px;padding:10px 12px;margin-bottom:12px">
-            <div style="font-size:.68rem;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px">Hardware anpassen</div>
+            <div style="font-size:.8rem;font-weight:600;color:var(--text3);margin-bottom:8px">Hardware anpassen</div>
             <div style="display:flex;gap:8px;margin-bottom:8px">
                 <div style="flex:1">
-                    <label style="font-size:.65rem;color:var(--text3);display:block;margin-bottom:2px">CPU Cores</label>
-                    <input class="form-input" id="pveCloneCores" type="number" value="${cores}" min="1" max="128" style="padding:4px 8px;font-size:.75rem">
+                    <label style="font-size:.8rem;color:var(--text3);display:block;margin-bottom:2px">CPU Cores</label>
+                    <input class="form-input" id="pveCloneCores" type="number" value="${cores}" min="1" max="128" style="padding:4px 8px;font-size:.8rem">
                 </div>
                 <div style="flex:1">
-                    <label style="font-size:.65rem;color:var(--text3);display:block;margin-bottom:2px">RAM (MB)</label>
-                    <input class="form-input" id="pveCloneMemory" type="number" value="${memory}" min="128" step="128" style="padding:4px 8px;font-size:.75rem">
+                    <label style="font-size:.8rem;color:var(--text3);display:block;margin-bottom:2px">RAM (MB)</label>
+                    <input class="form-input" id="pveCloneMemory" type="number" value="${memory}" min="128" step="128" style="padding:4px 8px;font-size:.8rem">
                 </div>
                 ${type === 'lxc' ? `<div style="flex:1">
-                    <label style="font-size:.65rem;color:var(--text3);display:block;margin-bottom:2px">Swap (MB)</label>
-                    <input class="form-input" id="pveCloneSwap" type="number" value="${swap}" min="0" step="128" style="padding:4px 8px;font-size:.75rem">
+                    <label style="font-size:.8rem;color:var(--text3);display:block;margin-bottom:2px">Swap (MB)</label>
+                    <input class="form-input" id="pveCloneSwap" type="number" value="${swap}" min="0" step="128" style="padding:4px 8px;font-size:.8rem">
                 </div>` : ''}
             </div>
             <div style="display:flex;gap:12px;align-items:center">
-                <label style="display:flex;align-items:center;gap:5px;font-size:.72rem;cursor:pointer">
+                <label style="display:flex;align-items:center;gap:5px;font-size:.8rem;cursor:pointer">
                     <input type="checkbox" id="pveCloneNetDisconnect" style="accent-color:var(--accent);width:13px;height:13px">
                     Netzwerk trennen
                 </label>
-                <label style="display:flex;align-items:center;gap:5px;font-size:.72rem;cursor:pointer">
+                <label style="display:flex;align-items:center;gap:5px;font-size:.8rem;cursor:pointer">
                     <input type="checkbox" id="pveCloneAutoStart" style="accent-color:var(--accent);width:13px;height:13px">
                     Nach Clone starten
                 </label>
-                <label style="display:flex;align-items:center;gap:5px;font-size:.72rem;cursor:pointer">
+                <label style="display:flex;align-items:center;gap:5px;font-size:.8rem;cursor:pointer">
                     <input type="checkbox" id="pveCloneOnboot" ${onboot ? 'checked' : ''} style="accent-color:var(--accent);width:13px;height:13px">
                     Autostart (Boot)
                 </label>
@@ -216,8 +216,8 @@ async function pveOpenClone(vmid, type, name) {
             <select class="form-input" id="pveCloneStorage">${storOpts}</select>
         </div>
         <div>
-            <label class="form-label">Beschreibung <span style="color:var(--text3);font-size:.55rem">(optional)</span></label>
-            <input class="form-input" id="pveCloneDesc" value="Clone von ${escapeHtml(name || typeLabel + ' ' + vmid)}" style="font-size:.75rem">
+            <label class="form-label">Beschreibung <span style="color:var(--text3);font-size:.8rem">(optional)</span></label>
+            <input class="form-input" id="pveCloneDesc" value="Clone von ${escapeHtml(name || typeLabel + ' ' + vmid)}" style="font-size:.8rem">
         </div>
     `;
 
@@ -274,7 +274,7 @@ async function pveDoClone() {
         }
 
         if (!ready) {
-            toast('Clone laeuft noch im Hintergrund', 'success');
+            toast('Clone läuft noch im Hintergrund', 'success');
             closeModal('pveCloneModal');
             setTimeout(loadPveVms, 5000);
             return;
@@ -298,7 +298,7 @@ async function pveDoClone() {
             await api('pve-control', 'POST', { vmid: newid, type, action: 'start' });
         }
 
-        toast(name + ' (ID ' + newid + ') erfolgreich geclont!');
+        toast(name + ' (ID ' + newid + ') geklont');
         closeModal('pveCloneModal');
         setTimeout(loadPveVms, 2000);
 
