@@ -1,8 +1,8 @@
 # Changelog
 
-## v1.4.0 (2026-06-14) — Alias domains, Cloudflare DNS-01, cert-path hardening
+## v1.4.0 (2026-06-14): alias domains, Cloudflare DNS-01, cert-path hardening
 
-Reverse-proxy sites can now redirect **alias domains** to a main domain and validate certificates via **Cloudflare DNS-01**, plus a three-pass audit of the whole nginx/cert subsystem.
+Reverse-proxy sites can redirect alias domains to a main domain and get certificates through Cloudflare DNS-01. The nginx and certificate code went through three audit passes.
 
 ### Added
 - **Alias domains with 301 redirect.** A site can list alias domains (e.g. `www.example.com`, `example.net`) that permanently (301) redirect to the main domain. Aliases are included in the certificate, so `https://alias` redirects without a certificate warning. Aliases are shown in the site overview as `↳ <domain> Alias → 301` pills, and prefilled in the edit dialog.
@@ -19,9 +19,9 @@ Reverse-proxy sites can now redirect **alias domains** to a main domain and vali
 - **Hardening.** Strict domain regex (only a leading `*.` wildcard); wildcard domains require DNS-01; `http2 on;` on generated 443 blocks; `options-ssl-nginx.conf` include is conditional with safe inline TLS defaults; timeouts on all certbot/openssl/dig calls; `ssl-fix-ipv6only` writes via the privileged path with rollback; a `flock` guard serializes concurrent add/update/renew requests.
 - **Install/update integrity.** `setup.sh` now writes `/etc/sudoers.d/server-admin` atomically (temp file → `visudo` gate → atomic install) instead of writing the live file before validating it.
 
-## v1.3.1 (2026-05-31) — Security Audit Follow-up
+## v1.3.1 (2026-05-31): security audit follow-up
 
-Full-application security audit (command injection, config injection, XSS, sudo least-privilege) with every finding fixed and re-verified.
+Security audit of the whole application (command injection, config injection, XSS, sudo rules). All findings are fixed and were checked again after the fix.
 
 ### Security
 - **WireGuard live peer changes no longer run through a shell.** `wg-add-peer` and `wg-remove-peer` built `shell_exec("sudo wg set $iface peer $peerPubKey allowed-ips $peerAllowedIps …")` directly from POST fields. An authenticated user (including a non-root member of the `sudo`/`wheel` group, who can log in but should not have full root) could inject `; …` / `$(…)` through `public_key`/`allowed_ips` and execute arbitrary commands as root. These now run via `proc_open` with an argv array (no shell), and the public key (base64, 44 chars) and AllowedIPs (CIDR list) are strictly validated first.
@@ -37,7 +37,7 @@ Full-application security audit (command injection, config injection, XSS, sudo 
 - **Favicon is now served from `/favicon.png`** instead of an inline base64 data URI, shrinking the HTML and letting the browser cache it.
 - **JS assets are cache-busted by file modification time** (`?v=<version>-<mtime>`), so client updates take effect immediately after an update without a manual version bump.
 
-## v1.3.0 (2026-05-11) — Security Release
+## v1.3.0 (2026-05-11): security release
 
 ### Security (breaking)
 - **Panel access now requires admin-level authorization, not just a valid login.** Previously every PVE user with a valid ticket and every successful PAM authentication granted full panel control — including users with read-only PVE roles. The panel now mirrors PVE's own authorization model: after authentication it queries `/access/permissions` and requires `Sys.Modify` + `Sys.PowerMgmt` on `/` (the rights the `Administrator` role grants). PAM users must be root or a member of the `sudo`/`wheel` group. Operators who relied on logging in with a non-admin PVE user will be denied with a clear error message and need to grant their account the appropriate role (or use root).
