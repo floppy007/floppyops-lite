@@ -119,7 +119,18 @@ function nginxUpsertSetting(string $content, string $key, string $value): string
     return ($trimmed === '' ? '' : $trimmed . "\n") . $line . "\n";
 }
 
+// Interface-/Bridge-Namen landen in /etc/network/interfaces; ein Newline
+// würde dort eine `post-up`-Zeile einschmuggeln, die ifupdown als root
+// ausführt. Anker \A…\z, damit ein abschließendes "\n" nicht durchrutscht.
+function nginxValidIfaceName(string $name): bool {
+    return preg_match('/\A[a-zA-Z0-9_.-]{1,15}\z/', $name) === 1;
+}
+
 function nginxEnsureNatBridgeRules(string $content, string $bridge, string $subnet, string $iface): array {
+    if (!nginxValidIfaceName($bridge) || !nginxValidIfaceName($iface)
+        || !preg_match('#\A\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/\d{1,2}\z#', $subnet)) {
+        return ['ok' => false, 'error' => 'Subnet/Interface/Bridge ungueltig'];
+    }
     $postUp = "\tpost-up iptables -t nat -A POSTROUTING -s {$subnet} -o {$iface} -j MASQUERADE";
     $postDown = "\tpost-down iptables -t nat -D POSTROUTING -s {$subnet} -o {$iface} -j MASQUERADE";
 
@@ -492,11 +503,15 @@ function handleNginxAPI(string $action): bool {
             case 'nat':
                 $subnet = trim($_POST['subnet'] ?? '');
                 $iface = trim($_POST['iface'] ?? '');
-                if (!$subnet || !$iface || !preg_match('#^\d+\.\d+\.\d+\.\d+/\d+$#', $subnet)) {
+                if (!$subnet || !$iface || !preg_match('#\A\d+\.\d+\.\d+\.\d+/\d+\z#', $subnet) || !nginxValidIfaceName($iface)) {
                     echo json_encode(['ok' => false, 'error' => 'Subnet/Interface ungueltig']);
                     return true;
                 }
                 $intBridge = trim($_POST['bridge'] ?? 'vmbr1');
+                if (!nginxValidIfaceName($intBridge)) {
+                    echo json_encode(['ok' => false, 'error' => 'Bridge ungueltig']);
+                    return true;
+                }
                 $ifacesFile = '/etc/network/interfaces';
                 $read = nginxSystemReadFile($ifacesFile);
                 if (!$read['ok']) {
