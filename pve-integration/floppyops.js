@@ -1,8 +1,8 @@
 /**
- * FloppyOps Lite — PVE Toolbar Button
+ * FloppyOps Lite: PVE toolbar button
  *
  * Adds a "FloppyOps" button to PVE's top toolbar.
- * Opens Lite in a new tab with PVE SSO ticket.
+ * Opens Lite in a new tab.
  */
 (function() {
     'use strict';
@@ -39,9 +39,9 @@
                 tooltip: 'FloppyOps Lite',
                 style: 'margin-right:6px',
                 handler: function() {
-                    var ticket = Ext.util.Cookies.get('PVEAuthCookie') || '';
-                    var url = window.location.origin + '/floppyops/?pve_ticket=' + encodeURIComponent(ticket);
-                    window.open(url, '_blank');
+                    // No PVE ticket in the URL: it would end up in browser
+                    // history and proxy access logs. Lite has its own login.
+                    window.open(window.location.origin + '/floppyops/', '_blank', 'noopener');
                 }
             });
         }, 500);
