@@ -298,9 +298,13 @@ sync_release() {
     local source="$1"
     local backup_dir="$BACKUP_ROOT/$(date +%Y%m%d-%H%M%S)"
 
-    mkdir -p "$BACKUP_ROOT" "$backup_dir"
+    # Backups contain config.php, so keep them private and only the last 5.
+    (umask 077; mkdir -p "$BACKUP_ROOT" "$backup_dir")
+    chmod 700 "$BACKUP_ROOT" "$backup_dir" 2>/dev/null || true
     rsync -a --exclude='.git' "$INSTALL_DIR/" "$backup_dir/" >/dev/null
     info "Backup erstellt: $backup_dir"
+    find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '20*' | sort | head -n -5 \
+        | while IFS= read -r old; do rm -rf -- "$old"; done
 
     rsync -a --delete \
         --exclude='.git' \
