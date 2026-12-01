@@ -553,7 +553,7 @@ if (isset($_GET['api'])) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?= APP_NAME ?></title>
 <link rel="icon" type="image/png" href="/favicon.png">
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+<script src="js/chart.umd.min.js?v=4.6.2"></script>
 <style>
 /* Fonts already loaded in login CSS above */
 
