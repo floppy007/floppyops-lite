@@ -118,7 +118,7 @@ function handleZfsAPI(string $action): bool {
     if ($action === 'zfs-destroy-snap' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
         $snap = trim($_POST['snapshot'] ?? '');
-        if (!$snap || !str_contains($snap, '@') || !preg_match('/^[a-zA-Z0-9\/_@:.-]+$/', $snap)) {
+        if (!$snap || !str_contains($snap, '@') || !preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9\/_:.-]*@[a-zA-Z0-9_:.-]+\z/', $snap)) {
             echo json_encode(['ok' => false, 'error' => 'Ungültiger Snapshot-Name']);
             return true;
         }
@@ -131,7 +131,7 @@ function handleZfsAPI(string $action): bool {
     if ($action === 'zfs-rollback' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
         $snap = trim($_POST['snapshot'] ?? '');
-        if (!$snap || !str_contains($snap, '@') || !preg_match('/^[a-zA-Z0-9\/_@:.-]+$/', $snap)) {
+        if (!$snap || !str_contains($snap, '@') || !preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9\/_:.-]*@[a-zA-Z0-9_:.-]+\z/', $snap)) {
             echo json_encode(['ok' => false, 'error' => 'Ungültiger Snapshot-Name']);
             return true;
         }
@@ -150,7 +150,12 @@ function handleZfsAPI(string $action): bool {
             echo json_encode(['ok' => false, 'error' => 'Snapshot und Ziel-Dataset erforderlich']);
             return true;
         }
-        if (!preg_match('/^[a-zA-Z0-9\/_-]+$/', $target)) {
+        // Gleiche Prüfung wie zfs-destroy; kein führendes '-' (sonst Option für zfs).
+        if (!preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9\/_:.-]*@[a-zA-Z0-9_:.-]+\z/', $snap)) {
+            echo json_encode(['ok' => false, 'error' => 'Ungültiger Snapshot-Name']);
+            return true;
+        }
+        if (!preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9\/_-]*\z/', $target)) {
             echo json_encode(['ok' => false, 'error' => 'Ungültiger Dataset-Name']);
             return true;
         }
