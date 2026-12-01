@@ -143,10 +143,17 @@ function removeRootFile(string $path): void {
 }
 
 function getAptUpgradePaths(): array {
+    // Private directory under data/ (0700, www-data) instead of fixed names in
+    // the shared /tmp, where another local user could pre-create or symlink the
+    // script that gets executed.
+    $dir = dirname(__DIR__) . '/data/apt-upgrade';
+    if (!is_dir($dir)) @mkdir($dir, 0700, true);
+    if (!is_dir($dir) || !is_writable($dir)) $dir = '/tmp';
+    $prefix = $dir === '/tmp' ? '/tmp/floppyops-lite-apt-upgrade' : $dir . '/apt-upgrade';
     return [
-        'state' => '/tmp/floppyops-lite-apt-upgrade-state.json',
-        'log' => '/tmp/floppyops-lite-apt-upgrade.log',
-        'script' => '/tmp/floppyops-lite-apt-upgrade.sh',
+        'state' => $prefix . '-state.json',
+        'log' => $prefix . '.log',
+        'script' => $prefix . '.sh',
     ];
 }
 
@@ -530,6 +537,7 @@ file_put_contents(\$stateFile, json_encode(\$state, JSON_UNESCAPED_SLASHES));
 ' "\$UPGRADE_RC" "\$AUTOREMOVE_RC" "\$LOG_FILE" "\$STATE_FILE"
 } >/dev/null 2>&1
 SH;
+        @unlink($paths['script']);
         file_put_contents($paths['script'], $script . "\n");
         @chmod($paths['script'], 0700);
         shell_exec('nohup /bin/sh ' . escapeshellarg($paths['script']) . ' >/dev/null 2>&1 &');
