@@ -18,6 +18,62 @@
  * @param string $action Der API-Action-Name
  * @return bool true wenn behandelt
  */
+// ── Eingabe-Validierung für pve-snap-clone ──────────────────────────
+// Diese Werte werden direkt in /etc/pve/{lxc,qemu-server}/<id>.conf
+// geschrieben (als root). Ein Newline würde z.B. eine Zeile
+// `lxc.hook.start-host: …` einschmuggeln, die beim Start als root läuft.
+// Anker `\A…\z` statt `^…$`, damit ein abschließendes "\n" nicht durchrutscht.
+
+function vmsValidIp(string $ip, int $flag, int $maxPrefix, bool $allowPrefix): bool {
+    $parts = explode('/', $ip, 2);
+    if (filter_var($parts[0], FILTER_VALIDATE_IP, $flag) === false) return false;
+    if (isset($parts[1])) {
+        if (!$allowPrefix || !preg_match('/\A\d{1,3}\z/', $parts[1]) || (int)$parts[1] > $maxPrefix) return false;
+    }
+    return true;
+}
+
+// Liefert null wenn alles gültig ist, sonst eine Fehlermeldung.
+function vmsValidateSnapCloneInput(array $in): ?string {
+    foreach ($in as $field => $value) {
+        if (preg_match('/[\x00-\x1f\x7f]/', (string)$value)) {
+            return "Ungültiges Steuerzeichen in {$field}";
+        }
+    }
+    $name = (string)($in['new_name'] ?? '');
+    if (!preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9.-]{0,62}\z/', $name)) {
+        return 'Ungültiger Name (erlaubt: Buchstaben, Ziffern, Punkt, Bindestrich; max. 63 Zeichen)';
+    }
+    $ip = (string)($in['new_ip'] ?? '');
+    if ($ip !== '' && !in_array($ip, ['dhcp', 'manual'], true) && !vmsValidIp($ip, FILTER_FLAG_IPV4, 32, true)) {
+        return 'Ungültige IPv4-Adresse (erwartet z.B. 10.10.10.200/24 oder dhcp)';
+    }
+    $gw = (string)($in['new_gw'] ?? '');
+    if ($gw !== '' && !vmsValidIp($gw, FILTER_FLAG_IPV4, 32, false)) {
+        return 'Ungültiges IPv4-Gateway';
+    }
+    $ip6 = (string)($in['new_ip6'] ?? '');
+    if ($ip6 !== '' && !in_array($ip6, ['dhcp', 'auto', 'manual'], true) && !vmsValidIp($ip6, FILTER_FLAG_IPV6, 128, true)) {
+        return 'Ungültige IPv6-Adresse (erwartet z.B. 2a01:4f9::100/64, dhcp oder auto)';
+    }
+    $gw6 = (string)($in['new_gw6'] ?? '');
+    if ($gw6 !== '' && !vmsValidIp($gw6, FILTER_FLAG_IPV6, 128, false)) {
+        return 'Ungültiges IPv6-Gateway';
+    }
+    $bridge = (string)($in['new_bridge'] ?? '');
+    if ($bridge !== '' && !preg_match('/\A[a-zA-Z0-9_.-]{1,15}\z/', $bridge)) {
+        return 'Ungültiger Bridge-Name';
+    }
+    $dns = (string)($in['new_dns'] ?? '');
+    if ($dns !== '') {
+        if (!preg_match('/\A[0-9a-fA-F.:, ]+\z/', $dns)) return 'Ungültige DNS-Server-Angabe';
+        foreach (preg_split('/[\s,]+/', trim($dns), -1, PREG_SPLIT_NO_EMPTY) as $srv) {
+            if (filter_var($srv, FILTER_VALIDATE_IP) === false) return 'Ungültiger DNS-Server: ' . $srv;
+        }
+    }
+    return null;
+}
+
 function handleVmsAPI(string $action): bool {
     // GET: Alle VMs und CTs auf diesem Node via pvesh
     if ($action === 'pve-vms') {
@@ -201,8 +257,18 @@ function handleVmsAPI(string $action): bool {
             return true;
         }
 
+        $inputError = vmsValidateSnapCloneInput([
+            'new_name' => $newName, 'new_ip' => $newIp, 'new_gw' => $newGw,
+            'new_ip6' => $newIp6, 'new_gw6' => $newGw6, 'new_bridge' => $newBridge,
+            'new_dns' => $newDns,
+        ]);
+        if ($inputError !== null) {
+            echo json_encode(['ok' => false, 'error' => $inputError]);
+            return true;
+        }
+
         // Parse snapshot: data/subvol-100-disk-0@snapname
-        if (!preg_match('#^([a-zA-Z0-9/_.-]+)/(vm|subvol|base)-(\d+)-(disk-\d+)@(.+)$#', $snapshot, $m)) {
+        if (!preg_match('#\A([a-zA-Z0-9/_.-]+)/(vm|subvol|base)-(\d+)-(disk-\d+)@([a-zA-Z0-9_.: -]+)\z#', $snapshot, $m)) {
             echo json_encode(['ok' => false, 'error' => 'Ungültiges Snapshot-Format']);
             return true;
         }
