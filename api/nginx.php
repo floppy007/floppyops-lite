@@ -147,6 +147,184 @@ function nginxEnsureNatBridgeRules(string $content, string $bridge, string $subn
     return ['ok' => true, 'content' => $updated];
 }
 
+// ── nginx-save: Prüfung roher Site-Configs ──────────────────────────
+// nginx-save schreibt frei editierbare Configs, die der nginx-Master als
+// ROOT lädt. Direktiven, mit denen sich daraus Root-Rechte oder Datei-
+// Lesezugriff machen lassen (Logs als root an beliebige Pfade schreiben,
+// beliebige Dateien includen, Module/Skript-Engines laden, Temp-/Cache-
+// Verzeichnisse per chown an www-data übergeben), werden abgelehnt.
+// Erlaubt bleibt alles, was nginxBuildSiteConfig(), certbot und setup.sh
+// selbst erzeugen.
+
+// Zerlegt eine nginx-Config wie ngx_conf_read_token in Direktiven
+// (Liste von Token-Listen). Liefert null bei unbalancierten Quotes.
+function nginxTokenizeDirectives(string $content): ?array {
+    $directives = [];
+    $args = [];
+    $len = strlen($content);
+    $i = 0;
+    $unescape = static function (string $tok): string {
+        return preg_replace_callback('/\\\\(.)/s', static function ($m) {
+            switch ($m[1]) {
+                case '"': case "'": case '\\': return $m[1];
+                case 't': return "\t";
+                case 'r': return "\r";
+                case 'n': return "\n";
+                default: return $m[0];
+            }
+        }, $tok) ?? $tok;
+    };
+    while ($i < $len) {
+        $ch = $content[$i];
+        if ($ch === ' ' || $ch === "\t" || $ch === "\r" || $ch === "\n") { $i++; continue; }
+        if ($ch === '#') {
+            $nl = strpos($content, "\n", $i);
+            $i = $nl === false ? $len : $nl + 1;
+            continue;
+        }
+        if ($ch === ';' || $ch === '{' || $ch === '}') {
+            if ($args) { $directives[] = $args; $args = []; }
+            $i++;
+            continue;
+        }
+        if ($ch === '"' || $ch === "'") {
+            $quote = $ch;
+            $tok = '';
+            $i++;
+            $closed = false;
+            while ($i < $len) {
+                $c = $content[$i];
+                if ($c === '\\' && $i + 1 < $len) { $tok .= $c . $content[$i + 1]; $i += 2; continue; }
+                if ($c === $quote) { $closed = true; $i++; break; }
+                $tok .= $c;
+                $i++;
+            }
+            if (!$closed) return null;
+            $args[] = $unescape($tok);
+            continue;
+        }
+        $tok = '';
+        while ($i < $len) {
+            $c = $content[$i];
+            if ($c === '\\' && $i + 1 < $len) { $tok .= $c . $content[$i + 1]; $i += 2; continue; }
+            if ($c === '$' && $i + 1 < $len && $content[$i + 1] === '{') {
+                $end = strpos($content, '}', $i);
+                if ($end === false) return null;
+                $tok .= substr($content, $i, $end - $i + 1);
+                $i = $end + 1;
+                continue;
+            }
+            if (strpbrk($c, " \t\r\n;{}") !== false) break;
+            $tok .= $c;
+            $i++;
+        }
+        $args[] = $unescape($tok);
+    }
+    if ($args) $directives[] = $args;
+    return $directives;
+}
+
+function nginxIsAllowedInclude(string $target): bool {
+    $allowed = [
+        '/etc/letsencrypt/options-ssl-nginx.conf',
+        'fastcgi_params', '/etc/nginx/fastcgi_params',
+        'proxy_params', '/etc/nginx/proxy_params',
+        'uwsgi_params', '/etc/nginx/uwsgi_params',
+        'scgi_params', '/etc/nginx/scgi_params',
+        'mime.types', '/etc/nginx/mime.types',
+    ];
+    if (in_array($target, $allowed, true)) return true;
+    // Snippets (z.B. snippets/fastcgi-php.conf, floppyops-lite-deny.conf):
+    // nur einzelne .conf-Dateien direkt in /etc/nginx/snippets, keine Globs.
+    return preg_match('#\A(?:/etc/nginx/)?snippets/[A-Za-z0-9_-][A-Za-z0-9._-]*\.conf\z#', $target) === 1
+        && !str_contains($target, '..');
+}
+
+function nginxIsAllowedLogPath(string $path): bool {
+    return preg_match('#\A/var/log/nginx/[A-Za-z0-9_-][A-Za-z0-9._-]*\z#', $path) === 1
+        && !str_contains($path, '..');
+}
+
+// Liefert null wenn die Config gespeichert werden darf, sonst den Grund.
+function nginxValidateSiteConfig(string $content): ?string {
+    if (str_contains($content, "\0")) return 'Config enthaelt NUL-Bytes';
+    $directives = nginxTokenizeDirectives($content);
+    if ($directives === null) return 'Config enthaelt unbalancierte Anfuehrungszeichen';
+
+    $denyExact = ['load_module', 'log_format', 'ssl_engine', 'ssl_conf_command', 'env', 'user',
+        'pid', 'lock_file', 'working_directory', 'google_perftools_profiles', 'perl', 'perl_modules',
+        'perl_require', 'perl_set'];
+    foreach ($directives as $d) {
+        $name = strtolower($d[0]);
+        $args = array_slice($d, 1);
+
+        if (in_array($name, $denyExact, true)
+            || str_contains($name, '_by_lua')
+            || str_starts_with($name, 'lua_')
+            || str_starts_with($name, 'perl_')
+            || str_starts_with($name, 'js_')
+            || preg_match('/_(?:temp|cache)_path\z/', $name)) {
+            return "Direktive '{$d[0]}' ist im Editor nicht erlaubt";
+        }
+        if ($name === 'include') {
+            if (count($args) !== 1 || !nginxIsAllowedInclude($args[0])) {
+                return "include '" . implode(' ', $args) . "' ist nicht erlaubt (nur letsencrypt options-ssl-nginx.conf, *_params und /etc/nginx/snippets/*.conf)";
+            }
+            continue;
+        }
+        if ($name === 'access_log' || $name === 'error_log') {
+            if (!$args) return "{$d[0]} ohne Ziel ist nicht erlaubt";
+            if ($args[0] === 'off' && count($args) === 1) continue;
+            if (!nginxIsAllowedLogPath($args[0])) {
+                return "{$d[0]} darf nur nach /var/log/nginx/ schreiben (oder off)";
+            }
+            foreach (array_slice($args, 1) as $k => $extra) {
+                if ($name === 'error_log') {
+                    if ($k === 0 && in_array($extra, ['debug', 'info', 'notice', 'warn', 'error', 'crit', 'alert', 'emerg'], true)) continue;
+                } else {
+                    if ($k === 0 && $extra === 'combined') continue;
+                    if (preg_match('/\A(?:buffer=\d+[kKmM]?|flush=\d+[smhd]?|gzip(?:=\d)?)\z/', $extra)) continue;
+                }
+                return "{$d[0]}: Parameter '{$extra}' ist nicht erlaubt";
+            }
+            continue;
+        }
+        if (in_array($name, ['ssl_certificate', 'ssl_certificate_key'], true)) {
+            foreach ($args as $a) {
+                if (stripos($a, 'engine:') === 0 || str_contains($a, '$')) {
+                    return "{$d[0]}: nur Dateipfade erlaubt";
+                }
+            }
+        }
+    }
+    return null;
+}
+
+// Gibt nur nginx' eigene Diagnosezeilen aus `nginx -t` zurück, damit über
+// die Fehlermeldung kein Inhalt fremder Dateien zurückgespiegelt wird.
+function nginxFilterTestOutput(string $out): string {
+    $keep = [];
+    foreach (preg_split('/\r?\n/', trim($out)) as $line) {
+        if (preg_match('/\Anginx: (?:\[(?:emerg|alert|crit|error|warn|notice)\] |configuration file \S+ (?:syntax is ok|test is successful|test failed))/', $line)) {
+            $keep[] = strlen($line) > 400 ? substr($line, 0, 400) . '...' : $line;
+        }
+    }
+    return implode("\n", $keep);
+}
+
+// Panel-eigener vHost (setup.sh): server-admin / server-admin-ssl bzw. die
+// Datei mit `root <Installationsverzeichnis>;` — darf nicht über den Editor
+// überschrieben werden, sonst sperrt man sich aus oder hebelt den Schutz aus.
+function nginxIsPanelVhost(string $file, string $existingContent): bool {
+    if (in_array($file, ['default', 'server-admin', 'server-admin-ssl'], true)) return true;
+    if (str_contains($existingContent, 'floppyops-lite-deny.conf')) return true;
+    $roots = array_unique(['/var/www/server-admin', rtrim(dirname(__DIR__), '/')]);
+    foreach ($roots as $root) {
+        if (preg_match('#^\s*root\s+' . preg_quote($root, '#') . '/?\s*;#m', $existingContent)) return true;
+    }
+    return false;
+}
+
 /**
  * Baut die nginx-Site-Config für einen Reverse-Proxy.
  *
@@ -1069,9 +1247,27 @@ function handleNginxAPI(string $action): bool {
             echo json_encode(['ok' => false, 'error' => 'Keine Datei angegeben']);
             return true;
         }
+        if (!preg_match('/\A[A-Za-z0-9_-][A-Za-z0-9._-]*\z/', $file)) {
+            echo json_encode(['ok' => false, 'error' => 'Ungueltiger Dateiname']);
+            return true;
+        }
         $availPath = NGINX_SITES_AVAILABLE . "/$file";
         $enablePath = NGINX_SITES_DIR . "/$file";
         $targetPath = file_exists($availPath) ? $availPath : $enablePath;
+        // Nur bestehende Sites bearbeiten; der Panel-vHost ist tabu.
+        if (!file_exists($targetPath)) {
+            echo json_encode(['ok' => false, 'error' => 'Site nicht gefunden']);
+            return true;
+        }
+        if (nginxIsPanelVhost($file, (string)@file_get_contents($targetPath))) {
+            echo json_encode(['ok' => false, 'error' => 'Der Panel-vHost kann hier nicht bearbeitet werden']);
+            return true;
+        }
+        $configError = nginxValidateSiteConfig($content);
+        if ($configError !== null) {
+            echo json_encode(['ok' => false, 'error' => 'Config abgelehnt: ' . $configError]);
+            return true;
+        }
 
         if (!@file_put_contents($targetPath, $content)) {
             $tmpFile = tempnam('/tmp', 'nginx_');
@@ -1079,9 +1275,9 @@ function handleNginxAPI(string $action): bool {
             shell_exec('sudo cp ' . escapeshellarg($tmpFile) . ' ' . escapeshellarg($targetPath) . ' && sudo chmod 644 ' . escapeshellarg($targetPath) . ' 2>&1');
             @unlink($tmpFile);
         }
-        $test = shell_exec('sudo nginx -t 2>&1');
+        $test = (string)(shell_exec('sudo nginx -t 2>&1') ?? '');
         if (strpos($test, 'successful') === false) {
-            echo json_encode(['ok' => false, 'error' => 'Nginx-Config ungueltig: ' . $test]);
+            echo json_encode(['ok' => false, 'error' => 'Nginx-Config ungueltig: ' . nginxFilterTestOutput($test)]);
             return true;
         }
         shell_exec('sudo systemctl reload nginx 2>&1');
