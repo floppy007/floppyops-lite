@@ -12,11 +12,13 @@ let _cpuChart, _memChart, _netChart, _diskChart;
 function initDashCharts() {
     if (_cpuChart) return;
     const labels = Array(_chartLen).fill('');
-    const mkDs = (color, alpha) => ({data:Array(_chartLen).fill(0),borderColor:color,backgroundColor:alpha,borderWidth:2,pointRadius:0,fill:true,tension:.4});
-    _cpuChart = new Chart(document.getElementById('chartCpu'), {type:'line',data:{labels,datasets:[mkDs('rgba(64,196,255,1)','rgba(64,196,255,.1)')]},options:{..._chartOpts,scales:{..._chartOpts.scales,y:{display:false,beginAtZero:true,max:100}}}});
-    _memChart = new Chart(document.getElementById('chartMem'), {type:'line',data:{labels,datasets:[mkDs('rgba(255,89,0,1)','rgba(255,89,0,.1)')]},options:{..._chartOpts,scales:{..._chartOpts.scales,y:{display:false,beginAtZero:true,max:100}}}});
-    _netChart = new Chart(document.getElementById('chartNet'), {type:'line',data:{labels,datasets:[mkDs('rgba(40,167,69,1)','rgba(40,167,69,.08)'),mkDs('rgba(40,167,69,.5)','rgba(40,167,69,.04)')]},options:_chartOpts});
-    _diskChart = new Chart(document.getElementById('chartDisk'), {type:'line',data:{labels,datasets:[mkDs('rgba(255,193,7,1)','rgba(255,193,7,.08)'),mkDs('rgba(255,193,7,.5)','rgba(255,193,7,.04)')]},options:_chartOpts});
+    // One accent (CPU, the figure that matters most); everything else in neutral steps.
+    const mkDs = (color, fill) => ({data:Array(_chartLen).fill(0),borderColor:color,backgroundColor:fill,borderWidth:1.5,pointRadius:0,fill:!!fill,tension:.3});
+    const pctScale = {..._chartOpts,scales:{..._chartOpts.scales,y:{display:false,beginAtZero:true,max:100}}};
+    _cpuChart = new Chart(document.getElementById('chartCpu'), {type:'line',data:{labels,datasets:[mkDs('rgba(255,89,0,1)','rgba(255,89,0,.10)')]},options:pctScale});
+    _memChart = new Chart(document.getElementById('chartMem'), {type:'line',data:{labels,datasets:[mkDs('rgba(200,203,210,1)','rgba(200,203,210,.08)')]},options:pctScale});
+    _netChart = new Chart(document.getElementById('chartNet'), {type:'line',data:{labels,datasets:[mkDs('rgba(200,203,210,1)','rgba(200,203,210,.06)'),mkDs('rgba(200,203,210,.45)',null)]},options:_chartOpts});
+    _diskChart = new Chart(document.getElementById('chartDisk'), {type:'line',data:{labels,datasets:[mkDs('rgba(200,203,210,1)','rgba(200,203,210,.06)'),mkDs('rgba(200,203,210,.45)',null)]},options:_chartOpts});
 }
 
 function pushChart(chart, idx, val) {
@@ -31,7 +33,7 @@ async function loadStats() {
         document.getElementById('sHostname').textContent = d.hostname;
         document.getElementById('sKernel').textContent = d.kernel;
         document.getElementById('sUptime').textContent = d.uptime.replace('up ', '');
-        document.getElementById('sUptimeSince').textContent = 'seit ' + d.uptime_since;
+        document.getElementById('sUptimeSince').textContent = (LANG === 'de' ? 'seit ' : 'since ') + d.uptime_since;
 
         const loadPct = Math.min(100, Math.round(d.load[0] / d.cpu_cores * 100));
         document.getElementById('sLoad').textContent = d.cpu_pct + '%';
@@ -56,12 +58,12 @@ async function loadStats() {
         const subEl = document.getElementById('sSub');
         const subLvl = document.getElementById('sSubLevel');
         if (d.sub_active) {
-            subEl.textContent = 'Active';
+            subEl.textContent = LANG === 'de' ? 'Aktiv' : 'Active';
             subEl.style.color = 'var(--green)';
             subLvl.textContent = d.sub_level || 'Licensed';
         } else {
-            subEl.textContent = 'None';
-            subEl.style.color = 'var(--yellow)';
+            subEl.textContent = LANG === 'de' ? 'Keine' : 'None';
+            subEl.style.color = '';
             subLvl.textContent = 'Community';
         }
 
@@ -74,7 +76,7 @@ async function loadStats() {
         const updEl = document.getElementById('sUpdates');
         if (updEl) {
             updEl.textContent = d.updates;
-            updEl.style.color = d.updates > 0 ? 'var(--accent)' : 'var(--green)';
+            updEl.style.color = d.updates > 0 ? 'var(--accent)' : '';
         }
 
         // Charts

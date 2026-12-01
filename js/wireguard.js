@@ -25,12 +25,9 @@ function initWgChart() {
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
 
-    const rxGrad = ctx.createLinearGradient(0, 0, 0, 100);
-    rxGrad.addColorStop(0, 'rgba(0,230,118,.25)');
-    rxGrad.addColorStop(1, 'rgba(0,230,118,0)');
-    const txGrad = ctx.createLinearGradient(0, 0, 0, 100);
-    txGrad.addColorStop(0, 'rgba(64,196,255,.2)');
-    txGrad.addColorStop(1, 'rgba(64,196,255,0)');
+    // Flat fills, no gradients: RX leads in a light neutral, TX sits quieter
+    const rxFill = 'rgba(200,203,210,.07)';
+    const txFill = 'rgba(200,203,210,0)';
 
     wgChart = new Chart(ctx, {
         type: 'line',
@@ -40,8 +37,8 @@ function initWgChart() {
                 {
                     label: 'RX',
                     data: Array(WG_MAX_POINTS).fill(0),
-                    borderColor: '#00e676',
-                    backgroundColor: rxGrad,
+                    borderColor: 'rgba(225,227,231,1)',
+                    backgroundColor: rxFill,
                     borderWidth: 1.5,
                     fill: true,
                     tension: .35,
@@ -51,8 +48,8 @@ function initWgChart() {
                 {
                     label: 'TX',
                     data: Array(WG_MAX_POINTS).fill(0),
-                    borderColor: '#40c4ff',
-                    backgroundColor: txGrad,
+                    borderColor: 'rgba(200,203,210,.45)',
+                    backgroundColor: txFill,
                     borderWidth: 1.5,
                     fill: true,
                     tension: .35,
@@ -69,13 +66,13 @@ function initWgChart() {
             plugins: {
                 legend: { display: false },
                 tooltip: {
-                    backgroundColor: 'rgba(17,24,39,.9)',
-                    titleColor: '#9aa0a6',
-                    bodyColor: '#e8eaed',
+                    backgroundColor: '#1c1d21',
+                    titleColor: '#a8abb2',
+                    bodyColor: '#ededef',
                     borderColor: 'rgba(255,255,255,.06)',
                     borderWidth: 1,
-                    titleFont: { family: 'JetBrains Mono', size: 10 },
-                    bodyFont: { family: 'JetBrains Mono', size: 11 },
+                    titleFont: { family: 'ui-monospace, SFMono-Regular, "DejaVu Sans Mono", Menlo, Consolas, monospace', size: 12 },
+                    bodyFont: { family: 'ui-monospace, SFMono-Regular, "DejaVu Sans Mono", Menlo, Consolas, monospace', size: 12 },
                     padding: 8,
                     displayColors: true,
                     callbacks: {
@@ -93,8 +90,8 @@ function initWgChart() {
                     grid: { color: 'rgba(255,255,255,.03)', drawBorder: false },
                     border: { display: false },
                     ticks: {
-                        color: 'rgba(255,255,255,.2)',
-                        font: { family: 'JetBrains Mono', size: 9 },
+                        color: '#8d9199',
+                        font: { family: 'ui-monospace, SFMono-Regular, "DejaVu Sans Mono", Menlo, Consolas, monospace', size: 12 },
                         maxTicksLimit: 4,
                         callback: (v) => fmtSpeed(v)
                     }
@@ -180,11 +177,11 @@ async function loadWg() {
 
         data.forEach(iface => {
             const statusTag = iface.active
-                ? '<span class="tag tag-green">AKTIV</span>'
-                : '<span class="tag tag-red">INAKTIV</span>';
+                ? '<span class="tag tag-green">Aktiv</span>'
+                : '<span class="tag tag-red">Inaktiv</span>';
             const bootTag = iface.enabled
-                ? '<span class="tag tag-green" style="box-shadow:0 0 0 1px rgba(46,204,113,.25), 0 0 14px rgba(46,204,113,.18)">BOOT AN</span>'
-                : '<span class="tag tag-muted">BOOT AUS</span>';
+                ? '<span class="tag tag-green" title="Startet beim Booten">Autostart an</span>'
+                : '<span class="tag tag-muted" title="Startet nicht beim Booten">Autostart aus</span>';
 
             let peersHtml = '';
             if (iface.peers.length > 0) {
@@ -211,45 +208,45 @@ async function loadWg() {
                     return `
                     <div style="display:grid;grid-template-columns:100px 110px 140px 160px 70px 110px 160px auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border-subtle)">
                         <div>
-                            <div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px">Peer</div>
+                            <div style="font-size:.8rem;color:var(--text3);margin-bottom:2px">Peer</div>
                             <div style="font-size:.82rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(p.name || '')}">${p.name ? escapeHtml(p.name) : '<span style="color:var(--text3)">---</span>'}</div>
                         </div>
                         <div>
-                            <div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px">VPN IP</div>
-                            <div style="font-family:var(--mono);font-size:.78rem;color:var(--accent)">${vpnIp ? escapeHtml(vpnIp) : '---'}</div>
+                            <div style="font-size:.8rem;color:var(--text3);margin-bottom:2px">VPN IP</div>
+                            <div style="font-family:var(--mono);font-size:.8rem;color:var(--accent)">${vpnIp ? escapeHtml(vpnIp) : '---'}</div>
                         </div>
                         <div>
-                            <div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px">Endpoint</div>
-                            <div style="font-family:var(--mono);font-size:.74rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(p.endpoint || '')}">${p.endpoint ? escapeHtml(p.endpoint) : '<span style="color:var(--text3)">---</span>'}</div>
+                            <div style="font-size:.8rem;color:var(--text3);margin-bottom:2px">Endpoint</div>
+                            <div style="font-family:var(--mono);font-size:.8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(p.endpoint || '')}">${p.endpoint ? escapeHtml(p.endpoint) : '<span style="color:var(--text3)">---</span>'}</div>
                         </div>
                         <div>
-                            <div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px">Allowed IPs</div>
-                            <div style="font-family:var(--mono);font-size:.74rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(p.allowed_ips)}">${escapeHtml(p.allowed_ips)}</div>
+                            <div style="font-size:.8rem;color:var(--text3);margin-bottom:2px">Allowed IPs</div>
+                            <div style="font-family:var(--mono);font-size:.8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(p.allowed_ips)}">${escapeHtml(p.allowed_ips)}</div>
                         </div>
                         <div>
-                            <div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px">Status</div>
+                            <div style="font-size:.8rem;color:var(--text3);margin-bottom:2px">Status</div>
                             <span class="tag ${handshakeTag}">${handshakeText}</span>
                         </div>
                         <div>
-                            <div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px">Transfer</div>
-                            <div style="font-family:var(--mono);font-size:.72rem;color:var(--text2)">
+                            <div style="font-size:.8rem;color:var(--text3);margin-bottom:2px">Transfer</div>
+                            <div style="font-family:var(--mono);font-size:.8rem;color:var(--text2)">
                                 <span style="color:var(--green)">&darr;</span>${fmtBytes(p.rx_bytes)}
                                 <span style="color:var(--blue)">&uarr;</span>${fmtBytes(p.tx_bytes)}
                             </div>
                         </div>
                         <div>
-                            <div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px">Public Key</div>
-                            <div style="font-family:var(--mono);font-size:.62rem;color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer" title="${escapeHtml(p.public_key)}" onclick="navigator.clipboard.writeText('${escapeJsArg(p.public_key)}');toast('Key kopiert!')">${escapeHtml(p.public_key.substring(0,20))}...</div>
+                            <div style="font-size:.8rem;color:var(--text3);margin-bottom:2px">Public Key</div>
+                            <div style="font-family:var(--mono);font-size:.8rem;color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer" title="${escapeHtml(p.public_key)}" onclick="navigator.clipboard.writeText('${escapeJsArg(p.public_key)}');toast('Key kopiert')">${escapeHtml(p.public_key.substring(0,20))}...</div>
                         </div>
                         <div style="display:flex;gap:4px;justify-content:flex-end">
                             <button class="btn btn-sm" onclick="wgEditPeerOpen('${escapeJsArg(iface.name)}','${escapeJsArg(p.public_key)}')" title="Peer bearbeiten" style="padding:2px 6px">
                                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
                             </button>
-                            <button class="btn btn-sm" onclick="wgDownloadConf('${escapeJsArg(iface.name)}','${escapeJsArg(p.public_key)}')" title=".conf" style="padding:2px 6px;font-size:.55rem">
+                            <button class="btn btn-sm" onclick="wgDownloadConf('${escapeJsArg(iface.name)}','${escapeJsArg(p.public_key)}')" title=".conf" style="padding:2px 6px;font-size:.8rem">
                                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                                 .conf
                             </button>
-                            <button class="btn btn-sm" onclick="wgDownloadPeerScript('${escapeJsArg(iface.name)}','${escapeJsArg(p.public_key)}')" title=".sh" style="padding:2px 6px;font-size:.55rem">
+                            <button class="btn btn-sm" onclick="wgDownloadPeerScript('${escapeJsArg(iface.name)}','${escapeJsArg(p.public_key)}')" title=".sh" style="padding:2px 6px;font-size:.8rem">
                                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                                 .sh
                             </button>
@@ -314,12 +311,12 @@ async function loadWg() {
                             </button>
                         </div>
                     </div>
-                    <div style="display:flex;gap:20px;padding:8px 20px;background:rgba(0,0,0,.15);border-bottom:1px solid var(--border-subtle);font-size:.7rem;flex-wrap:wrap">
+                    <div style="display:flex;gap:20px;padding:8px 20px;background:rgba(0,0,0,.15);border-bottom:1px solid var(--border-subtle);font-size:.8rem;flex-wrap:wrap">
                         <div><span style="color:var(--text3)">VPN-Netz:</span> <span style="font-family:var(--mono);color:var(--accent)">${subnet ? escapeHtml(subnet) : '---'}</span></div>
                         <div><span style="color:var(--text3)">Gateway:</span> <span style="font-family:var(--mono)">${gateway ? escapeHtml(gateway) : '---'}</span></div>
                         <div><span style="color:var(--text3)">Port:</span> <span style="font-family:var(--mono)">${iface.listen_port ? escapeHtml(String(iface.listen_port)) : 'random'}</span></div>
                         <div><span style="color:var(--text3)">Autostart:</span> <span style="font-family:var(--mono)">${iface.boot_status ? escapeHtml(iface.boot_status) : 'unknown'}</span></div>
-                        <div><span style="color:var(--text3)">Public Key:</span> <span style="font-family:var(--mono);font-size:.62rem;cursor:pointer;color:var(--text3)" title="${escapeHtml(iface.public_key || '')}" onclick="navigator.clipboard.writeText('${escapeJsArg(iface.public_key || '')}');toast('Key kopiert!')">${escapeHtml(pubShort)}</span></div>
+                        <div><span style="color:var(--text3)">Public Key:</span> <span style="font-family:var(--mono);font-size:.8rem;cursor:pointer;color:var(--text3)" title="${escapeHtml(iface.public_key || '')}" onclick="navigator.clipboard.writeText('${escapeJsArg(iface.public_key || '')}');toast('Key kopiert')">${escapeHtml(pubShort)}</span></div>
                         <div><span style="color:var(--text3)">Peers:</span> <span style="font-family:var(--mono)">${iface.peers.length}</span></div>
                     </div>
                     <div class="jail-body">
@@ -331,7 +328,7 @@ async function loadWg() {
         // Show restart banner if any interface has pending config changes
         const needsRestart = data.find(i => i.needs_restart);
         if (needsRestart) {
-            wgShowRestartBanner(needsRestart.name, needsRestart.name + ' - Config geändert seit letztem Start. Restart empfohlen.');
+            wgShowRestartBanner(needsRestart.name, needsRestart.name + ': Config seit dem letzten Start geändert. Neustart empfohlen.');
         } else {
             const banner = document.getElementById('wgRestartBanner');
             if (banner) banner.style.display = 'none';
@@ -365,7 +362,7 @@ function wgOpenLxcRouteModal() {
     _wgLxcLastRoutes = presetRoutes;
 
     document.getElementById('wgLxcRouteBody').innerHTML = `
-        <div style="background:rgba(64,196,255,.04);border:1px solid rgba(64,196,255,.12);border-radius:6px;padding:10px 12px;margin-bottom:14px;font-size:.7rem;color:var(--text2);line-height:1.6">
+        <div style="background:var(--bg2);border:1px solid var(--border-subtle);border-radius:6px;padding:10px 12px;margin-bottom:14px;font-size:.8rem;color:var(--text2);line-height:1.6">
             Prüft laufende LXC-Container auf fehlende Rückrouten für Tunnel-Netze und trägt die Routen auf Wunsch direkt in <span style="font-family:var(--mono)">/etc/network/interfaces</span> ein.
         </div>
         <div class="form-row">
@@ -390,7 +387,7 @@ function wgOpenLxcRouteModal() {
             <button class="btn btn-sm" onclick="wgLxcRoutesUsePreset()">Tunnel-Routen übernehmen</button>
             <button class="btn btn-sm btn-accent" onclick="wgScanLxcRoutes()">LXC-Check starten</button>
         </div>
-        <div id="wgLxcRouteResults" style="font-size:.74rem;color:var(--text3)">Noch kein Check gelaufen.</div>
+        <div id="wgLxcRouteResults" style="font-size:.8rem;color:var(--text3)">Noch kein Check gelaufen.</div>
     `;
     openModal('wgLxcRouteModal');
 }
@@ -416,14 +413,14 @@ function wgRenderLxcRouteResults(containers, routes) {
             ? '<span class="tag tag-green">OK</span>'
             : (ct.fixable ? '<span class="tag tag-yellow">Fix möglich</span>' : '<span class="tag tag-red">Manuell prüfen</span>');
         const routeLines = (ct.recommended_lines || []).map(line =>
-            `<div style="font-family:var(--mono);font-size:.68rem;color:var(--text2)">${escapeHtml(line)}</div>`
+            `<div style="font-family:var(--mono);font-size:.8rem;color:var(--text2)">${escapeHtml(line)}</div>`
         ).join('');
         return `
             <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:8px;padding:12px 14px;margin-bottom:10px">
                 <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:8px">
                     <div>
-                        <div style="font-weight:700">${ct.vmid} - ${ct.name ? escapeHtml(ct.name) : 'LXC'}</div>
-                        <div style="font-size:.68rem;color:var(--text3)">
+                        <div style="font-weight:600">${ct.vmid} - ${ct.name ? escapeHtml(ct.name) : 'LXC'}</div>
+                        <div style="font-size:.8rem;color:var(--text3)">
                             Default: <span style="font-family:var(--mono)">${ct.default_iface ? escapeHtml(ct.default_iface) : '---'}</span>
                             | Intern: <span style="font-family:var(--mono)">${target ? escapeHtml(target.iface) + ' via ' + escapeHtml(target.gateway) : '---'}</span>
                             | Dual-homed: ${ct.dual_homed ? 'ja' : 'nein'}
@@ -431,17 +428,17 @@ function wgRenderLxcRouteResults(containers, routes) {
                     </div>
                     <div style="display:flex;gap:8px;align-items:center">
                         ${status}
-                        ${ct.fixable ? `<button class="btn btn-sm btn-accent" onclick="wgApplyLxcRouteFix(${ct.vmid})">Fix anwenden</button>` : ''}
+                        ${ct.fixable ? `<button class="btn btn-sm" onclick="wgApplyLxcRouteFix(${ct.vmid})">Fix anwenden</button>` : ''}
                     </div>
                 </div>
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
                     <div>
-                        <div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px">Fehlende Routen</div>
-                        <div style="font-family:var(--mono);font-size:.72rem;color:${missing.length ? 'var(--yellow)' : 'var(--green)'}">${missing.length ? escapeHtml(missing.join(', ')) : 'Keine'}</div>
+                        <div style="font-size:.8rem;color:var(--text3);margin-bottom:4px">Fehlende Routen</div>
+                        <div style="font-family:var(--mono);font-size:.8rem;color:${missing.length ? 'var(--yellow)' : 'var(--green)'}">${missing.length ? escapeHtml(missing.join(', ')) : 'Keine'}</div>
                     </div>
                     <div>
-                        <div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px">Persistenz</div>
-                        <div style="font-size:.72rem;color:${ct.persistent_supported ? 'var(--green)' : 'var(--red)'}">${ct.persistent_supported ? '/etc/network/interfaces erkannt' : 'nur Live-Route möglich'}</div>
+                        <div style="font-size:.8rem;color:var(--text3);margin-bottom:4px">Persistenz</div>
+                        <div style="font-size:.8rem;color:${ct.persistent_supported ? 'var(--green)' : 'var(--red)'}">${ct.persistent_supported ? '/etc/network/interfaces erkannt' : 'nur Live-Route möglich'}</div>
                     </div>
                 </div>
                 ${routeLines ? `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border-subtle)">${routeLines}</div>` : ''}
@@ -459,7 +456,7 @@ async function wgScanLxcRoutes() {
     _wgLxcLastRoutes = routes;
     const box = document.getElementById('wgLxcRouteResults');
     box.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:center;gap:12px;padding:18px 14px;border:1px solid var(--border-subtle);border-radius:8px;background:rgba(64,196,255,.04);color:var(--text2)">
+        <div style="display:flex;align-items:center;justify-content:center;gap:12px;padding:18px 14px;border:1px solid var(--border-subtle);border-radius:8px;background:rgba(122,180,240,.04);color:var(--text2)">
             <span class="loading-spinner" style="width:18px;height:18px;border-width:2px;flex:0 0 auto"></span>
             <span style="font-size:.82rem;font-weight:600">Prüfe laufende LXC-Container...</span>
         </div>
@@ -526,15 +523,15 @@ async function showWgConfig(iface) {
             </div>
             <div class="form-group">
                 <label class="form-label">PostUp</label>
-                <input class="form-input" id="wgeiPostUp" value="${escapeHtml(get('PostUp'))}" style="font-size:.7rem" placeholder="iptables Regeln etc.">
+                <input class="form-input" id="wgeiPostUp" value="${escapeHtml(get('PostUp'))}" style="font-size:.8rem" placeholder="iptables Regeln etc.">
             </div>
             <div class="form-group">
                 <label class="form-label">PostDown</label>
-                <input class="form-input" id="wgeiPostDown" value="${escapeHtml(get('PostDown'))}" style="font-size:.7rem" placeholder="iptables Cleanup etc.">
+                <input class="form-input" id="wgeiPostDown" value="${escapeHtml(get('PostDown'))}" style="font-size:.8rem" placeholder="iptables Cleanup etc.">
             </div>
             <div class="form-group">
                 <label class="form-label">Private Key</label>
-                <input class="form-input" id="wgeiPriv" value="${escapeHtml(get('PrivateKey'))}" style="font-size:.68rem" readonly>
+                <input class="form-input" id="wgeiPriv" value="${escapeHtml(get('PrivateKey'))}" style="font-size:.8rem" readonly>
                 <div class="form-hint">Kann nicht geändert werden (Public Key hängt davon ab)</div>
             </div>
         `;
@@ -573,7 +570,7 @@ async function wgEditIfaceSave() {
             toast('Interface gespeichert');
             closeModal('wgEditIfaceModal');
             loadWg();
-            wgShowRestartBanner(iface, iface + ' - Interface geändert. Restart empfohlen.');
+            wgShowRestartBanner(iface, iface + ': Interface geändert. Neustart empfohlen.');
         } else {
             toast(res.error || 'Fehler', 'error');
         }
@@ -692,12 +689,12 @@ function wgWizStep1() {
         </div>
         <div class="form-row">
             <div class="form-group">
-                <label class="form-label">Private Key <span style="font-size:.55rem;color:var(--green)">(auto-generiert)</span></label>
-                <input class="form-input" id="wgWizPriv" value="${escapeHtml(_wgWizData.privateKey)}" style="font-size:.7rem">
+                <label class="form-label">Private Key <span style="font-size:.8rem;color:var(--green)">(auto-generiert)</span></label>
+                <input class="form-input" id="wgWizPriv" value="${escapeHtml(_wgWizData.privateKey)}" style="font-size:.8rem">
             </div>
             <div class="form-group">
                 <label class="form-label">Public Key</label>
-                <input class="form-input" id="wgWizPub" value="${escapeHtml(_wgWizData.publicKey)}" readonly style="font-size:.7rem;opacity:.7">
+                <input class="form-input" id="wgWizPub" value="${escapeHtml(_wgWizData.publicKey)}" readonly style="font-size:.8rem;opacity:.7">
                 <div class="form-hint">Wird aus dem Private Key abgeleitet</div>
             </div>
         </div>
@@ -708,16 +705,16 @@ function wgWizStep1() {
                 <label style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:rgba(255,255,255,.02);border:1px solid var(--border-subtle);border-radius:6px;cursor:pointer">
                     <input type="checkbox" id="wgWizIpFwd" onchange="wgWizUpdatePostUp()" ${_wgWizData._ipfwd !== false ? 'checked' : ''} style="accent-color:var(--accent);width:15px;height:15px;flex-shrink:0">
                     <div style="flex:1">
-                        <div style="font-size:.76rem;font-weight:500">IP-Forwarding (IPv4 + IPv6)</div>
+                        <div style="font-size:.8rem;font-weight:500">IP-Forwarding (IPv4 + IPv6)</div>
                     </div>
                 </label>
 
                 <label style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:rgba(255,255,255,.02);border:1px solid var(--border-subtle);border-radius:6px;cursor:pointer">
                     <input type="checkbox" id="wgWizNat" onchange="wgWizUpdatePostUp()" ${_wgWizData._nat ? 'checked' : ''} style="accent-color:var(--accent);width:15px;height:15px;flex-shrink:0">
                     <div style="flex:1">
-                        <div style="font-size:.76rem;font-weight:500">NAT / Masquerading</div>
+                        <div style="font-size:.8rem;font-weight:500">NAT / Masquerading</div>
                     </div>
-                    <select id="wgWizNatIface" onchange="wgWizUpdatePostUp()" style="width:140px;background:var(--surface-solid);border:1px solid var(--border-subtle);border-radius:4px;padding:4px 8px;font-size:.72rem;color:var(--text);flex-shrink:0">
+                    <select id="wgWizNatIface" onchange="wgWizUpdatePostUp()" style="width:140px;background:var(--surface-solid);border:1px solid var(--border-subtle);border-radius:4px;padding:4px 8px;font-size:.8rem;color:var(--text);flex-shrink:0">
                         <option value="">Laden...</option>
                     </select>
                 </label>
@@ -725,17 +722,17 @@ function wgWizStep1() {
                 <label style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:rgba(255,255,255,.02);border:1px solid var(--border-subtle);border-radius:6px;cursor:pointer">
                     <input type="checkbox" id="wgWizFwd" onchange="wgWizUpdatePostUp()" ${_wgWizData._fwd ? 'checked' : ''} style="accent-color:var(--accent);width:15px;height:15px;flex-shrink:0">
                     <div style="flex:1">
-                        <div style="font-size:.76rem;font-weight:500">Forwarding zu Bridge</div>
+                        <div style="font-size:.8rem;font-weight:500">Forwarding zu Bridge</div>
                     </div>
-                    <select id="wgWizFwdIface" onchange="wgWizUpdatePostUp()" style="width:140px;background:var(--surface-solid);border:1px solid var(--border-subtle);border-radius:4px;padding:4px 8px;font-size:.72rem;color:var(--text);flex-shrink:0">
+                    <select id="wgWizFwdIface" onchange="wgWizUpdatePostUp()" style="width:140px;background:var(--surface-solid);border:1px solid var(--border-subtle);border-radius:4px;padding:4px 8px;font-size:.8rem;color:var(--text);flex-shrink:0">
                         <option value="">Laden...</option>
                     </select>
                 </label>
             </div>
 
             <div id="wgWizPostUpPreview" style="display:none;background:rgba(0,0,0,.2);border:1px solid var(--border-subtle);border-radius:6px;padding:8px 10px">
-                <div style="font-size:.6rem;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px">Generierte Regeln</div>
-                <pre id="wgWizPostUpPre" style="font-family:var(--mono);font-size:.68rem;color:var(--text2);margin:0;white-space:pre-wrap;line-height:1.6"></pre>
+                <div style="font-size:.8rem;color:var(--text3);margin-bottom:4px">Generierte Regeln</div>
+                <pre id="wgWizPostUpPre" style="font-family:var(--mono);font-size:.8rem;color:var(--text2);margin:0;white-space:pre-wrap;line-height:1.6"></pre>
             </div>
             <input type="hidden" id="wgWizPostUp" value="${escapeHtml(_wgWizData.postUp || '')}">
         </div>
@@ -821,13 +818,13 @@ function wgWizStep2() {
     document.getElementById('wgWizardTitle').textContent = 'Schritt 2/3 — Peer (Gegenstelle)';
     document.getElementById('wgWizardBody').innerHTML = `
         <div class="form-group">
-            <label class="form-label">Peer Endpoint <span style="font-size:.55rem;color:var(--text3)">(IP:Port der Gegenstelle)</span></label>
+            <label class="form-label">Peer Endpoint <span style="font-size:.8rem;color:var(--text3)">(IP:Port der Gegenstelle)</span></label>
             <input class="form-input" id="wgWizPeerEp" value="${escapeHtml(_wgWizData.peerEndpoint || '')}" placeholder="203.0.113.1:51820">
             <div class="form-hint">Leer lassen wenn der Peer sich hierher verbindet</div>
         </div>
         <div class="form-group">
             <label class="form-label">Peer Public Key</label>
-            <input class="form-input" id="wgWizPeerPub" value="${escapeHtml(_wgWizData.peerPublicKey || '')}" placeholder="Public Key der Gegenstelle" style="font-size:.7rem">
+            <input class="form-input" id="wgWizPeerPub" value="${escapeHtml(_wgWizData.peerPublicKey || '')}" placeholder="Public Key der Gegenstelle" style="font-size:.8rem">
             <div class="form-hint">Muss vom Admin der Gegenstelle mitgeteilt werden</div>
         </div>
         <div class="form-group">
@@ -837,8 +834,8 @@ function wgWizStep2() {
         </div>
         <div class="form-row">
             <div class="form-group">
-                <label class="form-label">PresharedKey <span style="font-size:.55rem;color:var(--green)">(auto)</span></label>
-                <input class="form-input" id="wgWizPsk" value="${escapeHtml(_wgWizData.psk)}" style="font-size:.7rem">
+                <label class="form-label">PresharedKey <span style="font-size:.8rem;color:var(--green)">(auto)</span></label>
+                <input class="form-input" id="wgWizPsk" value="${escapeHtml(_wgWizData.psk)}" style="font-size:.8rem">
             </div>
             <div class="form-group">
                 <label class="form-label">Keepalive (Sekunden)</label>
@@ -911,18 +908,18 @@ function wgWizStep3() {
     document.getElementById('wgWizardTitle').textContent = 'Schritt 3/3 — Vorschau';
     document.getElementById('wgWizardBody').innerHTML = `
         <div style="margin-bottom:12px">
-            <div style="font-size:.72rem;font-weight:600;margin-bottom:4px;display:flex;align-items:center;gap:6px">
+            <div style="font-size:.8rem;font-weight:600;margin-bottom:4px;display:flex;align-items:center;gap:6px">
                 <span style="color:var(--green)">&#9679;</span> Lokale Config: /etc/wireguard/${escapeHtml(_wgWizData.iface)}.conf
             </div>
-            <pre style="background:rgba(0,0,0,.3);border:1px solid var(--border-subtle);border-radius:8px;padding:10px 12px;font-family:var(--mono);font-size:.7rem;line-height:1.6;overflow-x:auto;margin:0;color:var(--text2)">${escapeHtml(localConf)}</pre>
+            <pre style="background:rgba(0,0,0,.3);border:1px solid var(--border-subtle);border-radius:8px;padding:10px 12px;font-family:var(--mono);font-size:.8rem;line-height:1.6;overflow-x:auto;margin:0;color:var(--text2)">${escapeHtml(localConf)}</pre>
         </div>
         <div>
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
-                <div style="font-size:.72rem;font-weight:600;display:flex;align-items:center;gap:6px">
+                <div style="font-size:.8rem;font-weight:600;display:flex;align-items:center;gap:6px">
                     <span style="color:var(--blue)">&#9679;</span> Remote-Config (für die Gegenstelle)
                 </div>
                 <div style="display:flex;gap:4px">
-                    <button class="btn btn-sm" onclick="navigator.clipboard.writeText(document.getElementById('wgRemoteConf').textContent);toast('Kopiert!')">
+                    <button class="btn btn-sm" onclick="navigator.clipboard.writeText(document.getElementById('wgRemoteConf').textContent);toast('Kopiert')">
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                     </button>
                     <button class="btn btn-sm btn-green" onclick="wgDownloadFile('${escapeJsArg(_wgWizData.iface)}-remote.conf', document.getElementById('wgRemoteConf').textContent)">
@@ -935,10 +932,10 @@ function wgWizStep3() {
                     </button>
                 </div>
             </div>
-            <pre id="wgRemoteConf" style="background:rgba(64,196,255,.04);border:1px solid rgba(64,196,255,.12);border-radius:8px;padding:10px 12px;font-family:var(--mono);font-size:.7rem;line-height:1.6;overflow-x:auto;margin:0;color:var(--blue)">${escapeHtml(remoteConf)}</pre>
+            <pre id="wgRemoteConf" style="background:var(--bg2);border:1px solid var(--border-subtle);border-radius:8px;padding:10px 12px;font-family:var(--mono);font-size:.8rem;line-height:1.6;overflow-x:auto;margin:0;color:var(--blue)">${escapeHtml(remoteConf)}</pre>
         </div>
         ${_wgWizData.addFirewall && _wgWizData.port ? `
-        <div style="margin-top:12px;padding:8px 12px;background:rgba(0,230,118,.04);border:1px solid rgba(0,230,118,.12);border-radius:6px;font-size:.68rem;color:var(--text2);display:flex;align-items:center;gap:8px">
+        <div style="margin-top:12px;padding:8px 12px;background:var(--bg2);border:1px solid var(--border-subtle);border-radius:6px;font-size:.8rem;color:var(--text2);display:flex;align-items:center;gap:8px">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
             <span>PVE-Firewall: <strong>UDP ${escapeHtml(String(_wgWizData.port))}</strong> wird automatisch freigegeben (ACCEPT-Regel)</span>
         </div>` : ''}
@@ -1163,7 +1160,7 @@ async function wgBuildPeerExport(iface, pubkey) {
 
     const meta = wgParsePeerExportMeta(block);
     if (!meta.privateKey) {
-        throw new Error('Dieser Peer wurde ohne exportierbare Private-Key-Metadaten angelegt. Nur neu ab jetzt angelegte Peers lassen sich spaeter direkt exportieren.');
+        throw new Error('Dieser Peer wurde ohne exportierbare Private-Key-Metadaten angelegt. Nur neu ab jetzt angelegte Peers lassen sich später direkt exportieren.');
     }
 
     let peerConf = '[Interface]\n';
@@ -1196,7 +1193,7 @@ function wgDownloadRemoteScript(iface) {
     s += 'set -e\n';
     s += 'IFACE="' + iface + '"\n';
     s += 'CONF="/etc/wireguard/${IFACE}.conf"\n\n';
-    s += 'if [ "$(id -u)" -ne 0 ]; then echo "Bitte als root ausfuehren!"; exit 1; fi\n\n';
+    s += 'if [ "$(id -u)" -ne 0 ]; then echo "Bitte als root ausführen"; exit 1; fi\n\n';
     s += 'EXISTING=$(ls /etc/wireguard/*.conf 2>/dev/null)\n';
     s += 'if [ -n "$EXISTING" ]; then\n';
     s += '    echo ""\n';
@@ -1208,7 +1205,7 @@ function wgDownloadRemoteScript(iface) {
     s += '    done\n';
     s += '    echo ""\n';
     s += '    if [ -f "$CONF" ]; then\n';
-    s += '        read -p "${CONF} existiert. Ueberschreiben? (j/N): " OW\n';
+    s += '        read -p "${CONF} existiert. Überschreiben? (j/N): " OW\n';
     s += '        if [ "$OW" != "j" ] && [ "$OW" != "J" ]; then echo "Abgebrochen."; exit 0; fi\n';
     s += '        systemctl stop "wg-quick@${IFACE}" 2>/dev/null || true\n';
     s += '    fi\n';
@@ -1224,7 +1221,7 @@ function wgDownloadRemoteScript(iface) {
     s += 'systemctl enable "wg-quick@${IFACE}"\n';
     s += 'systemctl start "wg-quick@${IFACE}"\n\n';
     s += 'echo ""\n';
-    s += 'echo "WireGuard ${IFACE} konfiguriert und gestartet!"\n';
+    s += 'echo "WireGuard ${IFACE} konfiguriert und gestartet"\n';
     s += 'wg show "${IFACE}"\n';
     wgDownloadFile('wg-setup-' + iface + '.sh', s);
 }
@@ -1251,7 +1248,7 @@ async function wgEditPeerOpen(iface, pubkey) {
             </div>
             <div class="form-group">
                 <label class="form-label">Public Key</label>
-                <input class="form-input" id="wgepPub" value="${escapeHtml(pubkey)}" style="font-size:.7rem" readonly>
+                <input class="form-input" id="wgepPub" value="${escapeHtml(pubkey)}" style="font-size:.8rem" readonly>
             </div>
             <div class="form-row">
                 <div class="form-group">
@@ -1269,7 +1266,7 @@ async function wgEditPeerOpen(iface, pubkey) {
             </div>
             <div class="form-group">
                 <label class="form-label">PresharedKey</label>
-                <input class="form-input" id="wgepPsk" value="${escapeHtml(get('PresharedKey'))}" style="font-size:.68rem" placeholder="(optional)">
+                <input class="form-input" id="wgepPsk" value="${escapeHtml(get('PresharedKey'))}" style="font-size:.8rem" placeholder="(optional)">
             </div>
         `;
         document.getElementById('wgEditPeerTitle').textContent = (nameMatch ? nameMatch[1].trim() : 'Peer') + ' bearbeiten';
@@ -1299,7 +1296,7 @@ async function wgEditPeerSave() {
             toast('Peer aktualisiert');
             closeModal('wgEditPeerModal');
             loadWg();
-            wgShowRestartBanner(iface, iface + ' - Peer geändert. Restart empfohlen.');
+            wgShowRestartBanner(iface, iface + ': Peer geändert. Neustart empfohlen.');
         } else {
             toast(res.error || 'Fehler', 'error');
             if (btn) { btn.disabled = false; btn.textContent = 'Speichern'; }
@@ -1321,7 +1318,7 @@ async function wgDownloadPeerScript(iface, pubkey = '') {
             s += 'set -e\n';
             s += 'IFACE="' + iface + '"\n';
             s += 'CONF="/etc/wireguard/${IFACE}.conf"\n\n';
-            s += 'if [ "$(id -u)" -ne 0 ]; then echo "Bitte als root ausfuehren!"; exit 1; fi\n\n';
+            s += 'if [ "$(id -u)" -ne 0 ]; then echo "Bitte als root ausführen"; exit 1; fi\n\n';
             s += 'cat > "$CONF" << \'WGEOF\'\n';
             s += conf + '\n';
             s += 'WGEOF\n\n';
@@ -1343,7 +1340,7 @@ async function wgDownloadPeerScript(iface, pubkey = '') {
         s += 'set -e\n';
         s += 'IFACE="' + iface + '"\n';
         s += 'CONF="/etc/wireguard/${IFACE}.conf"\n\n';
-        s += 'if [ "$(id -u)" -ne 0 ]; then echo "Bitte als root ausfuehren!"; exit 1; fi\n\n';
+        s += 'if [ "$(id -u)" -ne 0 ]; then echo "Bitte als root ausführen"; exit 1; fi\n\n';
         s += 'EXISTING=$(ls /etc/wireguard/*.conf 2>/dev/null)\n';
         s += 'if [ -n "$EXISTING" ]; then\n';
         s += '    echo ""\n';
@@ -1355,7 +1352,7 @@ async function wgDownloadPeerScript(iface, pubkey = '') {
         s += '    done\n';
         s += '    echo ""\n';
         s += '    if [ -f "$CONF" ]; then\n';
-        s += '        read -p "${CONF} existiert. Ueberschreiben? (j/N): " OW\n';
+        s += '        read -p "${CONF} existiert. Überschreiben? (j/N): " OW\n';
         s += '        if [ "$OW" != "j" ] && [ "$OW" != "J" ]; then echo "Abgebrochen."; exit 0; fi\n';
         s += '        systemctl stop "wg-quick@${IFACE}" 2>/dev/null || true\n';
         s += '    fi\n';
@@ -1371,7 +1368,7 @@ async function wgDownloadPeerScript(iface, pubkey = '') {
         s += 'systemctl enable "wg-quick@${IFACE}"\n';
         s += 'systemctl start "wg-quick@${IFACE}"\n\n';
         s += 'echo ""\n';
-        s += 'echo "WireGuard ${IFACE} konfiguriert und gestartet!"\n';
+        s += 'echo "WireGuard ${IFACE} konfiguriert und gestartet"\n';
         s += 'wg show "${IFACE}"\n';
         wgDownloadFile('wg-setup-' + iface + '.sh', s);
     } catch (e) { toast('Fehler: ' + e.message, 'error'); }
@@ -1432,7 +1429,7 @@ function wgAddPeerStep1() {
     const d = _wgPeerData;
     document.getElementById('wgAddPeerTitle').textContent = T.step1of2;
     document.getElementById('wgAddPeerBody').innerHTML = `
-        <div style="background:rgba(0,230,118,.04);border:1px solid rgba(0,230,118,.12);border-radius:6px;padding:8px 12px;margin-bottom:14px;font-size:.68rem;color:var(--text2)">
+        <div style="background:var(--bg2);border:1px solid var(--border-subtle);border-radius:6px;padding:8px 12px;margin-bottom:14px;font-size:.8rem;color:var(--text2)">
             <strong>${escapeHtml(d.iface)}</strong> &mdash; Server: ${d.serverAddress ? escapeHtml(d.serverAddress) : '?'} | Port: ${d.serverPort ? escapeHtml(String(d.serverPort)) : 'random'}
         </div>
         <div class="form-group">
@@ -1468,15 +1465,15 @@ function wgAddPeerStep1() {
             </div>
         </div>
         <div style="border:1px solid var(--border-subtle);border-radius:6px;padding:10px 12px;margin-top:4px">
-            <div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px">Keys (auto-generiert)</div>
+            <div style="font-size:.8rem;color:var(--text3);margin-bottom:6px">Keys (auto-generiert)</div>
             <div class="form-row" style="gap:8px">
                 <div class="form-group" style="flex:1">
-                    <label class="form-label" style="font-size:.62rem">${T.private_key}</label>
-                    <input class="form-input" id="wgPeerPrivKey" value="${escapeHtml(d.peerPrivKey)}" style="font-size:.65rem" readonly>
+                    <label class="form-label" style="font-size:.8rem">${T.private_key}</label>
+                    <input class="form-input" id="wgPeerPrivKey" value="${escapeHtml(d.peerPrivKey)}" style="font-size:.8rem" readonly>
                 </div>
                 <div class="form-group" style="flex:1">
-                    <label class="form-label" style="font-size:.62rem">${T.public_key}</label>
-                    <input class="form-input" id="wgPeerPubKey" value="${escapeHtml(d.peerPubKey)}" style="font-size:.65rem" readonly>
+                    <label class="form-label" style="font-size:.8rem">${T.public_key}</label>
+                    <input class="form-input" id="wgPeerPubKey" value="${escapeHtml(d.peerPubKey)}" style="font-size:.8rem" readonly>
                 </div>
             </div>
         </div>
@@ -1528,8 +1525,8 @@ function wgAddPeerStep2() {
     script += 'IFACE="' + peerIfaceName + '"\n';
     script += 'CONF="/etc/wireguard/${IFACE}.conf"\n\n';
     script += '# 0. Root-Check\n';
-    script += 'if [ "$(id -u)" -ne 0 ]; then echo "Bitte als root ausfuehren!"; exit 1; fi\n\n';
-    script += '# 1. Bestehende WireGuard-Configs pruefen\n';
+    script += 'if [ "$(id -u)" -ne 0 ]; then echo "Bitte als root ausführen"; exit 1; fi\n\n';
+    script += '# 1. Bestehende WireGuard-Configs prüfen\n';
     script += 'EXISTING=$(ls /etc/wireguard/*.conf 2>/dev/null)\n';
     script += 'if [ -n "$EXISTING" ]; then\n';
     script += '    echo ""\n';
@@ -1541,8 +1538,8 @@ function wgAddPeerStep2() {
     script += '    done\n';
     script += '    echo ""\n';
     script += '    if [ -f "$CONF" ]; then\n';
-    script += '        echo "ACHTUNG: ${CONF} existiert bereits!"\n';
-    script += '        read -p "Ueberschreiben? (j/N): " OVERWRITE\n';
+    script += '        echo "Achtung: ${CONF} existiert bereits"\n';
+    script += '        read -p "Überschreiben? (j/N): " OVERWRITE\n';
     script += '        if [ "$OVERWRITE" != "j" ] && [ "$OVERWRITE" != "J" ]; then\n';
     script += '            echo "Abgebrochen."; exit 0\n';
     script += '        fi\n';
@@ -1564,7 +1561,7 @@ function wgAddPeerStep2() {
     script += 'systemctl enable "wg-quick@${IFACE}"\n';
     script += 'systemctl start "wg-quick@${IFACE}"\n\n';
     script += 'echo ""\n';
-    script += 'echo "\u2713 WireGuard Peer konfiguriert und gestartet!"\n';
+    script += 'echo "\u2713 WireGuard Peer konfiguriert und gestartet"\n';
     script += 'echo "  Interface: ${IFACE}"\n';
     script += 'echo "  Tunnel-IP: ' + d.peerIp + '"\n';
     script += 'echo ""\n';
@@ -1581,7 +1578,7 @@ function wgAddPeerStep2() {
     document.getElementById('wgAddPeerBody').innerHTML = `
         <div style="margin-bottom:14px">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
-                <div style="font-size:.72rem;font-weight:600;display:flex;align-items:center;gap:6px">
+                <div style="font-size:.8rem;font-weight:600;display:flex;align-items:center;gap:6px">
                     <span style="color:var(--green)">&#9679;</span> ${T.peer_config}: ${escapeHtml(peerIfaceName)}.conf
                 </div>
                 <div style="display:flex;gap:4px">
@@ -1594,11 +1591,11 @@ function wgAddPeerStep2() {
                     </button>
                 </div>
             </div>
-            <pre id="wgPeerConfPre" style="background:rgba(0,0,0,.3);border:1px solid var(--border-subtle);border-radius:8px;padding:10px 12px;font-family:var(--mono);font-size:.68rem;line-height:1.6;overflow-x:auto;margin:0;color:var(--text2);max-height:180px">${escapeHtml(peerConf)}</pre>
+            <pre id="wgPeerConfPre" style="background:rgba(0,0,0,.3);border:1px solid var(--border-subtle);border-radius:8px;padding:10px 12px;font-family:var(--mono);font-size:.8rem;line-height:1.6;overflow-x:auto;margin:0;color:var(--text2);max-height:180px">${escapeHtml(peerConf)}</pre>
         </div>
         <div>
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
-                <div style="font-size:.72rem;font-weight:600;display:flex;align-items:center;gap:6px">
+                <div style="font-size:.8rem;font-weight:600;display:flex;align-items:center;gap:6px">
                     <span style="color:var(--blue)">&#9679;</span> ${T.setup_script}
                 </div>
                 <div style="display:flex;gap:4px">
@@ -1611,8 +1608,8 @@ function wgAddPeerStep2() {
                     </button>
                 </div>
             </div>
-            <pre id="wgScriptPre" style="background:rgba(64,196,255,.04);border:1px solid rgba(64,196,255,.12);border-radius:8px;padding:10px 12px;font-family:var(--mono);font-size:.65rem;line-height:1.5;overflow-x:auto;margin:0;color:var(--blue);max-height:220px">${escapeHtml(script)}</pre>
-            <div style="font-size:.62rem;color:var(--text3);margin-top:6px">${T.setup_script_hint}</div>
+            <pre id="wgScriptPre" style="background:var(--bg2);border:1px solid var(--border-subtle);border-radius:8px;padding:10px 12px;font-family:var(--mono);font-size:.8rem;line-height:1.5;overflow-x:auto;margin:0;color:var(--blue);max-height:220px">${escapeHtml(script)}</pre>
+            <div style="font-size:.8rem;color:var(--text3);margin-top:6px">${T.setup_script_hint}</div>
         </div>
     `;
     document.getElementById('wgAddPeerFoot').innerHTML = `
@@ -1648,7 +1645,7 @@ async function wgAddPeerCreate() {
             toast(T.peer_added + (res.live ? ' (live)' : ''));
             closeModal('wgAddPeerModal');
             loadWg();
-            wgShowRestartBanner(d.iface, d.iface + ' - Peer hinzugefügt. Restart empfohlen.');
+            wgShowRestartBanner(d.iface, d.iface + ': Peer hinzugefügt. Neustart empfohlen.');
         } else {
             toast(res.error || 'Fehler', 'error');
             if (btn) { btn.disabled = false; btn.textContent = T.add_peer; }

@@ -384,7 +384,7 @@ if (!isset($_SESSION['authed'])) {
 
 function showLoginPage(string $error = '', string $csrf = ''): void {
     $appName = APP_NAME;
-    $errHtml = $error ? '<div class="login-error">' . htmlspecialchars($error) . '</div>' : '';
+    $errHtml = $error ? '<div class="login-error" role="alert"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg><span>' . htmlspecialchars($error) . '</span></div>' : '';
     $csrfAttr = htmlspecialchars($csrf, ENT_QUOTES);
     $lblUser = __('login_user');
     $lblPass = __('login_pass');
@@ -405,198 +405,74 @@ function showLoginPage(string $error = '', string $csrf = ''): void {
 <title>{$appName}  -  Login</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-:root{--bg:#050810;--accent:#ff5900;--surface:rgba(17,24,39,.55);--border:rgba(255,255,255,.05);--text:#e8eaed;--text2:#9aa0a6;--text3:#5f6368}
-html,body{height:100%}
-body{
-    font-family:system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,"Helvetica Neue",Arial,sans-serif;
-    background:var(--bg);
-    color:var(--text);
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    overflow:hidden;
-}
-/* Animated mesh background */
-body::before{
-    content:'';position:fixed;inset:0;
-    background:
-        radial-gradient(ellipse 120% 80% at 30% 20%, rgba(255,89,0,.06) 0%, transparent 50%),
-        radial-gradient(ellipse 80% 60% at 70% 80%, rgba(64,196,255,.04) 0%, transparent 50%),
-        radial-gradient(ellipse 50% 50% at 50% 50%, rgba(255,89,0,.03) 0%, transparent 40%);
-    animation:meshDrift 12s ease-in-out infinite alternate;
-}
-@keyframes meshDrift{
-    0%{filter:hue-rotate(0deg)}
-    100%{filter:hue-rotate(15deg)}
-}
-/* Grid */
-body::after{
-    content:'';position:fixed;inset:0;
-    background-image:
-        linear-gradient(rgba(255,255,255,.015) 1px,transparent 1px),
-        linear-gradient(90deg,rgba(255,255,255,.015) 1px,transparent 1px);
-    background-size:50px 50px;
-    animation:gridPulse 4s ease-in-out infinite;
-}
-@keyframes gridPulse{0%,100%{opacity:.6}50%{opacity:1}}
-
-.login-wrap{
-    position:relative;z-index:1;
-    width:100%;max-width:420px;
-    padding:0 24px;
-}
-.login-card{
-    background:var(--surface);
-    backdrop-filter:blur(24px) saturate(1.4);
-    border:1px solid var(--border);
-    border-radius:20px;
-    padding:48px 40px 40px;
-    position:relative;
-    overflow:hidden;
-    box-shadow:0 32px 80px rgba(0,0,0,.5),0 0 0 1px rgba(255,89,0,.04);
-}
-.login-card::before{
-    content:'';position:absolute;top:0;left:0;right:0;height:2px;
-    background:linear-gradient(90deg,transparent 10%,var(--accent) 50%,transparent 90%);
-    opacity:.7;
-}
-.login-card::after{
-    content:'';position:absolute;top:-50%;left:-50%;width:200%;height:200%;
-    background:radial-gradient(circle at 50% 0%,rgba(255,89,0,.04) 0%,transparent 50%);
-    pointer-events:none;
-}
-
-.login-brand{
-    text-align:center;
-    margin-bottom:36px;
-    position:relative;
-}
-.login-dot{
-    width:48px;height:48px;
-    background:radial-gradient(circle,var(--accent) 30%,rgba(255,89,0,.3) 70%);
-    border-radius:50%;
-    margin:0 auto 18px;
-    box-shadow:0 0 30px rgba(255,89,0,.3),0 0 60px rgba(255,89,0,.1);
-    animation:dotGlow 3s ease-in-out infinite;
-    display:flex;align-items:center;justify-content:center;
-}
-.login-dot svg{width:24px;height:24px;color:#fff}
-@keyframes dotGlow{
-    0%,100%{box-shadow:0 0 30px rgba(255,89,0,.3),0 0 60px rgba(255,89,0,.1)}
-    50%{box-shadow:0 0 40px rgba(255,89,0,.4),0 0 80px rgba(255,89,0,.15)}
-}
-.login-title{
-    font-size:1.4rem;font-weight:800;letter-spacing:-.03em;
-    margin-bottom:4px;
-}
-.login-sub{
-    font-size:.78rem;color:var(--text3);font-family:"SFMono-Regular","JetBrains Mono","Cascadia Code","Fira Code","Source Code Pro",Consolas,"Liberation Mono",Menlo,monospace;
-}
-
-.login-field{margin-bottom:18px;position:relative}
-.login-label{
-    display:block;font-size:.68rem;font-weight:600;
-    color:var(--text3);text-transform:uppercase;
-    letter-spacing:.08em;margin-bottom:7px;
-}
-.login-input{
-    width:100%;padding:12px 16px;
-    background:rgba(255,255,255,.03);
-    border:1px solid rgba(255,255,255,.06);
-    border-radius:10px;
-    color:var(--text);
-    font-family:"SFMono-Regular","JetBrains Mono","Cascadia Code","Fira Code","Source Code Pro",Consolas,"Liberation Mono",Menlo,monospace;
-    font-size:.88rem;
-    outline:none;
-    transition:border-color .25s,box-shadow .25s;
-}
-.login-input:focus{
-    border-color:var(--accent);
-    box-shadow:0 0 0 3px rgba(255,89,0,.12),0 0 20px rgba(255,89,0,.06);
-}
-.login-input::placeholder{color:var(--text3);opacity:.6}
-select.login-input{-webkit-appearance:none;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23666' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center}
-select.login-input option{background:#0c0f15;color:var(--text);padding:8px}
-
-.login-btn{
-    width:100%;padding:13px;margin-top:8px;
-    background:linear-gradient(135deg,var(--accent),#e04d00);
-    color:#fff;border:none;border-radius:10px;
-    font-family:system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,"Helvetica Neue",Arial,sans-serif;
-    font-size:.9rem;font-weight:700;
-    cursor:pointer;
-    position:relative;overflow:hidden;
-    transition:transform .15s,box-shadow .25s;
-    box-shadow:0 4px 20px rgba(255,89,0,.25);
-}
-.login-btn:hover{
-    transform:translateY(-2px);
-    box-shadow:0 8px 30px rgba(255,89,0,.35);
-}
-.login-btn:active{transform:translateY(0)}
-.login-btn::after{
-    content:'';position:absolute;inset:0;
-    background:linear-gradient(90deg,transparent,rgba(255,255,255,.1),transparent);
-    transform:translateX(-100%);
-    transition:transform .5s;
-}
-.login-btn:hover::after{transform:translateX(100%)}
-
-.login-error{
-    background:rgba(255,61,87,.08);
-    border:1px solid rgba(255,61,87,.15);
-    border-radius:10px;
-    padding:10px 14px;
-    font-size:.8rem;
-    color:#ff6b7a;
-    margin-bottom:18px;
-    text-align:center;
-}
-
-.login-footer{
-    text-align:center;margin-top:28px;
-    font-size:.7rem;color:var(--text3);
-    font-family:'JetBrains Mono',monospace;
-}
+:root{--bg:#0f1012;--surface:#16171a;--field:#131417;--border:rgba(255,255,255,.08);--border-strong:rgba(255,255,255,.12);--accent:#ff5900;--accent-ink:#1a0a00;--text:#ededef;--text2:#a8abb2;--text3:#8d9199;--red:#f06b74;--mono:ui-monospace,"SFMono-Regular","Cascadia Mono","DejaVu Sans Mono",Menlo,Consolas,monospace;--sans:system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,"Helvetica Neue",Arial,sans-serif}
+html,body{min-height:100%}
+body{font-family:var(--sans);font-size:15px;line-height:1.45;background:var(--bg);color:var(--text);display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px 16px;-webkit-font-smoothing:antialiased}
+.login-wrap{width:100%;max-width:400px}
+.login-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:32px}
+.login-brand{display:flex;align-items:center;gap:12px;margin-bottom:28px}
+.login-dot{width:36px;height:36px;border-radius:8px;background:var(--accent);color:var(--accent-ink);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.login-dot svg{width:20px;height:20px}
+.login-title{font-size:1.2rem;font-weight:600;line-height:1.2}
+.login-sub{font-size:.875rem;color:var(--text3);margin-top:2px}
+.login-field{margin-bottom:16px}
+.login-label{display:block;font-size:.875rem;font-weight:500;color:var(--text2);margin-bottom:6px}
+.login-input{width:100%;height:42px;padding:0 12px;background:var(--field);border:1px solid var(--border-strong);border-radius:8px;color:var(--text);font-family:var(--sans);font-size:.95rem;outline:none;transition:border-color .15s}
+.login-input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(255,89,0,.18)}
+.login-input::placeholder{color:var(--text3)}
+select.login-input{-webkit-appearance:none;appearance:none;cursor:pointer;padding-right:36px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238d9199' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center}
+select.login-input option{background:#1c1d21;color:var(--text)}
+.login-hint{font-size:.8rem;color:var(--text3);margin-top:6px}
+.login-btn{width:100%;height:44px;margin-top:8px;background:var(--accent);color:var(--accent-ink);border:none;border-radius:8px;font-family:var(--sans);font-size:.95rem;font-weight:600;cursor:pointer;transition:background-color .15s}
+.login-btn:hover{background:#ff6d1f}
+.login-btn:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+.login-btn:disabled{opacity:.6;cursor:progress}
+.login-error{display:flex;gap:8px;align-items:flex-start;border:1px solid rgba(240,107,116,.4);background:rgba(240,107,116,.08);border-radius:8px;padding:10px 12px;font-size:.875rem;color:var(--text);margin-bottom:20px}
+.login-error svg{flex-shrink:0;margin-top:2px;color:var(--red)}
+.login-footer{margin-top:24px;font-size:.8rem;color:var(--text3);text-align:center}
+.login-footer a{color:var(--text3);text-decoration:none}
+.login-footer a:hover{color:var(--text)}
 </style>
 </head>
 <body>
-<div class="login-wrap">
+<main class="login-wrap">
     <div class="login-card">
         <div class="login-brand">
-            <div class="login-dot">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <div class="login-dot" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
             </div>
-            <div class="login-title">{$appName}</div>
-            <div class="login-sub">Server Management Panel</div>
+            <div>
+                <h1 class="login-title">{$appName}</h1>
+                <div class="login-sub">Server Management Panel</div>
+            </div>
         </div>
         {$errHtml}
-        <form method="POST">
+        <form method="POST" onsubmit="var b=this.querySelector('.login-btn');b.disabled=true;b.textContent='…'">
             <input type="hidden" name="_login" value="1">
             <input type="hidden" name="_login_csrf" value="{$csrfAttr}">
             <div class="login-field">
-                <label class="login-label">{$lblUser}</label>
-                <input class="login-input" name="user" type="text" placeholder="root" autocomplete="username" autofocus>
+                <label class="login-label" for="login-user">{$lblUser}</label>
+                <input class="login-input" id="login-user" name="user" type="text" placeholder="root" autocomplete="username" autofocus>
             </div>
             <div class="login-field">
-                <label class="login-label">{$lblPass}</label>
-                <input class="login-input" name="pass" type="password" placeholder="{$lblPass}" autocomplete="current-password">
+                <label class="login-label" for="login-pass">{$lblPass}</label>
+                <input class="login-input" id="login-pass" name="pass" type="password" autocomplete="current-password">
             </div>
             <div class="login-field">
-                <label class="login-label">Realm</label>
-                <select class="login-input" name="realm" style="cursor:pointer">
+                <label class="login-label" for="login-realm">Realm</label>
+                <select class="login-input" id="login-realm" name="realm">
                     <option value="pve">Proxmox VE (PVE)</option>
                     <option value="pam">Linux (PAM)</option>
                 </select>
-                <div style="font-size:.6rem;color:rgba(255,255,255,.25);margin-top:6px">{$lblHint}</div>
+                <div class="login-hint">{$lblHint}</div>
             </div>
             <button class="login-btn" type="submit">{$lblBtn}</button>
         </form>
-        <div class="login-footer" style="font-size:.62rem;color:rgba(255,255,255,.3)">
-            <a href="https://comnic-it.de" target="_blank" style="color:rgba(255,255,255,.4);text-decoration:none">Comnic-IT</a> &middot; v{$appVersion}
-        </div>
     </div>
-</div>
+    <div class="login-footer">
+        <a href="https://comnic-it.de" target="_blank" rel="noopener">Comnic-IT</a> · v{$appVersion}
+    </div>
+</main>
 </body>
 </html>
 HTML;
@@ -664,33 +540,37 @@ if (isset($_GET['api'])) {
 <link rel="icon" type="image/png" href="/favicon.png">
 <script src="js/chart.umd.min.js?v=4.6.2"></script>
 <style>
-/* Fonts already loaded in login CSS above */
+/* System font stacks only: the CSP allows no external fonts. */
 
 :root {
-    --bg: #050810;
-    --bg2: #0a0e1a;
-    --surface: rgba(17, 24, 39, .65);
-    --surface-solid: #111827;
-    --border: rgba(255,89,0,.08);
-    --border-subtle: rgba(255,255,255,.04);
+    /* Graphite neutrals, one accent */
+    --bg: #0f1012;
+    --bg2: #131417;
+    --surface: #16171a;
+    --surface-solid: #1c1d21;
+    --surface-2: #232428;
+    --border: rgba(255,255,255,.12);
+    --border-subtle: rgba(255,255,255,.08);
     --accent: #ff5900;
-    --accent-dim: rgba(255,89,0,.12);
-    --accent-glow: rgba(255,89,0,.25);
-    --green: #00e676;
-    --green-dim: rgba(0,230,118,.1);
-    --red: #ff3d57;
-    --red-dim: rgba(255,61,87,.1);
-    --yellow: #ffc107;
-    --yellow-dim: rgba(255,193,7,.1);
-    --blue: #40c4ff;
-    --blue-dim: rgba(64,196,255,.1);
-    --text: #e8eaed;
-    --text2: #9aa0a6;
-    --text3: #5f6368;
-    --mono: 'JetBrains Mono', monospace;
-    --sans: 'Outfit', -apple-system, sans-serif;
-    --radius: 14px;
+    --accent-ink: #1a0a00;
+    --accent-dim: rgba(255,89,0,.14);
+    --accent-glow: rgba(255,89,0,.14);
+    --green: #5fca8e;
+    --green-dim: rgba(95,202,142,.12);
+    --red: #f06b74;
+    --red-dim: rgba(240,107,116,.12);
+    --yellow: #e3b64f;
+    --yellow-dim: rgba(227,182,79,.12);
+    --blue: #7ab4f0;
+    --blue-dim: rgba(122,180,240,.12);
+    --text: #ededef;
+    --text2: #a8abb2;
+    --text3: #8d9199;
+    --mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, "Helvetica Neue", Arial, sans-serif;
+    --radius: 12px;
     --radius-sm: 8px;
+    --ease: cubic-bezier(.2,.8,.2,1);
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -701,43 +581,23 @@ body {
     color: var(--text);
     min-height: 100vh;
     overflow-x: hidden;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
 }
-
-/* ── Ambient Background ─────────────────────────────── */
-body::before {
-    content: '';
-    position: fixed; inset: 0;
-    background:
-        radial-gradient(ellipse 80% 60% at 20% 10%, rgba(255,89,0,.04) 0%, transparent 60%),
-        radial-gradient(ellipse 60% 50% at 80% 90%, rgba(64,196,255,.03) 0%, transparent 50%),
-        radial-gradient(ellipse 40% 40% at 50% 50%, rgba(255,89,0,.02) 0%, transparent 40%);
-    pointer-events: none;
-    z-index: 0;
-}
-
-/* ── Grid Overlay ───────────────────────────────────── */
-body::after {
-    content: '';
-    position: fixed; inset: 0;
-    background-image:
-        linear-gradient(rgba(255,255,255,.012) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255,255,255,.012) 1px, transparent 1px);
-    background-size: 60px 60px;
-    pointer-events: none;
-    z-index: 0;
-}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a { color: inherit; }
+code { font-family: var(--mono); }
 
 /* ── Layout ─────────────────────────────────────────── */
-.app { position: relative; z-index: 1; }
+.app { position: relative; }
 
 .topbar {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 16px;
     padding: 0 32px;
-    height: 64px;
-    background: rgba(5,8,16,.85);
-    backdrop-filter: blur(20px);
+    height: 56px;
+    background: var(--bg);
     border-bottom: 1px solid var(--border-subtle);
     position: sticky; top: 0; z-index: 100;
 }
@@ -745,199 +605,339 @@ body::after {
 .topbar-brand {
     display: flex;
     align-items: center;
-    gap: 12px;
-    font-weight: 800;
-    font-size: 1.1rem;
-    letter-spacing: -.02em;
+    gap: 10px;
+    font-weight: 600;
+    font-size: 1rem;
+    flex-shrink: 0;
 }
-
-.topbar-brand .dot {
-    width: 10px; height: 10px;
+.brand-mark {
+    width: 24px; height: 24px;
+    border-radius: 6px;
     background: var(--accent);
-    border-radius: 50%;
-    box-shadow: 0 0 12px var(--accent-glow), 0 0 4px var(--accent);
-    animation: pulse-dot 2s ease-in-out infinite;
-}
-
-@keyframes pulse-dot {
-    0%, 100% { opacity: 1; box-shadow: 0 0 12px var(--accent-glow); }
-    50% { opacity: .6; box-shadow: 0 0 20px var(--accent-glow), 0 0 40px rgba(255,89,0,.1); }
+    color: var(--accent-ink);
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
 }
 
 .topbar-host {
     font-family: var(--mono);
-    font-size: .75rem;
-    color: var(--text3);
-    background: rgba(255,255,255,.03);
-    padding: 4px 10px;
-    border-radius: 20px;
+    font-size: .8rem;
+    color: var(--text2);
+    padding: 4px 8px;
+    border-radius: 6px;
     border: 1px solid var(--border-subtle);
+    white-space: nowrap;
+}
+
+.topbar-nav {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+.topbar-nav::-webkit-scrollbar { display: none; }
+
+.topbar-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.topbar-user { font-size: .8rem; color: var(--text3); font-family: var(--mono); }
+
+.icon-link {
+    color: var(--text3);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px; height: 32px;
+    border-radius: 8px;
+    text-decoration: none;
+    transition: color .15s var(--ease), background-color .15s var(--ease);
+}
+.icon-link:hover { color: var(--text); background: var(--surface-2); }
+
+.lang-switch { display: flex; border: 1px solid var(--border-subtle); border-radius: 8px; overflow: hidden; }
+.lang-switch a {
+    padding: 4px 8px;
+    font-size: .8rem;
+    font-weight: 500;
+    text-decoration: none;
+    color: var(--text3);
+}
+.lang-switch a:hover { color: var(--text); }
+.lang-switch a.active { background: var(--surface-2); color: var(--text); }
+
+.cmdk-trigger {
+    display: flex; align-items: center; gap: 8px;
+    height: 32px;
+    padding: 0 8px 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border-subtle);
+    background: var(--surface);
+    color: var(--text3);
+    font: inherit;
+    font-size: .8rem;
+    cursor: pointer;
+    transition: color .15s var(--ease), border-color .15s var(--ease);
+}
+.cmdk-trigger:hover { color: var(--text); border-color: var(--border); }
+.kbd {
+    font-family: var(--sans);
+    font-size: .8rem;
+    line-height: 1;
+    padding: 3px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    border-bottom-width: 2px;
+    color: var(--text2);
+    background: var(--bg2);
 }
 
 /* ── Navigation Tabs (in topbar) ─────────────────────── */
 .nav-tab {
-    padding: 8px 14px;
-    font-size: .75rem;
-    font-weight: 600;
-    color: var(--text3);
+    padding: 0 12px;
+    height: 32px;
+    font-size: .875rem;
+    font-weight: 500;
+    color: var(--text2);
     cursor: pointer;
     border: none;
     background: none;
     font-family: var(--sans);
     position: relative;
-    transition: all .2s;
-    letter-spacing: .01em;
+    transition: color .15s var(--ease), background-color .15s var(--ease);
     display: flex;
     align-items: center;
-    gap: 6px;
-    border-radius: 6px;
+    gap: 8px;
+    border-radius: 8px;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
-.nav-tab:hover { color: var(--text2); background: rgba(255,255,255,.03); }
-.nav-tab.active { color: var(--text); background: rgba(255,89,0,.08); }
+.nav-tab:hover { color: var(--text); background: var(--surface); }
+.nav-tab.active { color: var(--text); background: var(--surface-2); box-shadow: inset 0 -2px 0 var(--accent); }
 
-.nav-tab .tab-icon {
-    width: 16px; height: 16px;
-    opacity: .5;
-    transition: opacity .25s;
-}
-.nav-tab.active .tab-icon,
-.nav-tab:hover .tab-icon { opacity: .9; }
+.nav-tab .tab-icon { width: 16px; height: 16px; stroke-width: 1.75; }
 
 .nav-tab .badge {
-    font-size: .65rem;
+    font-size: .8rem;
     font-family: var(--mono);
-    font-weight: 600;
-    padding: 1px 6px;
-    border-radius: 10px;
+    font-weight: 500;
+    padding: 0 6px;
+    border-radius: 6px;
     background: var(--accent-dim);
     color: var(--accent);
-    min-width: 18px;
+    min-width: 20px;
     text-align: center;
+    font-variant-numeric: tabular-nums;
 }
 
 /* ── Content Area ───────────────────────────────────── */
 .content {
     max-width: 1320px;
     margin: 0 auto;
-    padding: 28px 32px 70px;
+    padding: 24px 32px 48px;
 }
 
-.tab-panel { display: none; animation: fadeSlide .35s ease; }
+.tab-panel { display: none; }
 .tab-panel.active { display: block; }
 
-@keyframes fadeSlide {
-    from { opacity: 0; transform: translateY(8px); }
-    to { opacity: 1; transform: translateY(0); }
+/* ── Dashboard ──────────────────────────────────────── */
+.page-head {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    margin-bottom: 20px;
 }
+.page-title { font-size: 1.4rem; font-weight: 600; line-height: 1.2; }
+.page-meta { font-size: .875rem; color: var(--text3); font-family: var(--mono); display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.status-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: .8rem; font-weight: 500; color: var(--green);
+    font-family: var(--sans);
+}
+.status-pill::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 
-/* ── Dashboard Cards ────────────────────────────────── */
 .stat-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-    gap: 16px;
-    margin-bottom: 28px;
+    gap: 12px;
+    margin-bottom: 24px;
 }
+.stat-grid-main { grid-template-columns: repeat(3, 1fr); margin-bottom: 12px; }
+.stat-grid-minor { grid-template-columns: repeat(5, 1fr); }
 
 .stat-card {
     background: var(--surface);
-    backdrop-filter: blur(12px);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius);
     padding: 20px;
     position: relative;
-    overflow: hidden;
-    transition: border-color .3s, transform .2s;
+    transition: border-color .15s var(--ease);
 }
-.stat-card:hover {
-    border-color: var(--border);
-    transform: translateY(-2px);
-}
-
-.stat-card::before {
-    content: '';
-    position: absolute;
-    top: 0; left: 0; right: 0;
-    height: 1px;
-    background: linear-gradient(90deg, transparent, var(--accent-dim), transparent);
-}
+.stat-card.clickable { cursor: pointer; }
+.stat-card.clickable:hover { border-color: var(--border); }
+.stat-grid-minor .stat-card { padding: 16px; }
 
 .stat-label {
-    font-size: .7rem;
-    font-weight: 600;
-    color: var(--text3);
-    text-transform: uppercase;
-    letter-spacing: .08em;
-    margin-bottom: 10px;
+    font-size: .875rem;
+    font-weight: 500;
+    color: var(--text2);
+    margin-bottom: 8px;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
 }
 
-.stat-label .indicator {
-    width: 6px; height: 6px;
+.stat-label .indicator, .indicator {
+    display: inline-block;
+    width: 8px; height: 8px;
     border-radius: 50%;
     background: var(--green);
-    box-shadow: 0 0 6px var(--green);
+    flex-shrink: 0;
 }
 
 .stat-value {
-    font-size: 1.6rem;
-    font-weight: 800;
-    letter-spacing: -.03em;
-    line-height: 1;
+    font-size: 1.75rem;
+    font-weight: 600;
+    line-height: 1.1;
     margin-bottom: 4px;
+    font-variant-numeric: tabular-nums;
 }
+.stat-grid-minor .stat-value { font-size: 1.4rem; }
 
 .stat-sub {
-    font-size: .72rem;
+    font-size: .8rem;
     color: var(--text3);
     font-family: var(--mono);
 }
 
+.chart-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.chart-card {
+    background: var(--surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius);
+    padding: 16px;
+}
+.chart-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; font-size: .875rem; font-weight: 500; color: var(--text2); }
+.chart-val { margin-left: auto; font-family: var(--mono); font-size: .875rem; color: var(--text); font-variant-numeric: tabular-nums; }
+.chart-box { height: 88px; }
+
+/* ── Panels (generic card with header) ──────────────── */
+.panel {
+    background: var(--surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius);
+    overflow: hidden;
+    margin-bottom: 16px;
+}
+.panel-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 16px;
+    min-height: 52px;
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: .934rem;
+    font-weight: 600;
+}
+.panel-head .spacer { flex: 1; }
+.panel-head svg { color: var(--text3); flex-shrink: 0; }
+.panel-body { padding: 16px; }
+
+.note {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius);
+    padding: 12px 16px;
+    margin-bottom: 16px;
+    font-size: .875rem;
+    color: var(--text2);
+    line-height: 1.5;
+}
+.note svg { flex-shrink: 0; margin-top: 2px; color: var(--text3); }
+
+.toggle-head { cursor: pointer; border-bottom: none; }
+.toggle-head + div:not([style*="display:none"]) { border-top: 1px solid var(--border-subtle); }
+.chev { color: var(--text3); transition: transform .2s var(--ease); flex-shrink: 0; }
+
+.flow-line {
+    margin: 12px 0;
+    padding: 8px 12px;
+    background: var(--bg2);
+    border-radius: 8px;
+    font-family: var(--mono);
+    font-size: .8rem;
+    color: var(--text2);
+}
+.check-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.check-list > div { display: flex; align-items: flex-start; gap: 8px; }
+.check-list > div::before {
+    content: '';
+    width: 14px; height: 14px; flex-shrink: 0; margin-top: 4px;
+    background: var(--green);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E") center/contain no-repeat;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+.tip {
+    margin-top: 12px;
+    padding: 8px 12px;
+    background: var(--bg2);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    font-size: .8rem;
+}
+.tip strong { color: var(--text); }
+
 /* ── Progress Bars ──────────────────────────────────── */
 .progress-wrap {
-    margin-top: 14px;
-    background: rgba(255,255,255,.04);
-    border-radius: 6px;
+    margin-top: 12px;
+    background: rgba(255,255,255,.06);
+    border-radius: 4px;
     height: 6px;
     overflow: hidden;
 }
 .progress-bar {
     height: 100%;
-    border-radius: 6px;
-    transition: width .8s cubic-bezier(.22,1,.36,1);
-    background: linear-gradient(90deg, var(--accent), #ff8a3d);
+    border-radius: 4px;
+    background: var(--text2);
 }
-.progress-bar.green { background: linear-gradient(90deg, #00c853, var(--green)); }
-.progress-bar.red { background: linear-gradient(90deg, #ff1744, var(--red)); }
-.progress-bar.blue { background: linear-gradient(90deg, #0091ea, var(--blue)); }
+.progress-bar.green { background: var(--text2); }
+.progress-bar.red { background: var(--red); }
+.progress-bar.blue { background: var(--text2); }
 
 /* ── Section Headers ────────────────────────────────── */
 .section-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
     margin-bottom: 16px;
 }
+.section-head > div:last-child { display: flex; gap: 8px; flex-wrap: wrap; }
 
 .section-title {
-    font-size: 1rem;
-    font-weight: 700;
-    letter-spacing: -.01em;
+    font-size: 1.067rem;
+    font-weight: 600;
     display: flex;
     align-items: center;
     gap: 8px;
 }
+.section-title svg { color: var(--text3); }
 
-.section-title .count {
+.count, .section-title .count {
     font-family: var(--mono);
-    font-size: .72rem;
+    font-size: .8rem;
     font-weight: 500;
-    color: var(--text3);
-    background: rgba(255,255,255,.04);
-    padding: 2px 8px;
-    border-radius: 10px;
+    color: var(--text2);
+    background: var(--surface-2);
+    padding: 1px 8px;
+    border-radius: 6px;
+    font-variant-numeric: tabular-nums;
 }
 
 /* ── Tables / Lists ─────────────────────────────────── */
@@ -953,49 +953,47 @@ body::after {
 
 .data-table th {
     text-align: left;
-    padding: 12px 16px;
-    font-size: .68rem;
-    font-weight: 600;
+    padding: 10px 16px;
+    font-size: .8rem;
+    font-weight: 500;
     color: var(--text3);
-    text-transform: uppercase;
-    letter-spacing: .08em;
-    background: rgba(255,255,255,.02);
+    background: var(--bg2);
     border-bottom: 1px solid var(--border-subtle);
 }
 
 .data-table td {
-    padding: 14px 16px;
-    font-size: .85rem;
+    padding: 12px 16px;
+    font-size: .875rem;
     border-bottom: 1px solid var(--border-subtle);
     vertical-align: middle;
+    font-variant-numeric: tabular-nums;
 }
 
 .data-table tr:last-child td { border-bottom: none; }
-
-.data-table tr:hover td { background: rgba(255,255,255,.015); }
+.data-table tbody tr:hover td { background: rgba(255,255,255,.02); }
 
 /* ── Tags / Badges ──────────────────────────────────── */
 .tag {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-size: .7rem;
-    font-weight: 600;
+    font-size: .8rem;
+    font-weight: 500;
     font-family: var(--mono);
-    padding: 3px 9px;
+    padding: 2px 8px;
     border-radius: 6px;
+    white-space: nowrap;
 }
 .tag-green { background: var(--green-dim); color: var(--green); }
 .tag-red { background: var(--red-dim); color: var(--red); }
 .tag-yellow { background: var(--yellow-dim); color: var(--yellow); }
 .tag-blue { background: var(--blue-dim); color: var(--blue); }
 .tag-accent { background: var(--accent-dim); color: var(--accent); }
-.tag-muted { background: rgba(255,255,255,.04); color: var(--text3); }
+.tag-muted { background: var(--surface-2); color: var(--text2); }
 
 .ip-tag {
     font-family: var(--mono);
-    font-size: .78rem;
-    font-weight: 500;
+    font-size: .875rem;
     color: var(--text);
 }
 
@@ -1003,74 +1001,70 @@ body::after {
 .btn {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 6px;
-    padding: 8px 16px;
+    min-height: 36px;
+    padding: 0 14px;
     border-radius: var(--radius-sm);
-    font-size: .8rem;
-    font-weight: 600;
+    font-size: .875rem;
+    font-weight: 500;
     font-family: var(--sans);
-    border: 1px solid var(--border-subtle);
-    background: rgba(255,255,255,.03);
-    color: var(--text2);
-    cursor: pointer;
-    transition: all .2s;
-    white-space: nowrap;
-}
-.btn:hover {
-    background: rgba(255,255,255,.06);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
     color: var(--text);
-    border-color: rgba(255,255,255,.1);
-    transform: translateY(-1px);
+    cursor: pointer;
+    transition: background-color .15s var(--ease), border-color .15s var(--ease), color .15s var(--ease);
+    white-space: nowrap;
+    touch-action: manipulation;
 }
+.btn:hover { background: #2b2c31; border-color: rgba(255,255,255,.18); }
+.btn:active { transform: translateY(1px); }
+.btn:disabled, .btn[disabled] { opacity: .5; cursor: not-allowed; }
 
 .btn-accent {
     background: var(--accent);
-    color: #fff;
+    color: var(--accent-ink);
     border-color: var(--accent);
-    box-shadow: 0 2px 12px rgba(255,89,0,.2);
+    font-weight: 600;
 }
-.btn-accent:hover {
-    background: #e55100;
-    border-color: #e55100;
-    box-shadow: 0 4px 20px rgba(255,89,0,.3);
-}
+.btn-accent:hover { background: #ff6d1f; border-color: #ff6d1f; }
 
-.btn-sm { padding: 5px 10px; font-size: .72rem; }
+.btn-sm { min-height: 32px; padding: 0 10px; font-size: .8rem; }
 
-.btn-red { border-color: rgba(255,61,87,.2); color: var(--red); }
+/* Secondary actions: neutral button, meaning carried by the label */
+.btn-green { color: var(--text); }
+.btn-red { color: var(--red); border-color: rgba(240,107,116,.35); background: transparent; }
 .btn-red:hover { background: var(--red-dim); border-color: var(--red); }
-
-.btn-green { border-color: rgba(0,230,118,.2); color: var(--green); }
-.btn-green:hover { background: var(--green-dim); border-color: var(--green); }
+.btn-yellow { color: var(--yellow); border-color: rgba(227,182,79,.35); background: transparent; }
 
 /* ── Forms / Inputs ─────────────────────────────────── */
 .form-group { margin-bottom: 16px; }
 .form-label {
     display: block;
-    font-size: .72rem;
-    font-weight: 600;
-    color: var(--text3);
-    text-transform: uppercase;
-    letter-spacing: .06em;
+    font-size: .875rem;
+    font-weight: 500;
+    color: var(--text2);
     margin-bottom: 6px;
 }
 
 .form-input, .form-select, .form-textarea {
     width: 100%;
-    padding: 10px 14px;
-    background: rgba(255,255,255,.03);
-    border: 1px solid var(--border-subtle);
+    min-height: 38px;
+    padding: 8px 12px;
+    background: var(--bg2);
+    border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     color: var(--text);
     font-family: var(--mono);
-    font-size: .82rem;
-    transition: border-color .2s, box-shadow .2s;
+    font-size: .875rem;
+    transition: border-color .15s var(--ease);
     outline: none;
 }
-.form-input:focus, .form-textarea:focus {
+.form-input:focus, .form-textarea:focus, .form-select:focus {
     border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--accent-dim);
 }
+.form-input::placeholder, .form-textarea::placeholder { color: var(--text3); }
 
 .form-textarea {
     min-height: 300px;
@@ -1079,7 +1073,7 @@ body::after {
 }
 
 .form-hint {
-    font-size: .68rem;
+    font-size: .8rem;
     color: var(--text3);
     margin-top: 4px;
 }
@@ -1094,21 +1088,21 @@ body::after {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: .82rem;
+    font-size: .875rem;
     color: var(--text2);
     cursor: pointer;
 }
-.form-check input[type="checkbox"] {
+.form-check input[type="checkbox"], input[type="checkbox"] {
     width: 16px; height: 16px;
     accent-color: var(--accent);
 }
+select { color-scheme: dark; }
 
 /* ── Modal ──────────────────────────────────────────── */
 .modal-overlay {
     display: none;
     position: fixed; inset: 0;
-    background: rgba(0,0,0,.7);
-    backdrop-filter: blur(4px);
+    background: rgba(0,0,0,.6);
     z-index: 200;
     align-items: center;
     justify-content: center;
@@ -1119,52 +1113,58 @@ body::after {
 .modal {
     background: var(--surface-solid);
     border: 1px solid var(--border-subtle);
-    border-radius: var(--radius);
+    border-radius: 14px;
     width: 100%;
     max-width: 700px;
     max-height: 85vh;
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    animation: modalIn .25s ease;
+    box-shadow: 0 16px 48px rgba(0,0,0,.45);
+    animation: modalIn .18s var(--ease);
 }
 
 @keyframes modalIn {
-    from { opacity: 0; transform: scale(.96) translateY(10px); }
+    from { opacity: 0; transform: translateY(6px); }
 }
 
 .modal-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 20px 24px;
+    gap: 12px;
+    padding: 16px 20px;
     border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
 }
 
-.modal-title { font-size: .95rem; font-weight: 700; }
+.modal-title { font-size: 1rem; font-weight: 600; }
 
 .modal-close {
     width: 32px; height: 32px;
     border-radius: 8px;
-    border: 1px solid var(--border-subtle);
-    background: rgba(255,255,255,.03);
+    border: none;
+    background: transparent;
     color: var(--text3);
     cursor: pointer;
-    font-size: 1.1rem;
+    font-size: 1.25rem;
+    line-height: 1;
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: all .2s;
+    flex-shrink: 0;
+    transition: color .15s var(--ease), background-color .15s var(--ease);
 }
-.modal-close:hover { color: var(--red); border-color: var(--red); }
+.modal-close:hover { color: var(--text); background: var(--surface-2); }
 
 .modal-body {
-    padding: 24px;
+    padding: 20px;
     overflow-y: auto;
     min-height: 0;
+    font-size: .875rem;
 }
 .modal-foot {
-    padding: 16px 24px;
+    padding: 12px 20px;
     border-top: 1px solid var(--border-subtle);
     display: flex;
     gap: 8px;
@@ -1175,49 +1175,48 @@ body::after {
 
 /* ── Log Viewer ─────────────────────────────────────── */
 .log-viewer {
-    background: rgba(0,0,0,.3);
+    background: var(--bg2);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius);
     padding: 16px;
     max-height: 400px;
     overflow-y: auto;
     font-family: var(--mono);
-    font-size: .72rem;
+    font-size: .8rem;
     line-height: 1.7;
-    color: var(--text3);
+    color: var(--text2);
 }
 
 .log-line { padding: 1px 0; }
-.log-line:hover { color: var(--text2); }
+.log-line:hover { color: var(--text); }
 .log-line .log-ban { color: var(--red); font-weight: 600; }
 .log-line .log-unban { color: var(--green); font-weight: 600; }
 .log-line .log-found { color: var(--yellow); }
 .log-line .log-ts { color: var(--text3); }
 
 /* ── Jail Cards ─────────────────────────────────────── */
-.jail-grid { display: flex; flex-direction: column; gap: 14px; }
+.jail-grid { display: flex; flex-direction: column; gap: 12px; }
 
 .jail-card {
     background: var(--surface);
-    backdrop-filter: blur(12px);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius);
     overflow: hidden;
-    transition: border-color .3s;
 }
-.jail-card:hover { border-color: var(--border); }
 
 .jail-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 16px;
     padding: 16px 20px;
     border-bottom: 1px solid var(--border-subtle);
 }
 
 .jail-name {
     font-family: var(--mono);
-    font-size: .88rem;
+    font-size: .934rem;
     font-weight: 600;
     display: flex;
     align-items: center;
@@ -1227,7 +1226,7 @@ body::after {
 .jail-stats {
     display: flex;
     gap: 16px;
-    font-size: .72rem;
+    font-size: .8rem;
     color: var(--text3);
     font-family: var(--mono);
 }
@@ -1244,36 +1243,31 @@ body::after {
     align-items: center;
     gap: 8px;
     background: var(--red-dim);
-    border: 1px solid rgba(255,61,87,.15);
+    border: 1px solid rgba(240,107,116,.2);
     border-radius: var(--radius-sm);
-    padding: 6px 8px 6px 12px;
+    padding: 4px 4px 4px 12px;
     font-family: var(--mono);
-    font-size: .78rem;
+    font-size: .875rem;
     color: var(--text);
-    animation: fadeSlide .3s ease;
 }
 
 .banned-ip .unban-btn {
-    width: 22px; height: 22px;
+    width: 28px; height: 28px;
     border-radius: 6px;
-    border: 1px solid rgba(255,255,255,.1);
-    background: rgba(255,255,255,.05);
-    color: var(--text3);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text2);
     cursor: pointer;
-    font-size: .7rem;
+    font-size: .8rem;
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: all .2s;
+    transition: color .15s var(--ease), border-color .15s var(--ease);
 }
-.banned-ip .unban-btn:hover {
-    background: var(--green-dim);
-    border-color: var(--green);
-    color: var(--green);
-}
+.banned-ip .unban-btn:hover { border-color: var(--green); color: var(--green); }
 
 /* ── Nginx Site Cards ───────────────────────────────── */
-.site-grid { display: flex; flex-direction: column; gap: 10px; }
+.site-grid { display: flex; flex-direction: column; gap: 8px; }
 .updates-card {
     background: var(--surface);
     border: 1px solid var(--border-subtle);
@@ -1284,21 +1278,16 @@ body::after {
     display: none;
     border-radius: var(--radius);
     padding: 12px 16px;
-    margin-bottom: 10px;
+    margin-bottom: 12px;
+    font-size: .875rem;
 }
-.updates-banner-danger {
-    background: rgba(220,53,69,.05);
-    border: 1px solid rgba(220,53,69,.15);
-}
-.updates-banner-warn {
-    background: rgba(255,193,7,.05);
-    border: 1px solid rgba(255,193,7,.15);
-}
+.updates-banner-danger { background: var(--surface); border: 1px solid rgba(240,107,116,.35); }
+.updates-banner-warn { background: var(--surface); border: 1px solid rgba(227,182,79,.35); }
 .updates-banner-row {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 12px;
-    font-size: .76rem;
 }
 .updates-banner-icon {
     width: 32px;
@@ -1309,55 +1298,57 @@ body::after {
     justify-content: center;
     flex-shrink: 0;
 }
-.updates-banner-icon-danger { background: rgba(220,53,69,.1); }
-.updates-banner-icon-warn { background: rgba(255,193,7,.1); }
-.updates-status {
-    padding: 16px;
-    margin-bottom: 12px;
-}
+.updates-banner-icon-danger { background: var(--red-dim); }
+.updates-banner-icon-warn { background: var(--yellow-dim); }
+.updates-status { padding: 16px; margin-bottom: 12px; }
 .updates-status-row {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 12px;
-    margin-bottom: 14px;
 }
 .updates-status-icon {
     width: 40px;
     height: 40px;
     border-radius: 10px;
-    background: rgba(40,167,69,.1);
+    background: var(--surface-2);
     display: flex;
     align-items: center;
     justify-content: center;
 }
-.updates-status-text { font-size: .85rem; font-weight: 600; }
-.updates-status-sub { font-size: .68rem; color: var(--text3); }
+.updates-status-text { font-size: .934rem; font-weight: 600; }
+.updates-status-sub { font-size: .8rem; color: var(--text3); }
 .updates-output {
     display: none;
-    background: rgba(0,0,0,.15);
+    margin-top: 12px;
+    background: var(--bg2);
     border-radius: var(--radius-sm);
-    padding: 10px;
+    padding: 12px;
     font-family: var(--mono);
-    font-size: .62rem;
-    max-height: 180px;
+    font-size: .8rem;
+    max-height: 220px;
     overflow-y: auto;
     white-space: pre-wrap;
-    color: var(--text3);
+    color: var(--text2);
 }
 .updates-loader {
     color: var(--text3);
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
 }
 .updates-section-title {
     padding: 12px 16px;
+    min-height: 52px;
     border-bottom: 1px solid var(--border-subtle);
     display: flex;
     align-items: center;
-    gap: 10px;
+    flex-wrap: wrap;
+    gap: 8px;
 }
-.updates-inline-note { font-size: .58rem; color: var(--text3); margin-left: auto; }
+.updates-section-title svg, .updates-grid-col > div:first-child svg { color: var(--text3); }
+.updates-section-title, .updates-grid-col > div:first-child { font-size: .934rem; font-weight: 600; }
+.updates-inline-note { font-size: .8rem; font-weight: 400; color: var(--text3); margin-left: auto; }
 .updates-grid {
     display: flex;
     gap: 12px;
@@ -1365,41 +1356,28 @@ body::after {
 }
 .updates-grid-col {
     flex: 1;
-    min-width: 300px;
-    padding: 14px 16px;
+    min-width: 280px;
+    padding: 16px;
 }
-.updates-schedule {
-    margin-top: 6px;
-    display: flex;
-    gap: 6px;
-    align-items: center;
-    font-size: .68rem;
-    flex-wrap: wrap;
-    opacity: .4;
-    pointer-events: none;
-}
-.updates-schedule-wide {
+.updates-schedule, .updates-schedule-wide {
     margin-top: 8px;
     display: flex;
     gap: 8px;
     align-items: center;
-    font-size: .72rem;
+    font-size: .8rem;
     flex-wrap: wrap;
-    opacity: .4;
+    opacity: .45;
     pointer-events: none;
 }
 .updates-select {
-    background: var(--surface-solid);
-    border: 1px solid var(--border-subtle);
-    border-radius: 4px;
-    padding: 3px 6px;
-    font-size: .68rem;
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: .8rem;
     color: var(--text);
 }
-.updates-select-compact {
-    padding: 2px 5px;
-    font-size: .66rem;
-}
+.updates-select-compact { padding: 4px 6px; }
 
 .site-row {
     display: flex;
@@ -1409,197 +1387,360 @@ body::after {
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius);
     padding: 16px 20px;
-    transition: border-color .3s, transform .15s;
+    transition: border-color .15s var(--ease);
 }
-.site-row:hover {
-    border-color: var(--border);
-    transform: translateX(3px);
-}
+.site-row:hover { border-color: var(--border); }
 
 .site-domain {
     flex: 1;
     font-weight: 600;
-    font-size: .88rem;
+    font-size: .934rem;
     display: flex;
     align-items: center;
     gap: 10px;
     min-width: 0;
 }
 
-.site-domain .domains {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-}
+.site-domain .domains { display: flex; flex-wrap: wrap; gap: 4px; }
 
 .site-target {
     font-family: var(--mono);
-    font-size: .78rem;
+    font-size: .875rem;
     color: var(--text2);
     min-width: 180px;
 }
 
-.site-actions {
-    display: flex;
-    gap: 6px;
-    flex-shrink: 0;
-}
+.site-actions { display: flex; gap: 8px; flex-shrink: 0; flex-wrap: wrap; }
 
-/* ── Toast ──────────────────────────────────────────── */
+/* ── Toasts (bottom right stack) ────────────────────── */
 .toast-container {
     position: fixed;
-    top: 76px; right: 24px;
-    z-index: 300;
+    right: 24px; bottom: 24px;
+    z-index: 400;
     display: flex;
     flex-direction: column;
+    align-items: flex-end;
     gap: 8px;
+    pointer-events: none;
 }
 
 .toast {
+    pointer-events: auto;
     background: var(--surface-solid);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-sm);
-    padding: 12px 18px;
-    font-size: .82rem;
-    font-weight: 500;
-    box-shadow: 0 8px 32px rgba(0,0,0,.4);
-    animation: toastIn .3s ease, toastOut .3s ease 3.7s forwards;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: .875rem;
+    line-height: 1.4;
+    color: var(--text);
+    box-shadow: 0 8px 24px rgba(0,0,0,.35);
     display: flex;
-    align-items: center;
-    gap: 8px;
-    max-width: 380px;
+    align-items: flex-start;
+    gap: 10px;
+    width: 356px;
+    max-width: calc(100vw - 32px);
+    animation: toastIn .2s var(--ease);
 }
+.toast svg { flex-shrink: 0; margin-top: 1px; }
+.toast span { overflow-wrap: anywhere; }
+.toast.leaving { animation: toastOut .15s ease-in forwards; }
 
-.toast.success { border-left: 3px solid var(--green); }
-.toast.error { border-left: 3px solid var(--red); }
+@keyframes toastIn { from { opacity: 0; transform: translateY(8px); } }
+@keyframes toastOut { to { opacity: 0; transform: translateY(4px); } }
 
-@keyframes toastIn { from { opacity: 0; transform: translateX(30px); } }
-@keyframes toastOut { to { opacity: 0; transform: translateX(30px); } }
+/* ── Command palette ────────────────────────────────── */
+.cmdk-overlay {
+    display: none;
+    position: fixed; inset: 0;
+    z-index: 500;
+    background: rgba(0,0,0,.55);
+    padding: 12vh 16px 16px;
+    justify-content: center;
+    align-items: flex-start;
+}
+.cmdk-overlay.active { display: flex; }
+.cmdk {
+    width: 100%;
+    max-width: 560px;
+    background: var(--surface-solid);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: 0 16px 48px rgba(0,0,0,.5);
+    overflow: hidden;
+    animation: modalIn .15s var(--ease);
+}
+.cmdk-input-row { display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); color: var(--text3); }
+.cmdk-input {
+    flex: 1;
+    height: 52px;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 1rem;
+}
+.cmdk-input::placeholder { color: var(--text3); }
+.cmdk-list { max-height: min(360px, 55vh); overflow-y: auto; padding: 8px; }
+.cmdk-group { font-size: .8rem; color: var(--text3); padding: 8px 8px 4px; }
+.cmdk-item {
+    display: flex; align-items: center; gap: 10px;
+    width: 100%;
+    min-height: 40px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: none;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: .934rem;
+    text-align: left;
+    cursor: pointer;
+}
+.cmdk-item svg { color: var(--text3); flex-shrink: 0; }
+.cmdk-item .cmdk-hint { margin-left: auto; font-size: .8rem; color: var(--text3); }
+.cmdk-item[aria-selected="true"] { background: var(--surface-2); }
+.cmdk-item[aria-selected="true"] svg { color: var(--text); }
+.cmdk-empty { padding: 24px; text-align: center; color: var(--text3); font-size: .875rem; }
+.cmdk-foot { display: flex; gap: 16px; padding: 8px 16px; border-top: 1px solid var(--border-subtle); font-size: .8rem; color: var(--text3); }
+.cmdk-foot span { display: flex; align-items: center; gap: 6px; }
 
 /* ── Empty State ────────────────────────────────────── */
 .empty {
     text-align: center;
     padding: 48px 24px;
     color: var(--text3);
-    font-size: .85rem;
+    font-size: .875rem;
 }
 
-/* ── Skeleton Loading ───────────────────────────────── */
-.skeleton {
-    background: linear-gradient(90deg, rgba(255,255,255,.03) 25%, rgba(255,255,255,.06) 50%, rgba(255,255,255,.03) 75%);
-    background-size: 200% 100%;
-    animation: shimmer 1.5s infinite;
-    border-radius: var(--radius-sm);
+/* ── Loading ────────────────────────────────────────── */
+.skeleton { background: var(--surface-2); border-radius: var(--radius-sm); }
+.spinner-small, .loading-spinner {
+    display: inline-block;
+    width: 14px; height: 14px;
+    border: 2px solid var(--border);
+    border-top-color: var(--text2);
+    border-radius: 50%;
+    animation: spin .8s linear infinite;
+    vertical-align: middle;
+    flex-shrink: 0;
 }
-@keyframes shimmer { to { background-position: -200% 0; } }
 @keyframes spin { to { transform: rotate(360deg); } }
-.sub-tabs { display:flex;gap:2px;margin-bottom:14px;border-bottom:1px solid var(--border-subtle);padding-bottom:0 }
-.sub-tab { padding:8px 16px;font-size:.75rem;font-weight:500;color:var(--text3);background:none;border:none;border-bottom:2px solid transparent;cursor:pointer;transition:all .15s }
-.sub-tab:hover { color:var(--text2) }
-.sub-tab.active { color:var(--accent);border-bottom-color:var(--accent) }
+
+.sub-tabs { display:flex; gap:4px; margin-bottom:20px; border-bottom:1px solid var(--border-subtle); overflow-x:auto; scrollbar-width:none; }
+.sub-tabs::-webkit-scrollbar { display:none; }
+.sub-tab { padding:10px 12px; font-size:.875rem; font-weight:500; color:var(--text2); background:none; border:none; border-bottom:2px solid transparent; margin-bottom:-1px; cursor:pointer; white-space:nowrap; font-family:var(--sans); transition:color .15s var(--ease), border-color .15s var(--ease) }
+.sub-tab:hover { color:var(--text) }
+.sub-tab.active { color:var(--text); border-bottom-color:var(--accent) }
 .sub-panel { display:none }
 .sub-panel.active { display:block }
-.form-input option, select.form-input option { background:var(--surface);color:var(--text) }
+
+.seg { display:flex; gap:2px; background:var(--surface); border:1px solid var(--border-subtle); border-radius:10px; padding:3px; overflow-x:auto; scrollbar-width:none; }
+.seg .btn { border:none; background:transparent; color:var(--text2); min-height:30px; }
+.seg .btn:hover { color:var(--text); background:var(--surface-2); }
+.seg .btn.active { background:var(--surface-2) !important; color:var(--text) !important; }
+
+.form-input option, select.form-input option { background:var(--surface-solid); color:var(--text) }
 .help-section.open .help-arrow { transform:rotate(180deg) }
-.help-body h4 { font-size:.78rem;font-weight:600;color:var(--text);margin:12px 0 6px }
-.help-body ul, .help-body ol { margin:6px 0;padding-left:18px }
+.help-head { padding:12px 16px; display:flex; align-items:center; gap:12px; cursor:pointer; min-height:52px; }
+.help-head:hover { background: rgba(255,255,255,.02); }
+.help-head .help-icon { width:32px; height:32px; border-radius:8px; background:var(--surface-2); color:var(--text2); display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+.help-body { font-size:.875rem; color:var(--text2); line-height:1.6; }
+.help-body h4 { font-size:.934rem; font-weight:600; color:var(--text); margin:16px 0 6px }
+.help-body ul, .help-body ol { margin:6px 0; padding-left:20px }
 .help-body li { margin:4px 0 }
 .help-body p { margin:6px 0 }
-.help-body mark { background:rgba(255,89,0,.25);color:var(--text);padding:0 2px;border-radius:2px }
-@keyframes spin { to { transform: rotate(360deg); } }
+.help-body code { font-size:.8rem; background:var(--surface-2); padding:1px 4px; border-radius:4px; }
+.help-body mark { background:var(--accent-dim); color:var(--text); padding:0 2px; border-radius:2px }
+
+.site-footer {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 20px 32px 32px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: .8rem;
+    color: var(--text3);
+}
+.site-footer a { color: var(--text3); text-decoration: none; }
+.site-footer a:hover { color: var(--text); }
 
 /* ── Responsive ─────────────────────────────────────── */
+@media (max-width: 1440px) {
+    .topbar-host, .topbar-user { display: none; }
+}
+@media (max-width: 1100px) {
+    .stat-grid-minor { grid-template-columns: repeat(3, 1fr); }
+}
+@media (max-width: 1280px) {
+    .cmdk-trigger .cmdk-label, .cmdk-trigger .kbd { display: none; }
+    .cmdk-trigger { width: 32px; padding: 0; justify-content: center; }
+}
+/* Two-row top bar: actions on top, the tab bar scrolls sideways below */
+@media (max-width: 1080px) {
+    .topbar {
+        flex-wrap: wrap;
+        height: auto;
+        padding: 8px 16px 0;
+        row-gap: 4px;
+    }
+    .topbar-brand { flex: 1; min-height: 40px; }
+    .topbar-nav {
+        order: 3;
+        flex: 1 0 100%;
+        overflow-x: auto;
+        scroll-snap-type: x proximity;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(255,255,255,.22) transparent;
+        margin: 0 -16px;
+        padding: 0 16px 8px;
+    }
+    .topbar-nav::-webkit-scrollbar { display: block; height: 3px; }
+    .topbar-nav::-webkit-scrollbar-thumb { background: rgba(255,255,255,.22); border-radius: 2px; }
+    .nav-tab { scroll-snap-align: start; height: 40px; padding: 0 12px; }
+    .topbar-nav { scroll-padding-inline: 16px; }
+}
 @media (max-width: 768px) {
-    .topbar, .nav-tabs, .content { padding-left: 16px; padding-right: 16px; }
-    .stat-grid { grid-template-columns: 1fr 1fr; }
+    .nav-tab .tab-icon { display: none; }
+    .topbar-actions .icon-link.desktop-only { display: none; }
+    .content { padding: 16px 16px 32px; }
+    .site-footer { padding: 16px; }
+    .stat-grid, .stat-grid-main { grid-template-columns: 1fr 1fr; }
+    .stat-grid-main .stat-card:first-child { grid-column: 1 / -1; }
+    .stat-grid-minor { grid-template-columns: 1fr 1fr; }
+    .chart-grid { grid-template-columns: 1fr; }
+    .chart-box { height: 64px; }
+    .stat-grid-minor .stat-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
+    .page-title { font-size: 1.2rem; }
     .form-row { grid-template-columns: 1fr; }
     .site-row { flex-direction: column; align-items: flex-start; }
     .site-target { min-width: 0; }
-    .nav-tab { padding: 12px 14px; font-size: .76rem; }
-    .nav-tab span.tab-text { display: none; }
+    .toast-container { right: 16px; left: 16px; bottom: 16px; align-items: stretch; }
+    .toast { width: auto; max-width: none; }
+    .section-head > div:last-child { width: 100%; }
+}
+
+/* Bottom sheet on phones */
+@media (max-width: 640px) {
+    .modal-overlay { align-items: flex-end; padding: 0; }
+    .modal {
+        max-width: 100% !important;
+        width: 100% !important;
+        max-height: 90vh;
+        max-height: 90dvh;
+        border-radius: 16px 16px 0 0;
+        border-bottom: none;
+        animation: sheetIn .28s cubic-bezier(.32,.72,0,1);
+        padding-bottom: env(safe-area-inset-bottom);
+    }
+    .modal::before {
+        content: '';
+        display: block;
+        flex-shrink: 0;
+        width: 40px; height: 4px;
+        border-radius: 2px;
+        background: rgba(255,255,255,.22);
+        margin: 8px auto 0;
+    }
+    .modal-head { padding: 12px 16px; touch-action: none; }
+    .modal-body { padding: 16px; }
+    .modal-foot { padding: 12px 16px; flex-wrap: wrap; }
+    .modal-foot .btn { flex: 1 1 auto; }
+    .cmdk-overlay { padding-top: 16px; }
+}
+@keyframes sheetIn { from { transform: translateY(100%); } }
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
 
 /* ── Scrollbar ──────────────────────────────────────── */
-::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: rgba(255,255,255,.08); border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,.15); }
+::-webkit-scrollbar-thumb { background: rgba(255,255,255,.12); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,.2); }
 </style>
 </head>
 <body>
 
 <div class="app">
     <!-- ─ Topbar ──────────────────────────────────────── -->
-    <div class="topbar">
+    <header class="topbar">
         <div class="topbar-brand">
-            <div style="width:26px;height:26px;border-radius:5px;background:linear-gradient(135deg,var(--accent),#e04d00);display:flex;align-items:center;justify-content:center;flex-shrink:0">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><path d="M8 2l1.88 1.88M14.12 3.88L16 2M9 7.13v-1a3.003 3.003 0 116 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a6 6 0 0112 0v3c0 3.3-2.7 6-6 6z"/><path d="M12 20v2M8.5 15h.01M15.5 15h.01"/></svg>
+            <div class="brand-mark" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
             </div>
             <span><?= APP_NAME ?></span>
         </div>
-        <div style="display:flex;align-items:center;gap:2px;margin-left:24px;flex:1" id="topNavTabs">
+        <nav class="topbar-nav" id="topNavTabs" aria-label="<?= $lang === 'de' ? 'Bereiche' : 'Sections' ?>">
             <button class="nav-tab active" data-tab="dashboard">
-                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
                 <span class="tab-text"><?= __('tab_dashboard') ?></span>
             </button>
             <button class="nav-tab" data-tab="security">
-                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                 <span class="tab-text"><?= __('tab_security') ?></span>
-                <span class="badge" id="secBadge" style="display:none">0</span>
-                <span class="badge" id="f2bBadge" style="display:none;margin-left:-4px">0</span>
+                <span class="badge" id="secBadge" style="display:none" title="<?= $lang === 'de' ? 'Offene Risiken' : 'Open risks' ?>">0</span>
+                <span class="badge" id="f2bBadge" style="display:none" title="<?= $lang === 'de' ? 'Gesperrte IPs' : 'Banned IPs' ?>">0</span>
             </button>
             <button class="nav-tab" data-tab="network">
-                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-                <span class="tab-text">Network</span>
+                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                <span class="tab-text"><?= $lang === 'de' ? 'Netzwerk' : 'Network' ?></span>
             </button>
             <button class="nav-tab" data-tab="zfs">
-                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
                 <span class="tab-text">ZFS</span>
             </button>
             <button class="nav-tab" data-tab="system">
-                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 <span class="tab-text">Updates</span>
             </button>
             <button class="nav-tab" data-tab="help">
-                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                 <span class="tab-text"><?= __('tab_help') ?></span>
             </button>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px">
-            <div class="topbar-host" id="hostLabel">---</div>
-            <div style="display:flex;border-radius:4px;overflow:hidden;border:1px solid var(--border-subtle)">
-                <a href="?lang=de" style="padding:2px 6px;font-size:.55rem;font-weight:600;text-decoration:none;<?= $lang === 'de' ? 'background:var(--accent);color:#fff' : 'color:var(--text3)' ?>">DE</a>
-                <a href="?lang=en" style="padding:2px 6px;font-size:.55rem;font-weight:600;text-decoration:none;<?= $lang === 'en' ? 'background:var(--accent);color:#fff' : 'color:var(--text3)' ?>">EN</a>
+        </nav>
+        <div class="topbar-actions">
+            <button type="button" class="cmdk-trigger" onclick="cmdkOpen()" aria-label="<?= $lang === 'de' ? 'Befehle öffnen' : 'Open commands' ?>" title="<?= $lang === 'de' ? 'Springen zu …' : 'Jump to …' ?>">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+                <span class="cmdk-label"><?= $lang === 'de' ? 'Springen zu' : 'Jump to' ?></span>
+                <span class="kbd" id="cmdkKbd">Ctrl K</span>
+            </button>
+            <div class="topbar-host" id="hostLabel" title="Host">---</div>
+            <div class="lang-switch" role="group" aria-label="<?= $lang === 'de' ? 'Sprache' : 'Language' ?>">
+                <a href="?lang=de"<?= $lang === 'de' ? ' class="active" aria-current="true"' : '' ?>>DE</a>
+                <a href="?lang=en"<?= $lang === 'en' ? ' class="active" aria-current="true"' : '' ?>>EN</a>
             </div>
-            <span style="font-size:.65rem;color:var(--text3);font-family:var(--mono)"><?= htmlspecialchars($_SESSION['auth_user'] ?? 'admin') ?></span>
-            <a href="https://github.com/floppy007/floppyops-lite/issues/new?template=bug_report.md" target="_blank" style="color:var(--text3);display:flex;text-decoration:none;padding:4px;border-radius:4px;transition:color .2s" title="Bug melden" onmouseover="this.style.color='var(--yellow)'" onmouseout="this.style.color='var(--text3)'">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 2l1.88 1.88M14.12 3.88L16 2M9 7.13v-1a3.003 3.003 0 116 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a6 6 0 0112 0v3c0 3.3-2.7 6-6 6z"/><path d="M12 20v2M8.5 15h.01M15.5 15h.01"/></svg>
+            <span class="topbar-user"><?= htmlspecialchars($_SESSION['auth_user'] ?? 'admin') ?></span>
+            <a class="icon-link desktop-only" href="https://github.com/floppy007/floppyops-lite/issues/new?template=bug_report.md" target="_blank" rel="noopener" title="<?= $lang === 'de' ? 'Fehler melden' : 'Report a bug' ?>" aria-label="<?= $lang === 'de' ? 'Fehler melden' : 'Report a bug' ?>">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2l1.88 1.88M14.12 3.88L16 2M9 7.13v-1a3.003 3.003 0 116 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a6 6 0 0112 0v3c0 3.3-2.7 6-6 6z"/><path d="M12 20v2M8.5 15h.01M15.5 15h.01"/></svg>
             </a>
-            <a href="https://github.com/floppy007/floppyops-lite/issues/new?template=feature_request.md" target="_blank" style="color:var(--text3);display:flex;text-decoration:none;padding:4px;border-radius:4px;transition:color .2s" title="Feature Request" onmouseover="this.style.color='var(--blue)'" onmouseout="this.style.color='var(--text3)'">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+            <a class="icon-link desktop-only" href="https://github.com/floppy007/floppyops-lite/issues/new?template=feature_request.md" target="_blank" rel="noopener" title="<?= $lang === 'de' ? 'Funktion vorschlagen' : 'Suggest a feature' ?>" aria-label="<?= $lang === 'de' ? 'Funktion vorschlagen' : 'Suggest a feature' ?>">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
             </a>
-            <a href="?logout=1&amp;t=<?= htmlspecialchars($_SESSION['csrf'] ?? '') ?>" style="color:var(--text3);display:flex;text-decoration:none;padding:4px;border-radius:4px;transition:color .2s" title="Logout" onmouseover="this.style.color='var(--red)'" onmouseout="this.style.color='var(--text3)'">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <a class="icon-link" id="logoutLink" href="?logout=1&amp;t=<?= htmlspecialchars($_SESSION['csrf'] ?? '') ?>" title="<?= $lang === 'de' ? 'Abmelden' : 'Log out' ?>" aria-label="<?= $lang === 'de' ? 'Abmelden' : 'Log out' ?>">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
             </a>
         </div>
-    </div>
-
+    </header>
     <!-- ─ Content ─────────────────────────────────────── -->
     <div class="content">
 
         <!-- Dashboard -->
         <div class="tab-panel active" id="panel-dashboard">
-            <div class="stat-grid" id="statsGrid">
-                <div class="stat-card">
-                    <div class="stat-label"><span class="indicator"></span> <?= __('hostname') ?></div>
-                    <div class="stat-value" id="sHostname" style="font-size:1.1rem">---</div>
-                    <div class="stat-sub" id="sKernel">---</div>
+            <div class="page-head">
+                <h1 class="page-title" id="sHostname">---</h1>
+                <div class="page-meta">
+                    <span title="Kernel" id="sKernel">---</span>
+                    <span><?= __('uptime') ?> <span id="sUptime">---</span></span>
+                    <span id="sUptimeSince">---</span>
                 </div>
-                <div class="stat-card">
-                    <div class="stat-label"><span class="indicator"></span> <?= __('uptime') ?></div>
-                    <div class="stat-value" id="sUptime" style="font-size:1rem">---</div>
-                    <div class="stat-sub" id="sUptimeSince">---</div>
-                </div>
+            </div>
+            <div class="stat-grid stat-grid-main" id="statsGrid">
                 <div class="stat-card">
                     <div class="stat-label"><?= __('cpu_load') ?></div>
                     <div class="stat-value" id="sLoad">---</div>
@@ -1618,6 +1759,8 @@ body::after {
                     <div class="stat-sub" id="sDiskSub">---</div>
                     <div class="progress-wrap"><div class="progress-bar green" id="sDiskBar" style="width:0"></div></div>
                 </div>
+            </div>
+            <div class="stat-grid stat-grid-minor">
                 <div class="stat-card">
                     <div class="stat-label">Fail2ban <?= __('jails') ?></div>
                     <div class="stat-value" id="sF2bJails">---</div>
@@ -1625,7 +1768,7 @@ body::after {
                 </div>
                 <div class="stat-card">
                     <div class="stat-label"><?= __('banned_ips') ?></div>
-                    <div class="stat-value" id="sF2bBanned" style="color:var(--red)">---</div>
+                    <div class="stat-value" id="sF2bBanned">---</div>
                     <div class="stat-sub"><?= __('blocked') ?></div>
                 </div>
                 <div class="stat-card">
@@ -1633,64 +1776,51 @@ body::after {
                     <div class="stat-value" id="sNginxSites">---</div>
                     <div class="stat-sub"><?= __('active_sites') ?></div>
                 </div>
-                <div class="stat-card" style="cursor:pointer" onclick="switchTab('system')">
+                <div class="stat-card clickable" role="button" tabindex="0" onclick="switchTab('system')" onkeydown="if(event.key==='Enter')switchTab('system')">
                     <div class="stat-label"><?= __('updates_title') ?></div>
                     <div class="stat-value" id="sUpdates">---</div>
                     <div class="stat-sub"><?= __('updates_available_short') ?></div>
                 </div>
                 <div class="stat-card">
                     <div class="stat-label">Subscription</div>
-                    <div class="stat-value" id="sSub" style="font-size:1rem">---</div>
+                    <div class="stat-value" id="sSub">---</div>
                     <div class="stat-sub" id="sSubLevel">---</div>
                 </div>
             </div>
             <!-- Live Charts -->
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">
-                <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);padding:10px 12px">
-                    <div style="font-size:.68rem;font-weight:600;margin-bottom:4px;display:flex;align-items:center;gap:6px">
-                        <span style="color:var(--blue)">CPU</span>
-                        <span id="chartCpuVal" style="margin-left:auto;font-family:var(--mono);font-size:.62rem;color:var(--text3)">0%</span>
-                    </div>
-                    <div style="height:80px"><canvas id="chartCpu"></canvas></div>
+            <div class="chart-grid">
+                <div class="chart-card">
+                    <div class="chart-head">CPU <span class="chart-val" id="chartCpuVal">0%</span></div>
+                    <div class="chart-box"><canvas id="chartCpu" aria-label="CPU"></canvas></div>
                 </div>
-                <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);padding:10px 12px">
-                    <div style="font-size:.68rem;font-weight:600;margin-bottom:4px;display:flex;align-items:center;gap:6px">
-                        <span style="color:var(--accent)">RAM</span>
-                        <span id="chartMemVal" style="margin-left:auto;font-family:var(--mono);font-size:.62rem;color:var(--text3)">0%</span>
-                    </div>
-                    <div style="height:80px"><canvas id="chartMem"></canvas></div>
+                <div class="chart-card">
+                    <div class="chart-head">RAM <span class="chart-val" id="chartMemVal">0%</span></div>
+                    <div class="chart-box"><canvas id="chartMem" aria-label="RAM"></canvas></div>
                 </div>
-                <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);padding:10px 12px">
-                    <div style="font-size:.68rem;font-weight:600;margin-bottom:4px;display:flex;align-items:center;gap:6px">
-                        <span style="color:var(--green)">Network</span>
-                        <span id="chartNetVal" style="margin-left:auto;font-family:var(--mono);font-size:.62rem;color:var(--text3)">0 B/s</span>
-                    </div>
-                    <div style="height:80px"><canvas id="chartNet"></canvas></div>
+                <div class="chart-card">
+                    <div class="chart-head"><?= $lang === 'de' ? 'Netzwerk' : 'Network' ?> <span class="chart-val" id="chartNetVal">0 B/s</span></div>
+                    <div class="chart-box"><canvas id="chartNet" aria-label="Network"></canvas></div>
                 </div>
-                <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);padding:10px 12px">
-                    <div style="font-size:.68rem;font-weight:600;margin-bottom:4px;display:flex;align-items:center;gap:6px">
-                        <span style="color:var(--yellow)">Disk I/O</span>
-                        <span id="chartDiskVal" style="margin-left:auto;font-family:var(--mono);font-size:.62rem;color:var(--text3)">0 B/s</span>
-                    </div>
-                    <div style="height:80px"><canvas id="chartDisk"></canvas></div>
+                <div class="chart-card">
+                    <div class="chart-head">Disk I/O <span class="chart-val" id="chartDiskVal">0 B/s</span></div>
+                    <div class="chart-box"><canvas id="chartDisk" aria-label="Disk I/O"></canvas></div>
                 </div>
             </div>
             <!-- VM/CT Status Widget -->
-            <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);padding:12px 16px;margin-top:10px">
-                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-                    <div style="font-size:.72rem;font-weight:600;display:flex;align-items:center;gap:6px">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
-                        VMs & Container
-                        <span class="count" id="pveVmCount" style="font-size:.55rem">0</span>
-                    </div>
-                    <button class="btn btn-sm" onclick="loadDashboardVms()" style="font-size:.6rem;padding:2px 8px">
-                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            <div class="panel">
+                <div class="panel-head">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+                    <?= $lang === 'de' ? 'VMs und Container' : 'VMs and containers' ?>
+                    <span class="count" id="pveVmCount">0</span>
+                    <span class="spacer"></span>
+                    <button class="btn btn-sm" onclick="loadDashboardVms()" title="<?= __('refresh') ?>" aria-label="<?= __('refresh') ?>">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                        <?= __('refresh') ?>
                     </button>
                 </div>
-                <div id="dashVmList" style="font-size:.75rem;color:var(--text3)">Laden...</div>
+                <div class="panel-body" id="dashVmList" style="font-size:.875rem;color:var(--text3)"><?= __('loading') ?></div>
             </div>
         </div>
-
         <!-- Security (grouped: Firewall Templates, Port-Scan/Rules, Fail2ban) -->
         <div class="tab-panel" id="panel-security">
             <div class="sub-tabs" id="secSubTabs">
@@ -1701,23 +1831,22 @@ body::after {
 
             <!-- Sub: Firewall Templates -->
             <div class="sub-panel active" id="sub-security-firewall">
-                <div style="background:rgba(96,165,250,.06);border:1px solid rgba(96,165,250,.15);border-radius:var(--radius);padding:12px 16px;margin-bottom:14px;display:flex;align-items:flex-start;gap:10px">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2" style="flex-shrink:0;margin-top:1px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                    <span style="font-size:.75rem;color:#94a3b8;line-height:1.5"><?= __('fw_templates_desc') ?></span>
+                <div class="note">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" style="flex-shrink:0;margin-top:1px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                    <span><?= __('fw_templates_desc') ?></span>
                 </div>
                 <div style="display:flex;justify-content:flex-end;margin-bottom:10px"><button class="btn btn-sm btn-green" onclick="fwOpenBuilder()">+ <?= __('fw_create_custom') ?></button></div>
-                <div id="fwTemplateGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-bottom:14px"></div>
+                <div id="fwTemplateGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;margin-bottom:16px"></div>
 
                 <!-- VM/CT Firewall -->
-                <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);overflow:hidden">
-                    <div style="padding:10px 16px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between">
-                        <div style="display:flex;align-items:center;gap:8px">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                            <span style="font-size:.78rem;font-weight:600"><?= __('fw_vm_firewall') ?></span>
+                <div class="panel">
+                    <div class="panel-head" style="justify-content:space-between">
+                        <div style="display:flex;align-items:center;gap:8px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                            <span><?= __('fw_vm_firewall') ?></span>
                         </div>
                         <button class="btn btn-sm" onclick="loadFwVmList()"><?= __('refresh') ?></button>
                     </div>
-                    <div id="fwVmList" style="font-size:.78rem;padding:14px;text-align:center;color:var(--text3)"><?= __('loading') ?></div>
+                    <div id="fwVmList" style="font-size:.875rem;padding:16px;text-align:center;color:var(--text3)"><?= __('loading') ?></div>
                 </div>
             </div>
 
@@ -1725,7 +1854,7 @@ body::after {
             <div class="sub-panel" id="sub-security-fail2ban">
                 <div class="section-head">
                     <div class="section-title">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                         Jails <span class="count" id="jailCount">0</span>
                     </div>
                     <div style="display:flex;gap:6px">
@@ -1749,60 +1878,59 @@ body::after {
             <div class="sub-panel" id="sub-security-portscan">
             <div class="section-head">
                 <div class="section-title">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--red)" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
                     <?= __('sec_title') ?> <span class="count" id="secRiskCount">0</span>
                 </div>
                 <button class="btn btn-sm" onclick="loadSecScan()"><?= __('refresh') ?></button>
             </div>
 
             <!-- Info -->
-            <div style="background:rgba(96,165,250,.06);border:1px solid rgba(96,165,250,.15);border-radius:var(--radius);padding:12px 16px;margin-bottom:14px;display:flex;align-items:flex-start;gap:10px">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2" style="flex-shrink:0;margin-top:1px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                <span style="font-size:.75rem;color:#94a3b8;line-height:1.5"><?= __('sec_info') ?></span>
+            <div class="note">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" style="flex-shrink:0;margin-top:1px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                <span><?= __('sec_info') ?></span>
             </div>
 
             <!-- Summary Cards -->
             <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px" id="secSummary"></div>
 
             <!-- Port Scan -->
-            <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);margin-bottom:14px;overflow:hidden">
-                <div style="padding:10px 16px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;gap:8px">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                    <span style="font-size:.78rem;font-weight:600"><?= __('sec_open_ports') ?></span>
+            <div class="panel">
+                <div class="panel-head">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                    <span><?= __('sec_open_ports') ?></span>
                 </div>
-                <div id="secPortList" style="font-size:.78rem"><?= __('sec_scanning') ?></div>
+                <div id="secPortList" style="font-size:.875rem"><?= __('sec_scanning') ?></div>
             </div>
 
             <!-- PVE Firewall -->
-            <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);margin-bottom:14px;overflow:hidden">
-                <div style="padding:10px 16px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;gap:8px">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--yellow)" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                    <span style="font-size:.78rem;font-weight:600"><?= __('sec_pve_firewall') ?></span>
+            <div class="panel">
+                <div class="panel-head">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    <span><?= __('sec_pve_firewall') ?></span>
                 </div>
-                <div id="secFwStatus" style="padding:12px 16px"><?= __('loading') ?></div>
+                <div id="secFwStatus" style="padding:16px"><?= __('loading') ?></div>
             </div>
 
-            <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);margin-bottom:14px;overflow:hidden">
-                <div style="padding:10px 16px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;gap:8px">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="2"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
-                    <span style="font-size:.78rem;font-weight:600"><?= __('sec_public_access') ?></span>
+            <div class="panel">
+                <div class="panel-head">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+                    <span><?= __('sec_public_access') ?></span>
                 </div>
-                <div id="secAccessToggles" style="padding:12px 16px"><?= __('loading') ?></div>
+                <div id="secAccessToggles" style="padding:16px"><?= __('loading') ?></div>
             </div>
 
             <!-- Firewall Rules -->
-            <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);overflow:hidden">
-                <div style="padding:10px 16px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between">
-                    <div style="display:flex;align-items:center;gap:8px">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                        <span style="font-size:.78rem;font-weight:600"><?= __('sec_fw_rules') ?></span>
+            <div class="panel">
+                <div class="panel-head" style="justify-content:space-between">
+                    <div style="display:flex;align-items:center;gap:8px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                        <span><?= __('sec_fw_rules') ?></span>
                     </div>
                     <div style="display:flex;gap:6px">
-                        <button class="btn btn-sm" onclick="secApplyDefaults()" style="font-size:.65rem"><?= __('sec_default_rules') ?></button>
+                        <button class="btn btn-sm" onclick="secApplyDefaults()"><?= __('sec_default_rules') ?></button>
                         <button class="btn btn-sm btn-green" onclick="secAddRuleModal()">+ <?= __('sec_add_rule') ?></button>
                     </div>
                 </div>
-                <div id="secRuleList" style="font-size:.78rem"><?= __('loading') ?></div>
+                <div id="secRuleList" style="font-size:.875rem"><?= __('loading') ?></div>
             </div>
 
             </div><!-- /sub-security-portscan -->
@@ -1817,57 +1945,56 @@ body::after {
             <div class="sub-panel active" id="sub-network-nginx">
             <div class="section-head">
                 <div class="section-title">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
                     <?= __('proxy_sites') ?>
                     <span class="count" id="siteCount">0</span>
                 </div>
                 <div style="display:flex;gap:8px">
-                    <button class="btn btn-sm btn-green" onclick="showAddSite()">+ <?= __('new_site') ?></button>
+                    <button class="btn btn-sm btn-accent" onclick="showAddSite()">+ <?= __('new_site') ?></button>
                     <button class="btn btn-sm" onclick="reloadNginx()"><?= __('reload_nginx') ?></button>
                 </div>
             </div>
             <!-- Setup Guide -->
-            <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);margin-bottom:14px;overflow:hidden">
-                <div style="padding:10px 14px;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--border-subtle);cursor:pointer" onclick="var g=document.getElementById('nginxGuide');g.style.display=g.style.display==='none'?'':'none';if(g.style.display!=='none')loadNginxChecks()">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                    <span style="font-size:.75rem;font-weight:600;flex:1"><?= $lang === 'de' ? 'Wie funktioniert der Reverse Proxy?' : 'How does the reverse proxy work?' ?></span>
-                    <span style="font-size:.6rem;color:var(--text3)">&#9660;</span>
+            <div class="panel">
+                <div class="panel-head toggle-head" role="button" tabindex="0" onkeydown="if(event.key==='Enter')this.click()" onclick="var g=document.getElementById('nginxGuide');g.style.display=g.style.display==='none'?'':'none';if(g.style.display!=='none')loadNginxChecks()">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                    <span style="flex:1"><?= $lang === 'de' ? 'Wie funktioniert der Reverse Proxy?' : 'How does the reverse proxy work?' ?></span>
+                    <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
                 </div>
-                <div id="nginxGuide" style="display:none;padding:14px">
-                    <div style="font-size:.72rem;color:var(--text2);line-height:1.8;margin-bottom:14px">
+                <div id="nginxGuide" style="display:none;padding:16px">
+                    <div style="font-size:.875rem;color:var(--text2);line-height:1.6;margin-bottom:16px">
                         <?php if ($lang === 'de'): ?>
-                        Nginx auf diesem Server empfaengt alle HTTP/HTTPS-Anfragen und leitet sie an interne Container oder VMs weiter.
+                        Nginx auf diesem Server empfängt alle HTTP/HTTPS-Anfragen und leitet sie an interne Container oder VMs weiter.
                         So können mehrere Webseiten/Apps auf einem Server laufen, jede mit eigener Domain und SSL-Zertifikat.
-                        <div style="margin:10px 0;padding:8px 12px;background:rgba(0,0,0,.2);border-radius:6px;font-family:var(--mono);font-size:.65rem;color:var(--text3)">
+                        <div class="flow-line">
                             Browser -> <span style="color:var(--accent)">nginx (:443 SSL)</span> -> <span style="color:var(--green)">CT/VM (10.10.10.x:80)</span>
                         </div>
                         <?php else: ?>
                         Nginx on this server receives all HTTP/HTTPS requests and forwards them to internal containers or VMs.
                         Multiple websites/apps can run on one server, each with its own domain and SSL certificate.
-                        <div style="margin:10px 0;padding:8px 12px;background:rgba(0,0,0,.2);border-radius:6px;font-family:var(--mono);font-size:.65rem;color:var(--text3)">
+                        <div class="flow-line">
                             Browser -> <span style="color:var(--accent)">nginx (:443 SSL)</span> -> <span style="color:var(--green)">CT/VM (10.10.10.x:80)</span>
                         </div>
                         <?php endif; ?>
                     </div>
 
                     <!-- Status Checks -->
-                    <div style="font-size:.68rem;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px"><?= $lang === 'de' ? 'System-Status' : 'System Status' ?></div>
+                    <div style="font-size:.8rem;font-weight:600;color:var(--text3);margin-bottom:8px"><?= $lang === 'de' ? 'System-Status' : 'System Status' ?></div>
                     <div id="nginxChecks" style="display:flex;flex-direction:column;gap:4px">
-                        <div style="color:var(--text3);font-size:.72rem;padding:6px"><span class="loading-spinner" style="width:10px;height:10px;border-width:1.5px;margin-right:6px"></span> <?= $lang === 'de' ? 'Prüfe...' : 'Checking...' ?></div>
+                        <div style="color:var(--text3);font-size:.8rem;padding:6px"><span class="loading-spinner" style="width:10px;height:10px;border-width:1.5px;margin-right:6px"></span> <?= $lang === 'de' ? 'Prüfe...' : 'Checking...' ?></div>
                     </div>
                 </div>
             </div>
             <!-- SSL Health Check -->
-            <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);margin-bottom:14px;overflow:hidden">
-                <div style="padding:10px 16px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between">
-                    <div style="display:flex;align-items:center;gap:8px">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--yellow)" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 12 15 16 10"/></svg>
-                        <span style="font-size:.78rem;font-weight:600"><?= __('ssl_health') ?></span>
+            <div class="panel">
+                <div class="panel-head" style="justify-content:space-between">
+                    <div style="display:flex;align-items:center;gap:8px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 12 15 16 10"/></svg>
+                        <span><?= __('ssl_health') ?></span>
                         <span class="count" id="sslIssueCount" style="display:none">0</span>
                     </div>
                     <button class="btn btn-sm" onclick="loadSslHealth()"><?= __('refresh') ?></button>
                 </div>
-                <div id="sslHealthResult" style="font-size:.78rem;padding:12px 16px;color:var(--text3)"><?= __('ssl_click_scan') ?></div>
+                <div id="sslHealthResult" style="font-size:.875rem;padding:16px;color:var(--text3)"><?= __('ssl_click_scan') ?></div>
             </div>
 
             <div class="site-grid" id="siteGrid"></div>
@@ -1876,67 +2003,67 @@ body::after {
             <div class="sub-panel" id="sub-network-wireguard">
             <div class="section-head">
                 <div class="section-title">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="2"><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/></svg>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75"><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/></svg>
                     VPN Tunnels
                     <span class="count" id="wgCount">0</span>
                 </div>
                 <div style="display:flex;gap:6px">
-                    <button class="btn btn-sm btn-green" onclick="wgWizardOpen()">+ Neuer Tunnel</button>
+                    <button class="btn btn-sm btn-accent" onclick="wgWizardOpen()">+ <?= $lang === 'de' ? 'Neuer Tunnel' : 'New tunnel' ?></button>
                     <button class="btn btn-sm" onclick="wgOpenLxcRouteModal()">LXC Reachability</button>
                     <button class="btn btn-sm" onclick="wgImportOpen()"><?= $lang === 'de' ? 'Config importieren' : 'Import Config' ?></button>
                     <button class="btn btn-sm" onclick="loadWg()"><?= $lang === 'de' ? 'Aktualisieren' : 'Refresh' ?></button>
                 </div>
             </div>
             <!-- Info Box -->
-            <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);margin-bottom:14px;overflow:hidden">
-                <div style="padding:10px 14px;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--border-subtle);cursor:pointer" onclick="var g=document.getElementById('wgGuide');g.style.display=g.style.display==='none'?'':'none'">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                    <span style="font-size:.75rem;font-weight:600;flex:1"><?= $lang === 'de' ? 'Warum WireGuard VPN?' : 'Why WireGuard VPN?' ?></span>
-                    <span style="font-size:.6rem;color:var(--text3)">&#9660;</span>
+            <div class="panel">
+                <div class="panel-head toggle-head" role="button" tabindex="0" onkeydown="if(event.key==='Enter')this.click()" onclick="var g=document.getElementById('wgGuide');g.style.display=g.style.display==='none'?'':'none'">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                    <span style="flex:1"><?= $lang === 'de' ? 'Warum WireGuard VPN?' : 'Why WireGuard VPN?' ?></span>
+                    <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
                 </div>
-                <div id="wgGuide" style="display:none;padding:14px;font-size:.72rem;color:var(--text2);line-height:1.8">
+                <div id="wgGuide" style="display:none;padding:16px;font-size:.875rem;color:var(--text2);line-height:1.6">
                     <?php if ($lang === 'de'): ?>
                     <strong style="color:var(--text)">Sichere Verbindung zu deinem Server</strong><br>
                     WireGuard erstellt einen verschlüsselten Tunnel zwischen deinem lokalen Netzwerk und dem Dedicated Server.
-                    So erreichst du alle internen Dienste (CTs, VMs, PVE WebUI) sicher über das Internet - ohne Ports öffentlich freizugeben.
+                    So erreichst du alle internen Dienste (CTs, VMs, PVE WebUI) sicher über das Internet, ohne Ports öffentlich freizugeben.
 
-                    <div style="margin:10px 0;padding:8px 12px;background:rgba(0,0,0,.2);border-radius:6px;font-family:var(--mono);font-size:.65rem;color:var(--text3)">
+                    <div class="flow-line">
                         Büro/Zuhause (10.10.20.2) -> <span style="color:var(--accent)">WireGuard Tunnel</span> -> Dedicated Server (10.10.20.1) -> <span style="color:var(--green)">CTs (10.10.10.x)</span>
                     </div>
 
                     <strong style="color:var(--text)">Typische Einsatzszenarien:</strong>
-                    <div style="display:flex;flex-direction:column;gap:4px;margin-top:6px">
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> PVE WebUI sicher erreichbar ohne öffentlichen Port 8006</div>
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> Zugriff auf interne CTs/VMs von überall (Homeoffice, Mobil)</div>
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> Site-to-Site VPN zwischen Standorten (z.B. Büro ↔ Rechenzentrum)</div>
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> Backup-Traffic über verschlüsselte Verbindung (PBS, ZFS Replikation)</div>
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> Monitoring & Management ohne öffentliche Angriffsfläche</div>
+                    <div class="check-list">
+                        <div>PVE WebUI sicher erreichbar ohne öffentlichen Port 8006</div>
+                        <div>Zugriff auf interne CTs/VMs von überall (Homeoffice, Mobil)</div>
+                        <div>Site-to-Site VPN zwischen Standorten (z.B. Büro ↔ Rechenzentrum)</div>
+                        <div>Backup-Traffic über verschlüsselte Verbindung (PBS, ZFS Replikation)</div>
+                        <div>Monitoring & Management ohne öffentliche Angriffsfläche</div>
                     </div>
 
-                    <div style="margin-top:10px;padding:8px 12px;background:rgba(255,89,0,.04);border:1px solid rgba(255,89,0,.1);border-radius:6px;font-size:.65rem">
-                        <strong style="color:var(--accent)">Tipp:</strong> Auf der Gegenstelle (Router/Gateway) muss ebenfalls WireGuard installiert und der Peer konfiguriert sein.
+                    <div class="tip">
+                        <strong>Tipp:</strong> Auf der Gegenstelle (Router/Gateway) muss ebenfalls WireGuard installiert und der Peer konfiguriert sein.
                         Der Wizard oben generiert die passende Remote-Config zum Kopieren.
                     </div>
                     <?php else: ?>
                     <strong style="color:var(--text)">Secure connection to your server</strong><br>
                     WireGuard creates an encrypted tunnel between your local network and the dedicated server.
-                    Access all internal services (CTs, VMs, PVE WebUI) securely over the internet  -  without exposing ports publicly.
+                    Access all internal services (CTs, VMs, PVE WebUI) securely over the internet without exposing ports publicly.
 
-                    <div style="margin:10px 0;padding:8px 12px;background:rgba(0,0,0,.2);border-radius:6px;font-family:var(--mono);font-size:.65rem;color:var(--text3)">
+                    <div class="flow-line">
                         Office/Home (10.10.20.2) -> <span style="color:var(--accent)">WireGuard Tunnel</span> -> Dedicated Server (10.10.20.1) -> <span style="color:var(--green)">CTs (10.10.10.x)</span>
                     </div>
 
                     <strong style="color:var(--text)">Typical use cases:</strong>
-                    <div style="display:flex;flex-direction:column;gap:4px;margin-top:6px">
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> Secure PVE WebUI access without public port 8006</div>
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> Access internal CTs/VMs from anywhere (home office, mobile)</div>
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> Site-to-site VPN between locations (office <-> datacenter)</div>
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> Backup traffic over encrypted connection (PBS, ZFS replication)</div>
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> Monitoring & management without public attack surface</div>
+                    <div class="check-list">
+                        <div>Secure PVE WebUI access without public port 8006</div>
+                        <div>Access internal CTs/VMs from anywhere (home office, mobile)</div>
+                        <div>Site-to-site VPN between locations (office <-> datacenter)</div>
+                        <div>Backup traffic over encrypted connection (PBS, ZFS replication)</div>
+                        <div>Monitoring & management without public attack surface</div>
                     </div>
 
-                    <div style="margin-top:10px;padding:8px 12px;background:rgba(255,89,0,.04);border:1px solid rgba(255,89,0,.1);border-radius:6px;font-size:.65rem">
-                        <strong style="color:var(--accent)">Tip:</strong> The remote side (router/gateway) also needs WireGuard installed and the peer configured.
+                    <div class="tip">
+                        <strong>Tip:</strong> The remote side (router/gateway) also needs WireGuard installed and the peer configured.
                         The wizard above generates the matching remote config for copying.
                     </div>
                     <?php endif; ?>
@@ -1946,26 +2073,26 @@ body::after {
             <!-- Traffic Graph -->
             <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);padding:14px 16px 8px;margin-bottom:16px">
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
-                    <div style="display:flex;align-items:center;gap:6px;font-size:.7rem;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:.06em">
+                    <div style="display:flex;align-items:center;gap:6px;font-size:.8rem;font-weight:600;color:var(--text3);">
                         <span class="indicator"></span> Live Traffic
                     </div>
-                    <div style="display:flex;gap:16px;font-family:var(--mono);font-size:.68rem">
-                        <span style="color:#00e676">&#9660; <span id="wgGraphRx">---</span></span>
-                        <span style="color:#40c4ff">&#9650; <span id="wgGraphTx">---</span></span>
+                    <div style="display:flex;gap:16px;font-family:var(--mono);font-size:.8rem">
+                        <span style="color:var(--text)" title="Empfangen / received">↓ RX <span id="wgGraphRx">---</span></span>
+                        <span style="color:var(--text2)" title="Gesendet / sent">↑ TX <span id="wgGraphTx">---</span></span>
                     </div>
                 </div>
                 <div style="height:100px"><canvas id="wgCanvas"></canvas></div>
             </div>
 
-            <div id="wgRestartBanner" style="display:none;background:rgba(255,193,7,.06);border:1px solid rgba(255,193,7,.2);border-radius:var(--radius);padding:10px 14px;margin-bottom:12px;display:none">
+            <div id="wgRestartBanner" style="display:none;background:rgba(227,182,79,.06);border:1px solid rgba(227,182,79,.2);border-radius:var(--radius);padding:10px 14px;margin-bottom:12px;display:none">
                 <div style="display:flex;align-items:center;gap:10px">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--yellow)" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                    <span style="flex:1;font-size:.76rem" id="wgRestartMsg"></span>
-                    <button class="btn btn-sm" id="wgRestartBtn" style="font-size:.7rem">
+                    <span style="flex:1;font-size:.8rem" id="wgRestartMsg"></span>
+                    <button class="btn btn-sm" id="wgRestartBtn" style="font-size:.8rem">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
                         Restart
                     </button>
-                    <button class="btn btn-sm" onclick="document.getElementById('wgRestartBanner').style.display='none'" style="padding:2px 6px;font-size:.6rem">&times;</button>
+                    <button class="btn btn-sm" onclick="document.getElementById('wgRestartBanner').style.display='none'" style="padding:2px 6px;font-size:.8rem">&times;</button>
                 </div>
             </div>
             <div id="wgGrid" class="jail-grid"></div>
@@ -1975,10 +2102,10 @@ body::after {
         <!-- ZFS (eigener Tab) -->
         <div class="tab-panel" id="panel-zfs">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-                <div style="display:flex;gap:2px;background:rgba(255,255,255,.02);border:1px solid var(--border-subtle);border-radius:8px;padding:2px">
-                    <button class="btn btn-sm zfs-sub active" data-zfstab="pools" onclick="zfsSwitchTab('pools',this)" style="border:none;border-radius:6px;font-size:.7rem;padding:5px 14px">Pools & Datasets</button>
-                    <button class="btn btn-sm zfs-sub" data-zfstab="snaps" onclick="zfsSwitchTab('snaps',this)" style="border:none;border-radius:6px;font-size:.7rem;padding:5px 14px">Snapshots <span class="count" id="zfsSnapCount" style="margin-left:4px">0</span></button>
-                    <button class="btn btn-sm zfs-sub" data-zfstab="auto" onclick="zfsSwitchTab('auto',this)" style="border:none;border-radius:6px;font-size:.7rem;padding:5px 14px">Auto-Snapshots <span id="zfsAutoStatus" style="margin-left:4px"></span></button>
+                <div class="seg" role="tablist">
+                    <button class="btn btn-sm zfs-sub active" data-zfstab="pools" onclick="zfsSwitchTab('pools',this)">Pools & Datasets</button>
+                    <button class="btn btn-sm zfs-sub" data-zfstab="snaps" onclick="zfsSwitchTab('snaps',this)">Snapshots <span class="count" id="zfsSnapCount" style="margin-left:4px">0</span></button>
+                    <button class="btn btn-sm zfs-sub" data-zfstab="auto" onclick="zfsSwitchTab('auto',this)">Auto-Snapshots <span id="zfsAutoStatus" style="margin-left:4px"></span></button>
                 </div>
                 <div style="display:flex;gap:6px">
                     <button class="btn btn-sm btn-accent" onclick="zfsCreateSnapModal()">+ Snapshot</button>
@@ -1987,42 +2114,42 @@ body::after {
             </div>
 
             <!-- Info Box -->
-            <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);margin-bottom:14px;overflow:hidden">
-                <div style="padding:10px 14px;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--border-subtle);cursor:pointer" onclick="var g=document.getElementById('zfsGuide');g.style.display=g.style.display==='none'?'':'none'">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                    <span style="font-size:.75rem;font-weight:600;flex:1"><?= $lang === 'de' ? 'ZFS Snapshots & Auto-Backup' : 'ZFS Snapshots & Auto-Backup' ?></span>
-                    <span style="font-size:.6rem;color:var(--text3)">&#9660;</span>
+            <div class="panel">
+                <div class="panel-head toggle-head" role="button" tabindex="0" onkeydown="if(event.key==='Enter')this.click()" onclick="var g=document.getElementById('zfsGuide');g.style.display=g.style.display==='none'?'':'none'">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                    <span style="flex:1"><?= $lang === 'de' ? 'ZFS Snapshots & Auto-Backup' : 'ZFS Snapshots & Auto-Backup' ?></span>
+                    <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
                 </div>
-                <div id="zfsGuide" style="display:none;padding:14px;font-size:.72rem;color:var(--text2);line-height:1.8">
+                <div id="zfsGuide" style="display:none;padding:16px;font-size:.875rem;color:var(--text2);line-height:1.6">
                     <?php if ($lang === 'de'): ?>
                     <strong style="color:var(--text)">Datensicherung direkt auf dem Server</strong><br>
-                    ZFS Snapshots sind sofortige, platzsparende Sicherungspunkte deiner Container und VMs. Sie ermöglichen sekundenschnelles Zurueckrollen bei Problemen.
+                    ZFS Snapshots sind sofortige, platzsparende Sicherungspunkte deiner Container und VMs. Sie ermöglichen sekundenschnelles Zurückrollen bei Problemen.
 
-                    <div style="display:flex;flex-direction:column;gap:4px;margin-top:8px">
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> <strong>Auto-Snapshots</strong> - Automatisch alle 15 Min, stündlich, täglich, wöchentlich, monatlich</div>
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> <strong>Rollback</strong> - Container auf einen früheren Zustand zurücksetzen</div>
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> <strong>Clone</strong>  -  Neuen CT/VM aus einem Snapshot erstellen (Test, Migration)</div>
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> <strong>Platzsparend</strong> - Nur geänderte Blöcke werden gespeichert (Copy-on-Write)</div>
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> <strong>Keine Downtime</strong>  -  Snapshots sind sofort, ohne den CT/VM zu stoppen</div>
+                    <div class="check-list">
+                        <div><strong>Auto-Snapshots</strong>: Automatisch alle 15 Min, stündlich, täglich, wöchentlich, monatlich</div>
+                        <div><strong>Rollback</strong>: Container auf einen früheren Zustand zurücksetzen</div>
+                        <div><strong>Clone</strong>: Neuen CT/VM aus einem Snapshot erstellen (Test, Migration)</div>
+                        <div><strong>Platzsparend</strong>: Nur geänderte Blöcke werden gespeichert (Copy-on-Write)</div>
+                        <div><strong>Keine Downtime</strong>: Snapshots sind sofort, ohne den CT/VM zu stoppen</div>
                     </div>
 
-                    <div style="margin-top:10px;padding:8px 12px;background:rgba(255,89,0,.04);border:1px solid rgba(255,89,0,.1);border-radius:6px;font-size:.65rem">
-                        <strong style="color:var(--accent)">Empfehlung:</strong> Installiere <code style="padding:1px 4px;background:rgba(255,255,255,.04);border-radius:3px">zfs-auto-snapshot</code> im Auto-Snapshots Tab für automatische Sicherungen. Standard-Retention: 4 frequent, 24 hourly, 31 daily, 8 weekly, 12 monthly = ca. 1 Jahr Historie.
+                    <div class="tip">
+                        <strong>Empfehlung:</strong> Installiere <code style="padding:1px 4px;background:var(--surface-2);border-radius:4px">zfs-auto-snapshot</code> im Auto-Snapshots Tab für automatische Sicherungen. Standard-Retention: 4 frequent, 24 hourly, 31 daily, 8 weekly, 12 monthly = ca. 1 Jahr Historie.
                     </div>
                     <?php else: ?>
                     <strong style="color:var(--text)">Data protection directly on the server</strong><br>
                     ZFS snapshots are instant, space-efficient backup points of your containers and VMs. Roll back in seconds when problems occur.
 
-                    <div style="display:flex;flex-direction:column;gap:4px;margin-top:8px">
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> <strong>Auto-Snapshots</strong>  -  Automatically every 15 min, hourly, daily, weekly, monthly</div>
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> <strong>Rollback</strong>  -  Restore container to a previous state</div>
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> <strong>Clone</strong>  -  Create new CT/VM from a snapshot (testing, migration)</div>
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> <strong>Space-efficient</strong>  -  Only changed blocks are stored (copy-on-write)</div>
-                        <div style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">&#10003;</span> <strong>No downtime</strong>  -  Snapshots are instant, no CT/VM stop required</div>
+                    <div class="check-list">
+                        <div><strong>Auto-Snapshots</strong>: Automatically every 15 min, hourly, daily, weekly, monthly</div>
+                        <div><strong>Rollback</strong>: Restore container to a previous state</div>
+                        <div><strong>Clone</strong>: Create new CT/VM from a snapshot (testing, migration)</div>
+                        <div><strong>Space-efficient</strong>: Only changed blocks are stored (copy-on-write)</div>
+                        <div><strong>No downtime</strong>: Snapshots are instant, no CT/VM stop required</div>
                     </div>
 
-                    <div style="margin-top:10px;padding:8px 12px;background:rgba(255,89,0,.04);border:1px solid rgba(255,89,0,.1);border-radius:6px;font-size:.65rem">
-                        <strong style="color:var(--accent)">Recommendation:</strong> Install <code style="padding:1px 4px;background:rgba(255,255,255,.04);border-radius:3px">zfs-auto-snapshot</code> in the Auto-Snapshots tab for automatic backups. Default retention: 4 frequent, 24 hourly, 31 daily, 8 weekly, 12 monthly = ~1 year history.
+                    <div class="tip">
+                        <strong>Recommendation:</strong> Install <code style="padding:1px 4px;background:var(--surface-2);border-radius:4px">zfs-auto-snapshot</code> in the Auto-Snapshots tab for automatic backups. Default retention: 4 frequent, 24 hourly, 31 daily, 8 weekly, 12 monthly = ~1 year history.
                     </div>
                     <?php endif; ?>
                 </div>
@@ -2040,15 +2167,15 @@ body::after {
             <!-- Sub: Snapshots -->
             <div id="zfsTabSnaps" style="display:none">
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
-                    <div style="font-size:.72rem;font-weight:600">Snapshots</div>
+                    <div style="font-size:.8rem;font-weight:600">Snapshots</div>
                     <div style="display:flex;gap:6px;align-items:center">
-                        <select id="zfsSnapSort" onchange="zfsRenderSnaps()" style="background:var(--surface-solid);border:1px solid var(--border-subtle);border-radius:4px;padding:3px 8px;font-size:.65rem;color:var(--text)">
+                        <select id="zfsSnapSort" onchange="zfsRenderSnaps()" style="background:var(--surface-solid);border:1px solid var(--border-subtle);border-radius:4px;padding:3px 8px;font-size:.8rem;color:var(--text)">
                             <option value="date-desc">Neueste zuerst</option>
                             <option value="date-asc">Älteste zuerst</option>
                             <option value="size-desc">Größte zuerst</option>
                             <option value="name-asc">Name A-Z</option>
                         </select>
-                        <select id="zfsSnapFilter" onchange="zfsRenderSnaps()" style="background:var(--surface-solid);border:1px solid var(--border-subtle);border-radius:4px;padding:3px 8px;font-size:.65rem;color:var(--text)">
+                        <select id="zfsSnapFilter" onchange="zfsRenderSnaps()" style="background:var(--surface-solid);border:1px solid var(--border-subtle);border-radius:4px;padding:3px 8px;font-size:.8rem;color:var(--text)">
                             <option value="">Alle Datasets</option>
                         </select>
                     </div>
@@ -2066,9 +2193,9 @@ body::after {
         <div class="tab-panel" id="panel-system">
             <div class="section-head">
                 <div class="section-title">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
                     <?= __('updates_title') ?>
-                    <span id="updCount" class="count" style="font-size:.58rem"> - </span>
+                    <span id="updCount" class="count" style="font-size:.8rem"> - </span>
                 </div>
                 <div style="display:flex;gap:6px">
                     <button class="btn btn-sm" onclick="aptRefresh()" id="btnAptRefresh"><?= __('updates_check') ?></button>
@@ -2083,9 +2210,9 @@ body::after {
                     </div>
                     <div style="flex:1">
                         <div style="font-weight:600;color:var(--red)"><?= $lang === 'en' ? 'Enterprise repository active without subscription' : 'Enterprise-Repository aktiv ohne Subscription' ?></div>
-                        <div style="font-size:.68rem;color:var(--text3);margin-top:2px"><?= $lang === 'en' ? 'Updates will fail. We can switch to the free community repository.' : 'Updates werden fehlschlagen. Wir können auf das kostenlose Community-Repository wechseln.' ?></div>
+                        <div style="font-size:.8rem;color:var(--text3);margin-top:2px"><?= $lang === 'en' ? 'Updates will fail. We can switch to the free community repository.' : 'Updates werden fehlschlagen. Wir können auf das kostenlose Community-Repository wechseln.' ?></div>
                     </div>
-                    <button class="btn btn-sm btn-accent" onclick="repoFix()" id="btnRepoFix"><?= $lang === 'en' ? 'Fix now' : 'Jetzt fixen' ?></button>
+                    <button class="btn btn-sm" onclick="repoFix()" id="btnRepoFix"><?= $lang === 'en' ? 'Switch to community repository' : 'Auf Community-Repository wechseln' ?></button>
                 </div>
             </div>
 
@@ -2096,8 +2223,8 @@ body::after {
                     </div>
                     <div>
                         <div style="font-weight:600;color:var(--yellow)"><?= $lang === 'en' ? 'Reboot required' : 'Neustart erforderlich' ?></div>
-                        <div style="font-size:.68rem;color:var(--text3);margin-top:2px"><?= $lang === 'en' ? 'A system update requires a server reboot to take effect.' : 'Ein System-Update erfordert einen Neustart des Servers.' ?></div>
-                        <div id="updRebootPkgs" style="display:none;font-size:.64rem;color:var(--text3);margin-top:4px;font-family:var(--mono)"></div>
+                        <div style="font-size:.8rem;color:var(--text3);margin-top:2px"><?= $lang === 'en' ? 'A system update requires a server reboot to take effect.' : 'Ein System-Update erfordert einen Neustart des Servers.' ?></div>
+                        <div id="updRebootPkgs" style="display:none;font-size:.8rem;color:var(--text3);margin-top:4px;font-family:var(--mono)"></div>
                     </div>
                 </div>
             </div>
@@ -2120,16 +2247,16 @@ body::after {
             <!-- Repositories -->
             <div class="updates-card" style="overflow:hidden;margin-bottom:12px">
                 <div class="updates-section-title">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-                    <span style="font-size:.78rem;font-weight:600"><?= __('updates_repositories') ?></span>
-                    <span id="repoSubBadge" style="display:none;font-size:.56rem;padding:2px 6px;border-radius:8px;margin-left:4px"></span>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                    <span><?= __('updates_repositories') ?></span>
+                    <span id="repoSubBadge" style="display:none;font-size:.8rem;padding:2px 6px;border-radius:8px;margin-left:4px"></span>
                     <button class="btn btn-sm btn-green" onclick="repoAddNoSub()" id="btnRepoAddNoSub" style="display:none;margin-left:auto"><?= $lang === 'en' ? '+ Add No-Subscription' : '+ No-Subscription hinzufügen' ?></button>
                 </div>
-                <div id="repoWarning" style="display:none;padding:10px 16px;background:rgba(255,193,7,.05);border-bottom:1px solid var(--border-subtle);font-size:.72rem;display:flex;align-items:center;gap:8px">
+                <div id="repoWarning" style="display:none;padding:10px 16px;background:rgba(227,182,79,.05);border-bottom:1px solid var(--border-subtle);font-size:.8rem;display:flex;align-items:center;gap:8px">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--yellow)" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                     <span id="repoWarningText"></span>
                 </div>
-                <div id="repoList" style="padding:0;font-size:.72rem">
+                <div id="repoList" style="padding:0;font-size:.8rem">
                     <div class="updates-loader" style="padding:12px 16px"><span class="spinner-small"></span> <?= __('loading') ?></div>
                 </div>
             </div>
@@ -2139,14 +2266,14 @@ body::after {
                 <!-- FloppyOps Lite -->
                 <div class="updates-card updates-grid-col">
                     <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                        <span style="font-size:.78rem;font-weight:600">FloppyOps Lite</span>
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                        <span>FloppyOps Lite</span>
                     </div>
-                    <div id="appUpdateInfo" style="font-size:.74rem">
+                    <div id="appUpdateInfo" style="font-size:.8rem">
                         <div class="updates-loader"><div class="spinner-small"></div> <?= __('updates_checking') ?></div>
                     </div>
                     <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border-subtle)">
-                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:.72rem">
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:.8rem">
                             <input type="checkbox" id="appAutoUpdateToggle" onchange="appAutoUpdateChanged()" style="width:14px;height:14px;accent-color:var(--accent);cursor:pointer">
                             <span style="color:var(--text2)"><?= __('updates_app_auto') ?></span>
                         </label>
@@ -2165,11 +2292,11 @@ body::after {
                 <!-- System Auto-Update -->
                 <div class="updates-card updates-grid-col">
                     <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"/></svg>
-                        <span style="font-size:.78rem;font-weight:600"><?= $lang === 'en' ? 'System Auto-Update' : 'System Auto-Update' ?></span>
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"/></svg>
+                        <span><?= $lang === 'en' ? 'System Auto-Update' : 'System Auto-Update' ?></span>
                         <span id="autoUpdateStatus" class="updates-inline-note"></span>
                     </div>
-                    <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:.76rem;padding:4px 0">
+                    <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:.8rem;padding:4px 0">
                         <input type="checkbox" id="autoUpdateToggle" onchange="autoUpdateChanged()" style="width:16px;height:16px;accent-color:var(--accent);cursor:pointer">
                         <span style="color:var(--text2)"><?= __('updates_system_auto') ?></span>
                     </label>
@@ -2182,85 +2309,83 @@ body::after {
                         <select id="autoUpdateHour" onchange="autoUpdateChanged()" class="updates-select">
                             <?php for ($h = 0; $h < 24; $h++): ?><option value="<?= $h ?>"<?= $h === 3 ? ' selected' : '' ?>><?= sprintf('%02d:00', $h) ?></option><?php endfor; ?>
                         </select>
-                        <span id="autoUpdateTz" style="font-size:.6rem;color:var(--text3)"></span>
+                        <span id="autoUpdateTz" style="font-size:.8rem;color:var(--text3)"></span>
                     </div>
                 </div>
-            </div>
             </div>
         </div><!-- /panel-system -->
 
         <!-- Help -->
         <div class="tab-panel" id="panel-help">
             <div style="max-width:800px;margin:0 auto">
-            <div style="text-align:center;margin-bottom:24px">
-                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.5" style="margin-bottom:8px"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                <div style="font-size:1.1rem;font-weight:700;color:var(--text)"><?= __('help_title') ?></div>
-                <div style="font-size:.75rem;color:var(--text3);margin-top:4px">FloppyOps Lite v<?= APP_VERSION ?></div>
+            <div class="page-head">
+                <h1 class="page-title"><?= __('help_title') ?></h1>
+                <div class="page-meta">FloppyOps Lite v<?= APP_VERSION ?></div>
             </div>
 
             <!-- Search -->
             <div style="margin-bottom:20px;position:relative">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" style="position:absolute;left:12px;top:50%;transform:translateY(-50%)"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                <input class="form-input" id="helpSearch" placeholder="<?= __('help_search') ?>" oninput="filterHelp(this.value)" style="padding-left:36px">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75" stroke-linecap="round" style="position:absolute;left:12px;top:50%;transform:translateY(-50%)" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+                <input class="form-input" id="helpSearch" type="search" aria-label="<?= __('help_search') ?>" placeholder="<?= __('help_search') ?>" oninput="filterHelp(this.value)" style="padding-left:36px;font-family:var(--sans)">
             </div>
             <div id="helpNoResults" style="display:none;text-align:center;color:var(--text3);padding:24px;font-size:.82rem"><?= __('help_no_results') ?></div>
 
             <div id="helpSections">
             <?php
             $helpSections = $lang === 'de' ? [
-                ['id' => 'h-dashboard', 'icon' => '📊', 'title' => 'Dashboard', 'content' => '
+                ['id' => 'h-dashboard', 'title' => 'Dashboard', 'content' => '
                     <p>Das Dashboard zeigt eine Echtzeit-Übersicht deines Servers:</p>
                     <ul>
-                        <li><strong>CPU-Auslastung</strong>  -  Aktuelle Prozessorlast in Prozent mit Live-Graph</li>
-                        <li><strong>RAM-Verbrauch</strong>  -  Genutzter/Gesamter Arbeitsspeicher</li>
-                        <li><strong>Disk-Auslastung</strong>  -  Speicherplatz pro Partition</li>
-                        <li><strong>Netzwerk-Traffic</strong>  -  Ein-/Ausgehender Traffic pro Sekunde</li>
-                        <li><strong>Uptime</strong>  -  Wie lange der Server laeuft</li>
-                        <li><strong>Load Average</strong>  -  Systemlast (1/5/15 Minuten)</li>
+                        <li><strong>CPU-Auslastung</strong>: Aktuelle Prozessorlast in Prozent mit Live-Graph</li>
+                        <li><strong>RAM-Verbrauch</strong>: Genutzter/Gesamter Arbeitsspeicher</li>
+                        <li><strong>Disk-Auslastung</strong>: Speicherplatz pro Partition</li>
+                        <li><strong>Netzwerk-Traffic</strong>: Ein-/Ausgehender Traffic pro Sekunde</li>
+                        <li><strong>Uptime</strong>: Wie lange der Server läuft</li>
+                        <li><strong>Load Average</strong>: Systemlast (1/5/15 Minuten)</li>
                     </ul>
                     <p>Die Statistiken werden automatisch alle paar Sekunden aktualisiert. Die Stat-Cards oben zeigen Zusammenfassungen für VMs/CTs, Fail2ban Jails, Nginx Sites und offene Ports.</p>
                 '],
-                ['id' => 'h-vms', 'icon' => '🖥️', 'title' => 'VMs & Container', 'content' => '
+                ['id' => 'h-vms', 'title' => 'VMs & Container', 'content' => '
                     <p>Verwaltung aller virtuellen Maschinen und LXC-Container auf diesem PVE-Host.</p>
                     <h4>Funktionen:</h4>
                     <ul>
-                        <li><strong>Clone</strong>  -  Erstellt eine Kopie einer bestehenden VM/CT mit anpassbarer Hardware (CPU, RAM, Disk, Netzwerk)</li>
-                        <li><strong>Hardware anpassen</strong>  -  CPU-Kerne, RAM und Swap direkt aendern (erfordert Neustart)</li>
-                        <li><strong>Start/Stop/Reboot</strong>  -  VMs und Container steuern</li>
-                        <li><strong>Netzwerk</strong>  -  Bridge, VLAN, IP-Konfiguration beim Klonen anpassen</li>
+                        <li><strong>Clone</strong>: Erstellt eine Kopie einer bestehenden VM/CT mit anpassbarer Hardware (CPU, RAM, Disk, Netzwerk)</li>
+                        <li><strong>Hardware anpassen</strong>: CPU-Kerne, RAM und Swap direkt ändern (erfordert Neustart)</li>
+                        <li><strong>Start/Stop/Reboot</strong>: VMs und Container steuern</li>
+                        <li><strong>Netzwerk</strong>: Bridge, VLAN, IP-Konfiguration beim Klonen anpassen</li>
                     </ul>
                     <h4>Hinweise:</h4>
                     <ul>
-                        <li>Hardware-Aenderungen an laufenden VMs erfordern einen Neustart</li>
-                        <li>Beim Klonen wird die naechste freie VMID automatisch vergeben</li>
-                        <li>Full Clone erstellt eine unabhaengige Kopie, Linked Clone teilt die Basis-Disk</li>
+                        <li>Hardware-Änderungen an laufenden VMs erfordern einen Neustart</li>
+                        <li>Beim Klonen wird die nächste freie VMID automatisch vergeben</li>
+                        <li>Full Clone erstellt eine unabhängige Kopie, Linked Clone teilt die Basis-Disk</li>
                     </ul>
                 '],
-                ['id' => 'h-firewall', 'icon' => '🛡️', 'title' => 'Firewall Templates', 'content' => '
-                    <p>Vordefinierte Regelsaetze für typische Server-Rollen, die per Klick auf VMs/CTs angewendet werden. 18 eingebaute Templates (Mailcow, Webserver, Database, Proxmox, Docker, DNS, WireGuard, Virtualmin Web, Virtualmin Web+Mail, Nginx Proxy, PostgreSQL, Redis, Elasticsearch, Minecraft, TeamSpeak, Nextcloud, Gitea/GitLab, Monitoring) + eigene Custom Templates.</p>
+                ['id' => 'h-firewall', 'title' => 'Firewall Templates', 'content' => '
+                    <p>Vordefinierte Regelsätze für typische Server-Rollen, die per Klick auf VMs/CTs angewendet werden. 18 eingebaute Templates (Mailcow, Webserver, Database, Proxmox, Docker, DNS, WireGuard, Virtualmin Web, Virtualmin Web+Mail, Nginx Proxy, PostgreSQL, Redis, Elasticsearch, Minecraft, TeamSpeak, Nextcloud, Gitea/GitLab, Monitoring) + eigene Custom Templates.</p>
                     <h4>Zwei Firewall-Ebenen:</h4>
                     <ul>
-                        <li><strong>PVE Host-Firewall</strong> (Security Check)  -  Schuetzt den Proxmox-Host selbst. Regelt welche Ports von aussen erreichbar sind (SSH, WebUI, etc.).</li>
-                        <li><strong>VM/CT Firewall</strong> (Templates)  -  Schuetzt einzelne VMs und Container. Jede Maschine bekommt eigene Regeln passend zu ihrer Rolle.</li>
+                        <li><strong>PVE Host-Firewall</strong> (Security Check): schützt den Proxmox-Host selbst. Regelt welche Ports von außen erreichbar sind (SSH, WebUI, etc.).</li>
+                        <li><strong>VM/CT Firewall</strong> (Templates): schützt einzelne VMs und Container. Jede Maschine bekommt eigene Regeln passend zu ihrer Rolle.</li>
                     </ul>
                     <h4>Wann welche Firewall?</h4>
                     <ul>
-                        <li><strong>CTs mit öffentlicher IP</strong> (gelber Punkt in der IP-Spalte)  -  Erhalten direkten Traffic aus dem Internet. Die CT-Firewall filtert eingehende Verbindungen direkt am Container.</li>
-                        <li><strong>CTs mit interner IP</strong> (grauer Punkt)  -  Sind typischerweise hinter Nginx. Die CT-Firewall schuetzt gegen laterale Angriffe (CT-zu-CT Bewegung im internen Netz).</li>
-                        <li><strong>Nginx-proxied CTs</strong>  -  Brauchen keine zusaetzlichen PVE-Host-Regeln für Port 80/443, da diese bereits auf dem Host offen sind. Die CT-Firewall sollte trotzdem die erlaubten Ports auf das Minimum beschraenken.</li>
+                        <li><strong>CTs mit öffentlicher IP</strong> (gelber Punkt in der IP-Spalte): erhalten direkten Traffic aus dem Internet. Die CT-Firewall filtert eingehende Verbindungen direkt am Container.</li>
+                        <li><strong>CTs mit interner IP</strong> (grauer Punkt): sind typischerweise hinter Nginx. Die CT-Firewall schützt gegen laterale Angriffe (CT-zu-CT Bewegung im internen Netz).</li>
+                        <li><strong>Nginx-proxied CTs</strong>: Brauchen keine zusätzlichen PVE-Host-Regeln für Port 80/443, da diese bereits auf dem Host offen sind. Die CT-Firewall sollte trotzdem die erlaubten Ports auf das Minimum beschränken.</li>
                     </ul>
                     <h4>Templates anwenden:</h4>
                     <ol>
                         <li>Template-Card anklicken (z.B. "Mailserver", "Webserver")</li>
-                        <li>Im Modal: Regeln pruefen  -  <strong>Ports und Sources sind editierbar!</strong></li>
-                        <li>Einzelne Regeln per Checkbox an-/abwaehlen</li>
-                        <li>Ziel-VM/CT aus dem Dropdown waehlen</li>
-                        <li>"Anwenden" klicken  -  Firewall wird aktiviert, Policy auf DROP gesetzt</li>
+                        <li>Im Modal die Regeln prüfen. Ports und Quellen lassen sich dort ändern.</li>
+                        <li>Einzelne Regeln per Checkbox an-/abwählen</li>
+                        <li>Ziel-VM/CT aus dem Dropdown wählen</li>
+                        <li>"Anwenden" klicken: die Firewall wird aktiviert und die Policy auf DROP gesetzt</li>
                     </ol>
                     <h4>Duplikat-Schutz:</h4>
-                    <p>Bereits vorhandene Regeln werden automatisch erkannt und nicht doppelt angelegt. Wenn ein Template erneut auf eine VM/CT angewendet wird, werden nur fehlende Regeln ergaenzt.</p>
+                    <p>Bereits vorhandene Regeln werden automatisch erkannt und nicht doppelt angelegt. Wenn ein Template erneut auf eine VM/CT angewendet wird, werden nur fehlende Regeln ergänzt.</p>
                     <h4>Custom Templates:</h4>
-                    <p>Über "Eigenes Template" koennen eigene Regelsaetze erstellt, gespeichert und wiederverwendet werden.</p>
+                    <p>Über "Eigenes Template" können eigene Regelsätze erstellt, gespeichert und wiederverwendet werden.</p>
                     <h4>VM/CT Firewall-Tabelle:</h4>
                     <p>Zeigt den Firewall-Status aller VMs/CTs: Aktiv/Inaktiv, Policy, Anzahl Regeln, zugewiesenes Template. Per "ON/OFF" Button kann die Firewall pro Maschine ein-/ausgeschaltet werden.</p>
                     <h4>IP-Spalte:</h4>
@@ -2268,66 +2393,66 @@ body::after {
                     <h4>Wichtig:</h4>
                     <ul>
                         <li>Policy DROP bedeutet: Alles ist blockiert, nur explizit erlaubte Ports sind erreichbar</li>
-                        <li>SSH (Port 22) ist in allen Templates enthalten  -  Zugriff bleibt gewaehrleistet</li>
+                        <li>SSH (Port 22) ist in allen Templates enthalten, der Zugang bleibt also erhalten</li>
                         <li>Templates gelten nur für VMs/CTs, nicht für den PVE-Host selbst (dafür: Security Check)</li>
                     </ul>
                 '],
-                ['id' => 'h-security', 'icon' => '⚠️', 'title' => 'Security Check', 'content' => '
+                ['id' => 'h-security', 'title' => 'Security Check', 'content' => '
                     <p>Scannt offene Ports auf dem Host und zeigt Sicherheitsrisiken.</p>
                     <h4>Port-Scan:</h4>
                     <ul>
                         <li>Zeigt alle offenen TCP-Ports mit Prozess, Adresse und Risikobewertung</li>
-                        <li>Riskante Ports (Redis, MongoDB, MySQL von aussen) werden rot markiert</li>
+                        <li>Riskante Ports (Redis, MongoDB, MySQL von außen) werden rot markiert</li>
                         <li>Per "Blockieren" Button kann ein Port sofort per Firewall-Regel gesperrt werden</li>
                     </ul>
                     <h4>PVE Host-Firewall:</h4>
                     <ul>
-                        <li><strong>Datacenter-Level</strong>  -  Hauptschalter für die PVE Firewall (muss aktiv sein)</li>
-                        <li><strong>Node-Level</strong>  -  Firewall auf diesem spezifischen Host</li>
+                        <li><strong>Datacenter-Level</strong>: Hauptschalter für die PVE Firewall (muss aktiv sein)</li>
+                        <li><strong>Node-Level</strong>: Firewall auf diesem spezifischen Host</li>
                         <li>Beim Aktivieren werden automatisch SSH (22) und PVE WebUI (8006) erlaubt</li>
                     </ul>
                     <h4>Firewall-Regeln:</h4>
-                    <p>Node- und Cluster-Regeln werden gemeinsam angezeigt. Neue Regeln koennen mit Action (ACCEPT/DROP/REJECT), Richtung, Port, Source und Kommentar erstellt werden.</p>
+                    <p>Node- und Cluster-Regeln werden gemeinsam angezeigt. Neue Regeln können mit Action (ACCEPT/DROP/REJECT), Richtung, Port, Source und Kommentar erstellt werden.</p>
                     <h4>Standard-Regeln:</h4>
                     <p>Ein vordefinierter Satz empfohlener Regeln: SSH, PVE WebUI und SPICE erlauben, riskante Dienste blockieren.</p>
                 '],
-                ['id' => 'h-fail2ban', 'icon' => '🔒', 'title' => 'Fail2ban', 'content' => '
-                    <p>Überwacht und verwaltet Fail2ban Jails  -  automatischer Schutz gegen Brute-Force-Angriffe.</p>
+                ['id' => 'h-fail2ban', 'title' => 'Fail2ban', 'content' => '
+                    <p>Überwacht und verwaltet Fail2ban-Jails, die automatisch vor Brute-Force-Angriffen schützen.</p>
                     <h4>Jail-Übersicht:</h4>
                     <ul>
                         <li>Zeigt alle aktiven Jails mit Anzahl gebannter IPs und fehlgeschlagener Versuche</li>
-                        <li>Gebannte IPs werden aufgelistet und koennen per Klick entbannt werden</li>
+                        <li>Gebannte IPs werden aufgelistet und können per Klick entbannt werden</li>
                     </ul>
                     <h4>Config-Editor:</h4>
-                    <p>Die jail.local und Filter-Konfigurationen koennen direkt im Browser bearbeitet werden. Nach dem Speichern wird Fail2ban automatisch neu gestartet.</p>
+                    <p>Die jail.local und Filter-Konfigurationen können direkt im Browser bearbeitet werden. Nach dem Speichern wird Fail2ban automatisch neu gestartet.</p>
                     <h4>Ban-Log:</h4>
-                    <p>Zeigt die letzten Eintraege aus dem Fail2ban-Log mit Zeitstempel, Jail und IP-Adresse.</p>
+                    <p>Zeigt die letzten Einträge aus dem Fail2ban-Log mit Zeitstempel, Jail und IP-Adresse.</p>
                 '],
-                ['id' => 'h-nginx', 'icon' => '🌐', 'title' => 'Nginx Reverse Proxy', 'content' => '
+                ['id' => 'h-nginx', 'title' => 'Nginx Reverse Proxy', 'content' => '
                     <p>Verwaltet Nginx als Reverse Proxy für interne Container und VMs.</p>
                     <h4>Neue Site anlegen:</h4>
                     <ol>
                         <li>Domain eingeben (z.B. app.example.com)</li>
                         <li>Ziel-Adresse angeben (z.B. http://10.10.10.100:80)</li>
-                        <li>"Erstellen"  -  Nginx-Config wird automatisch generiert</li>
+                        <li>"Erstellen" klicken: die Nginx-Config wird automatisch erzeugt</li>
                         <li>SSL per Let\'s Encrypt wird automatisch eingerichtet (Certbot)</li>
                     </ol>
                     <h4>SSL Health Check:</h4>
-                    <p>Der SSL Health Check prueft alle konfigurierten Nginx-Sites automatisch auf haeufige Probleme:</p>
+                    <p>Der SSL Health Check prüft alle konfigurierten Nginx-Sites automatisch auf häufige Probleme:</p>
                     <ul>
-                        <li><strong>DNS A-Record</strong>  -  Prüft ob ein IPv4-DNS-Eintrag auf die IP dieses Servers zeigt. Ohne korrekten A-Record kann kein SSL-Zertifikat ausgestellt werden.</li>
-                        <li><strong>DNS AAAA-Record</strong>  -  Prüft ob ein IPv6-DNS-Eintrag existiert und auf diesen Server zeigt. Optional, aber wichtig für IPv6-Erreichbarkeit.</li>
-                        <li><strong>SSL-Zertifikat</strong>  -  Ist ein gueltiges Zertifikat vorhanden? Wann laeuft es ab? Abgelaufene oder fehlende Zertifikate werden rot markiert.</li>
-                        <li><strong>Cert-Match</strong>  -  Stimmt das ausgelieferte Zertifikat mit der Domain überein? Ein Mismatch tritt auf wenn z.B. ein anderes Zertifikat geladen wird.</li>
-                        <li><strong>IPv4/IPv6 Konsistenz</strong>  -  Werden über IPv4 und IPv6 die gleichen Zertifikate ausgeliefert? Unterschiedliche Zertifikate deuten auf eine Fehlkonfiguration hin.</li>
+                        <li><strong>DNS A-Record</strong>: Prüft ob ein IPv4-DNS-Eintrag auf die IP dieses Servers zeigt. Ohne korrekten A-Record kann kein SSL-Zertifikat ausgestellt werden.</li>
+                        <li><strong>DNS AAAA-Record</strong>: Prüft ob ein IPv6-DNS-Eintrag existiert und auf diesen Server zeigt. Optional, aber wichtig für IPv6-Erreichbarkeit.</li>
+                        <li><strong>SSL-Zertifikat</strong>: Ist ein gültiges Zertifikat vorhanden? Wann läuft es ab? Abgelaufene oder fehlende Zertifikate werden rot markiert.</li>
+                        <li><strong>Cert-Match</strong>: Stimmt das ausgelieferte Zertifikat mit der Domain überein? Ein Mismatch tritt auf wenn z.B. ein anderes Zertifikat geladen wird.</li>
+                        <li><strong>IPv4/IPv6 Konsistenz</strong>: Werden über IPv4 und IPv6 die gleichen Zertifikate ausgeliefert? Unterschiedliche Zertifikate deuten auf eine Fehlkonfiguration hin.</li>
                     </ul>
                     <h4>ipv6only=on Problem:</h4>
-                    <p>Wenn mehrere Nginx-Sites auf Port 443 lauschen, kann es zu einem Konflikt kommen: Nur ein <code>server</code>-Block darf <code>ipv6only=on</code> in der <code>listen [::]:443</code> Direktive haben. Fehlt diese Einstellung oder ist sie bei mehreren Sites gesetzt, liefert Nginx über IPv6 moeglicherweise das falsche Zertifikat aus. Der SSL Health Check erkennt dieses Problem und bietet einen <strong>1-Klick Fix</strong> an, der die Nginx-Konfiguration automatisch korrigiert.</p>
+                    <p>Wenn mehrere Nginx-Sites auf Port 443 lauschen, kann es zu einem Konflikt kommen: Nur ein <code>server</code>-Block darf <code>ipv6only=on</code> in der <code>listen [::]:443</code> Direktive haben. Fehlt diese Einstellung oder ist sie bei mehreren Sites gesetzt, liefert Nginx über IPv6 möglicherweise das falsche Zertifikat aus. Der SSL Health Check erkennt dieses Problem und bietet einen <strong>1-Klick Fix</strong> an, der die Nginx-Konfiguration automatisch korrigiert.</p>
                     <h4>System-Checks:</h4>
                     <p>Prüft Voraussetzungen: IP-Forwarding, NAT/Masquerading, interne Bridge, Nginx-Status, Certbot.</p>
                     <h4>Cloudflare Proxy Support:</h4>
-                    <p>Wenn du Cloudflare als DNS-Proxy (orange Wolke) nutzt, sieht Nginx nur Cloudflare\'s IP statt der echten Client-IP. Das fuehrt zu Problemen mit IP-Whitelists und Logs.</p>
-                    <p><strong>Loesung:</strong> Bei der Installation fragt das Setup-Script ob du Cloudflare nutzt. Wenn ja, wird automatisch eine Config erstellt (<code>/etc/nginx/conf.d/cloudflare-realip.conf</code>) die Nginx anweist, die echte IP aus dem <code>CF-Connecting-IP</code> Header zu lesen.</p>
+                    <p>Wenn du Cloudflare als DNS-Proxy (orange Wolke) nutzt, sieht Nginx nur Cloudflare\'s IP statt der echten Client-IP. Das führt zu Problemen mit IP-Whitelists und Logs.</p>
+                    <p><strong>Lösung:</strong> Bei der Installation fragt das Setup-Script ob du Cloudflare nutzt. Wenn ja, wird automatisch eine Config erstellt (<code>/etc/nginx/conf.d/cloudflare-realip.conf</code>) die Nginx anweist, die echte IP aus dem <code>CF-Connecting-IP</code> Header zu lesen.</p>
                     <h4>Was das bedeutet:</h4>
                     <ul>
                         <li><strong>IP-Whitelists</strong> in Nginx funktionieren korrekt (deine echte IP wird erkannt)</li>
@@ -2336,46 +2461,46 @@ body::after {
                     </ul>
                     <h4>Welche Domains proxied (orange)?</h4>
                     <ul>
-                        <li><strong>Ja:</strong> Webseiten (HTTP/HTTPS)  -  DDoS-Schutz, IP versteckt</li>
-                        <li><strong>Nein:</strong> Mail (SMTP/IMAP), WireGuard (UDP), PVE WebUI (Port 8006)  -  diese Protokolle laufen nicht über CF Proxy</li>
+                        <li><strong>Ja:</strong> Webseiten (HTTP/HTTPS), mit DDoS-Schutz und versteckter IP</li>
+                        <li><strong>Nein:</strong> Mail (SMTP/IMAP), WireGuard (UDP), PVE WebUI (Port 8006). Diese Protokolle laufen nicht über den CF-Proxy</li>
                     </ul>
-                    <p><strong>Tipp:</strong> Die Cloudflare IP-Ranges aendern sich selten, sollten aber ~1x jaehrlich aktualisiert werden. Aktuelle Listen: <code>cloudflare.com/ips-v4</code> und <code>cloudflare.com/ips-v6</code></p>
+                    <p><strong>Tipp:</strong> Die Cloudflare IP-Ranges ändern sich selten, sollten aber ~1x jährlich aktualisiert werden. Aktuelle Listen: <code>cloudflare.com/ips-v4</code> und <code>cloudflare.com/ips-v6</code></p>
                 '],
-                ['id' => 'h-zfs', 'icon' => '💾', 'title' => 'ZFS Storage', 'content' => '
+                ['id' => 'h-zfs', 'title' => 'ZFS Storage', 'content' => '
                     <p>Verwaltung von ZFS-Pools, Datasets und Snapshots.</p>
                     <h4>Pools & Datasets:</h4>
                     <ul>
-                        <li>Zeigt alle ZFS-Pools mit Groesse, Belegung und Health-Status</li>
+                        <li>Zeigt alle ZFS-Pools mit Größe, Belegung und Health-Status</li>
                         <li>Datasets mit Quota, Kompression und Mountpoint</li>
                     </ul>
                     <h4>Snapshots:</h4>
                     <ul>
-                        <li><strong>Erstellen</strong>  -  Manueller Snapshot eines Datasets</li>
-                        <li><strong>Rollback</strong>  -  Dataset auf einen früheren Snapshot zurücksetzen</li>
-                        <li><strong>Clone</strong>  -  Neues Dataset aus einem Snapshot erstellen</li>
-                        <li><strong>Loeschen</strong>  -  Alte Snapshots entfernen</li>
+                        <li><strong>Erstellen</strong>: Manueller Snapshot eines Datasets</li>
+                        <li><strong>Rollback</strong>: Dataset auf einen früheren Snapshot zurücksetzen</li>
+                        <li><strong>Clone</strong>: Neues Dataset aus einem Snapshot erstellen</li>
+                        <li><strong>Löschen</strong>: Alte Snapshots entfernen</li>
                     </ul>
                     <h4>Auto-Snapshots:</h4>
                     <p>Automatische Snapshots mit konfigurierbarer Retention (stündlich, täglich, wöchentlich). Wird über Cron-Jobs gesteuert.</p>
                     <h4>Hinweise:</h4>
                     <ul>
-                        <li>Rollback loescht alle neueren Snapshots!</li>
-                        <li>ZFS Kompression (lz4) spart Speicherplatz ohne Performance-Einbussen</li>
+                        <li>Achtung: Ein Rollback löscht alle neueren Snapshots.</li>
+                        <li>ZFS Kompression (lz4) spart Speicherplatz ohne Performance-Einbußen</li>
                     </ul>
                 '],
-                ['id' => 'h-wireguard', 'icon' => '🔐', 'title' => 'WireGuard VPN', 'content' => '
+                ['id' => 'h-wireguard', 'title' => 'WireGuard VPN', 'content' => '
                     <p>Einrichtung und Verwaltung von WireGuard VPN-Tunneln.</p>
                     <h4>Tunnel-Wizard:</h4>
                     <ol>
-                        <li>Interface-Name und Port waehlen</li>
+                        <li>Interface-Name und Port wählen</li>
                         <li>Subnetz konfigurieren (z.B. 10.10.20.0/24)</li>
                         <li>Peer hinzufügen (Remote-Seite)</li>
-                        <li>Config wird automatisch generiert  -  Remote-Config zum Kopieren</li>
+                        <li>Die Config wird automatisch erzeugt, die Remote-Config steht zum Kopieren bereit</li>
                     </ol>
                     <h4>Live-Traffic:</h4>
                     <p>Echtzeit-Graph zeigt ein-/ausgehenden Traffic pro Tunnel mit RX/TX Werten.</p>
                     <h4>Config-Editor:</h4>
-                    <p>WireGuard-Konfigurationen koennen direkt bearbeitet werden. Firewall-Regeln für den WireGuard-Port werden automatisch vorgeschlagen.</p>
+                    <p>WireGuard-Konfigurationen können direkt bearbeitet werden. Firewall-Regeln für den WireGuard-Port werden automatisch vorgeschlagen.</p>
                     <h4>Typische Einsatzszenarien:</h4>
                     <ul>
                         <li>Sichere Verbindung zwischen Büro/Homeoffice und Dedicated Server</li>
@@ -2384,13 +2509,13 @@ body::after {
                         <li>Backup-Traffic (PBS, ZFS Replikation) verschlüsseln</li>
                     </ul>
                 '],
-                ['id' => 'h-updates', 'icon' => '🔄', 'title' => 'System-Updates', 'content' => '
+                ['id' => 'h-updates', 'title' => 'System-Updates', 'content' => '
                     <p>Verwaltung von Paket-Updates und der FloppyOps Lite App selbst.</p>
                     <h4>System-Updates:</h4>
                     <ul>
                         <li>Zeigt verfügbare Paket-Updates mit Version und Repository</li>
-                        <li>"Alle installieren" fuehrt apt update + upgrade durch</li>
-                        <li>Einzelne Pakete koennen ausgewaehlt werden</li>
+                        <li>"Alle installieren" führt apt update + upgrade durch</li>
+                        <li>Einzelne Pakete können ausgewählt werden</li>
                     </ul>
                     <h4>Repositories:</h4>
                     <p>Zeigt konfigurierte APT-Repositories (PVE Enterprise, No-Subscription, Ceph etc.).</p>
@@ -2399,16 +2524,16 @@ body::after {
                     <h4>Auto-Update:</h4>
                     <p>Optionales automatisches Update zu einem konfigurierbaren Zeitpunkt (Tag + Uhrzeit).</p>
                 '],
-                ['id' => 'h-navigation', 'icon' => '📑', 'title' => 'Navigation & Aufbau', 'content' => '
-                    <p>Die Navigation ist in 6 Gruppen-Tabs organisiert, um zusammengehoerige Funktionen übersichtlich zu buendeln:</p>
+                ['id' => 'h-navigation', 'title' => 'Navigation & Aufbau', 'content' => '
+                    <p>Die Navigation ist in 6 Gruppen-Tabs organisiert, um zusammengehörige Funktionen übersichtlich zu bündeln:</p>
                     <h4>Tab-Gruppen:</h4>
                     <ul>
-                        <li><strong>Dashboard</strong>  -  Server-Übersicht mit Live-Charts und Stat-Cards</li>
-                        <li><strong>VMs/CTs</strong>  -  Alle virtuellen Maschinen und Container mit IP-Anzeige und Template-Zuweisung</li>
-                        <li><strong>Security</strong>  -  Enthaelt: Firewall Templates, Security Check (Port-Scanner + PVE Host-Firewall) und Fail2ban</li>
-                        <li><strong>Network</strong>  -  Enthaelt: Nginx Reverse Proxy (mit SSL Health Check) und WireGuard VPN</li>
-                        <li><strong>System</strong>  -  Enthaelt: ZFS Storage und System-Updates/Repositories</li>
-                        <li><strong>Help</strong>  -  Diese Hilfe-Seite mit Suchfunktion</li>
+                        <li><strong>Dashboard</strong>: Server-Übersicht mit Live-Charts und Stat-Cards</li>
+                        <li><strong>VMs/CTs</strong>: Alle virtuellen Maschinen und Container mit IP-Anzeige und Template-Zuweisung</li>
+                        <li><strong>Security</strong>: Enthält: Firewall Templates, Security Check (Port-Scanner + PVE Host-Firewall) und Fail2ban</li>
+                        <li><strong>Network</strong>: Enthält: Nginx Reverse Proxy (mit SSL Health Check) und WireGuard VPN</li>
+                        <li><strong>System</strong>: Enthält: ZFS Storage und System-Updates/Repositories</li>
+                        <li><strong>Help</strong>: Diese Hilfe-Seite mit Suchfunktion</li>
                     </ul>
                     <h4>Allgemein:</h4>
                     <ul>
@@ -2419,26 +2544,26 @@ body::after {
                     </ul>
                 '],
             ] : [
-                ['id' => 'h-dashboard', 'icon' => '📊', 'title' => 'Dashboard', 'content' => '
+                ['id' => 'h-dashboard', 'title' => 'Dashboard', 'content' => '
                     <p>The dashboard shows a real-time overview of your server:</p>
                     <ul>
-                        <li><strong>CPU Usage</strong>  -  Current processor load in percent with live graph</li>
-                        <li><strong>RAM Usage</strong>  -  Used/Total memory</li>
-                        <li><strong>Disk Usage</strong>  -  Storage per partition</li>
-                        <li><strong>Network Traffic</strong>  -  In/outbound traffic per second</li>
-                        <li><strong>Uptime</strong>  -  How long the server has been running</li>
-                        <li><strong>Load Average</strong>  -  System load (1/5/15 minutes)</li>
+                        <li><strong>CPU Usage</strong>: Current processor load in percent with live graph</li>
+                        <li><strong>RAM Usage</strong>: Used/Total memory</li>
+                        <li><strong>Disk Usage</strong>: Storage per partition</li>
+                        <li><strong>Network Traffic</strong>: In/outbound traffic per second</li>
+                        <li><strong>Uptime</strong>: How long the server has been running</li>
+                        <li><strong>Load Average</strong>: System load (1/5/15 minutes)</li>
                     </ul>
                     <p>Statistics refresh automatically every few seconds. The stat cards at the top show summaries for VMs/CTs, Fail2ban jails, Nginx sites and open ports.</p>
                 '],
-                ['id' => 'h-vms', 'icon' => '🖥️', 'title' => 'VMs & Containers', 'content' => '
+                ['id' => 'h-vms', 'title' => 'VMs & Containers', 'content' => '
                     <p>Management of all virtual machines and LXC containers on this PVE host.</p>
                     <h4>Features:</h4>
                     <ul>
-                        <li><strong>Clone</strong>  -  Create a copy of an existing VM/CT with customizable hardware (CPU, RAM, Disk, Network)</li>
-                        <li><strong>Hardware Adjust</strong>  -  Change CPU cores, RAM and swap directly (requires restart)</li>
-                        <li><strong>Start/Stop/Reboot</strong>  -  Control VMs and containers</li>
-                        <li><strong>Network</strong>  -  Configure bridge, VLAN, IP when cloning</li>
+                        <li><strong>Clone</strong>: Create a copy of an existing VM/CT with customizable hardware (CPU, RAM, Disk, Network)</li>
+                        <li><strong>Hardware Adjust</strong>: Change CPU cores, RAM and swap directly (requires restart)</li>
+                        <li><strong>Start/Stop/Reboot</strong>: Control VMs and containers</li>
+                        <li><strong>Network</strong>: Configure bridge, VLAN, IP when cloning</li>
                     </ul>
                     <h4>Notes:</h4>
                     <ul>
@@ -2447,26 +2572,26 @@ body::after {
                         <li>Full Clone creates an independent copy, Linked Clone shares the base disk</li>
                     </ul>
                 '],
-                ['id' => 'h-firewall', 'icon' => '🛡️', 'title' => 'Firewall Templates', 'content' => '
+                ['id' => 'h-firewall', 'title' => 'Firewall Templates', 'content' => '
                     <p>Predefined rule sets for common server roles that can be applied to VMs/CTs with one click. 18 built-in templates (Mailcow, Webserver, Database, Proxmox, Docker, DNS, WireGuard, Virtualmin Web, Virtualmin Web+Mail, Nginx Proxy, PostgreSQL, Redis, Elasticsearch, Minecraft, TeamSpeak, Nextcloud, Gitea/GitLab, Monitoring) plus custom templates.</p>
                     <h4>Two Firewall Levels:</h4>
                     <ul>
-                        <li><strong>PVE Host Firewall</strong> (Security Check)  -  Protects the Proxmox host itself. Controls which ports are reachable from the internet (SSH, WebUI, etc.).</li>
-                        <li><strong>VM/CT Firewall</strong> (Templates)  -  Protects individual VMs and containers. Each machine gets its own rules matching its role.</li>
+                        <li><strong>PVE Host Firewall</strong> (Security Check): protects the Proxmox host itself. Controls which ports are reachable from the internet (SSH, WebUI, etc.).</li>
+                        <li><strong>VM/CT Firewall</strong> (Templates): protects individual VMs and containers. Each machine gets its own rules matching its role.</li>
                     </ul>
                     <h4>When to Use Which Firewall?</h4>
                     <ul>
-                        <li><strong>CTs with public IP</strong> (yellow dot in the IP column)  -  Receive direct traffic from the internet. The CT firewall filters incoming connections directly at the container.</li>
-                        <li><strong>CTs with internal IP</strong> (gray dot)  -  Typically sit behind Nginx. The CT firewall protects against lateral movement (CT-to-CT traffic within the internal network).</li>
-                        <li><strong>Nginx-proxied CTs</strong>  -  Do not need additional PVE host rules for ports 80/443, as those are already open on the host. However, the CT firewall should still restrict allowed ports to a minimum.</li>
+                        <li><strong>CTs with public IP</strong> (yellow dot in the IP column): receive direct traffic from the internet. The CT firewall filters incoming connections directly at the container.</li>
+                        <li><strong>CTs with internal IP</strong> (gray dot): typically sit behind Nginx. The CT firewall protects against lateral movement (CT-to-CT traffic within the internal network).</li>
+                        <li><strong>Nginx-proxied CTs</strong>: Do not need additional PVE host rules for ports 80/443, as those are already open on the host. However, the CT firewall should still restrict allowed ports to a minimum.</li>
                     </ul>
                     <h4>Applying Templates:</h4>
                     <ol>
                         <li>Click a template card (e.g. "Mailserver", "Webserver")</li>
-                        <li>In the modal: Review rules  -  <strong>ports and sources are editable!</strong></li>
+                        <li>Review the rules in the modal. Ports and sources can be edited there.</li>
                         <li>Enable/disable individual rules via checkboxes</li>
                         <li>Select target VM/CT from dropdown</li>
-                        <li>Click "Apply"  -  Firewall is enabled, policy set to DROP</li>
+                        <li>Click "Apply": the firewall is enabled and the policy set to DROP</li>
                     </ol>
                     <h4>Duplicate Protection:</h4>
                     <p>Existing rules are automatically detected and not created twice. When re-applying a template to a VM/CT, only missing rules are added.</p>
@@ -2479,11 +2604,11 @@ body::after {
                     <h4>Important:</h4>
                     <ul>
                         <li>Policy DROP means: Everything is blocked, only explicitly allowed ports are reachable</li>
-                        <li>SSH (port 22) is included in all templates  -  access is always maintained</li>
+                        <li>SSH (port 22) is included in all templates, so access is kept</li>
                         <li>Templates only apply to VMs/CTs, not the PVE host itself (for that: Security Check)</li>
                     </ul>
                 '],
-                ['id' => 'h-security', 'icon' => '⚠️', 'title' => 'Security Check', 'content' => '
+                ['id' => 'h-security', 'title' => 'Security Check', 'content' => '
                     <p>Scans open ports on the host and highlights security risks.</p>
                     <h4>Port Scan:</h4>
                     <ul>
@@ -2493,8 +2618,8 @@ body::after {
                     </ul>
                     <h4>PVE Host Firewall:</h4>
                     <ul>
-                        <li><strong>Datacenter Level</strong>  -  Main switch for the PVE Firewall (must be active)</li>
-                        <li><strong>Node Level</strong>  -  Firewall on this specific host</li>
+                        <li><strong>Datacenter Level</strong>: Main switch for the PVE Firewall (must be active)</li>
+                        <li><strong>Node Level</strong>: Firewall on this specific host</li>
                         <li>When enabling, SSH (22) and PVE WebUI (8006) are automatically allowed</li>
                     </ul>
                     <h4>Firewall Rules:</h4>
@@ -2502,8 +2627,8 @@ body::after {
                     <h4>Default Rules:</h4>
                     <p>A predefined set of recommended rules: Allow SSH, PVE WebUI and SPICE, block risky services.</p>
                 '],
-                ['id' => 'h-fail2ban', 'icon' => '🔒', 'title' => 'Fail2ban', 'content' => '
-                    <p>Monitors and manages Fail2ban jails  -  automatic protection against brute-force attacks.</p>
+                ['id' => 'h-fail2ban', 'title' => 'Fail2ban', 'content' => '
+                    <p>Monitors and manages Fail2ban jails, which block brute-force attacks automatically.</p>
                     <h4>Jail Overview:</h4>
                     <ul>
                         <li>Shows all active jails with banned IP count and failed attempts</li>
@@ -2514,23 +2639,23 @@ body::after {
                     <h4>Ban Log:</h4>
                     <p>Shows recent entries from the Fail2ban log with timestamp, jail and IP address.</p>
                 '],
-                ['id' => 'h-nginx', 'icon' => '🌐', 'title' => 'Nginx Reverse Proxy', 'content' => '
+                ['id' => 'h-nginx', 'title' => 'Nginx Reverse Proxy', 'content' => '
                     <p>Manages Nginx as a reverse proxy for internal containers and VMs.</p>
                     <h4>Create New Site:</h4>
                     <ol>
                         <li>Enter domain (e.g. app.example.com)</li>
                         <li>Set target address (e.g. http://10.10.10.100:80)</li>
-                        <li>"Create"  -  Nginx config is automatically generated</li>
+                        <li>Click "Create": the Nginx config is generated automatically</li>
                         <li>SSL via Let\'s Encrypt is set up automatically (Certbot)</li>
                     </ol>
                     <h4>SSL Health Check:</h4>
                     <p>The SSL Health Check automatically inspects all configured Nginx sites for common issues:</p>
                     <ul>
-                        <li><strong>DNS A Record</strong>  -  Checks if an IPv4 DNS entry points to this server\'s IP. Without a correct A record, no SSL certificate can be issued.</li>
-                        <li><strong>DNS AAAA Record</strong>  -  Checks if an IPv6 DNS entry exists and points to this server. Optional but important for IPv6 reachability.</li>
-                        <li><strong>SSL Certificate</strong>  -  Is a valid certificate present? When does it expire? Expired or missing certificates are highlighted in red.</li>
-                        <li><strong>Cert Match</strong>  -  Does the served certificate match the domain? A mismatch occurs when e.g. a different certificate is loaded.</li>
-                        <li><strong>IPv4/IPv6 Consistency</strong>  -  Are the same certificates served over IPv4 and IPv6? Different certificates indicate a misconfiguration.</li>
+                        <li><strong>DNS A Record</strong>: Checks if an IPv4 DNS entry points to this server\'s IP. Without a correct A record, no SSL certificate can be issued.</li>
+                        <li><strong>DNS AAAA Record</strong>: Checks if an IPv6 DNS entry exists and points to this server. Optional but important for IPv6 reachability.</li>
+                        <li><strong>SSL Certificate</strong>: Is a valid certificate present? When does it expire? Expired or missing certificates are highlighted in red.</li>
+                        <li><strong>Cert Match</strong>: Does the served certificate match the domain? A mismatch occurs when e.g. a different certificate is loaded.</li>
+                        <li><strong>IPv4/IPv6 Consistency</strong>: Are the same certificates served over IPv4 and IPv6? Different certificates indicate a misconfiguration.</li>
                     </ul>
                     <h4>ipv6only=on Issue:</h4>
                     <p>When multiple Nginx sites listen on port 443, a conflict can occur: only one <code>server</code> block may have <code>ipv6only=on</code> in its <code>listen [::]:443</code> directive. If this setting is missing or set on multiple sites, Nginx may serve the wrong certificate over IPv6. The SSL Health Check detects this issue and offers a <strong>1-click fix</strong> that automatically corrects the Nginx configuration.</p>
@@ -2547,12 +2672,12 @@ body::after {
                     </ul>
                     <h4>Which domains to proxy (orange)?</h4>
                     <ul>
-                        <li><strong>Yes:</strong> Websites (HTTP/HTTPS)  -  DDoS protection, IP hidden</li>
-                        <li><strong>No:</strong> Mail (SMTP/IMAP), WireGuard (UDP), PVE WebUI (port 8006)  -  these protocols don\'t work through CF Proxy</li>
+                        <li><strong>Yes:</strong> Websites (HTTP/HTTPS), with DDoS protection and a hidden IP</li>
+                        <li><strong>No:</strong> Mail (SMTP/IMAP), WireGuard (UDP), PVE WebUI (port 8006). These protocols don\'t work through the CF proxy</li>
                     </ul>
                     <p><strong>Tip:</strong> Cloudflare IP ranges rarely change but should be updated ~once a year. Current lists: <code>cloudflare.com/ips-v4</code> and <code>cloudflare.com/ips-v6</code></p>
                 '],
-                ['id' => 'h-zfs', 'icon' => '💾', 'title' => 'ZFS Storage', 'content' => '
+                ['id' => 'h-zfs', 'title' => 'ZFS Storage', 'content' => '
                     <p>Management of ZFS pools, datasets and snapshots.</p>
                     <h4>Pools & Datasets:</h4>
                     <ul>
@@ -2561,27 +2686,27 @@ body::after {
                     </ul>
                     <h4>Snapshots:</h4>
                     <ul>
-                        <li><strong>Create</strong>  -  Manual snapshot of a dataset</li>
-                        <li><strong>Rollback</strong>  -  Revert dataset to a previous snapshot</li>
-                        <li><strong>Clone</strong>  -  Create new dataset from a snapshot</li>
-                        <li><strong>Delete</strong>  -  Remove old snapshots</li>
+                        <li><strong>Create</strong>: Manual snapshot of a dataset</li>
+                        <li><strong>Rollback</strong>: Revert dataset to a previous snapshot</li>
+                        <li><strong>Clone</strong>: Create new dataset from a snapshot</li>
+                        <li><strong>Delete</strong>: Remove old snapshots</li>
                     </ul>
                     <h4>Auto-Snapshots:</h4>
                     <p>Automatic snapshots with configurable retention (hourly, daily, weekly). Managed via cron jobs.</p>
                     <h4>Notes:</h4>
                     <ul>
-                        <li>Rollback deletes all newer snapshots!</li>
+                        <li>Note: a rollback deletes all newer snapshots.</li>
                         <li>ZFS compression (lz4) saves storage without performance penalty</li>
                     </ul>
                 '],
-                ['id' => 'h-wireguard', 'icon' => '🔐', 'title' => 'WireGuard VPN', 'content' => '
+                ['id' => 'h-wireguard', 'title' => 'WireGuard VPN', 'content' => '
                     <p>Setup and management of WireGuard VPN tunnels.</p>
                     <h4>Tunnel Wizard:</h4>
                     <ol>
                         <li>Choose interface name and port</li>
                         <li>Configure subnet (e.g. 10.10.20.0/24)</li>
                         <li>Add peer (remote side)</li>
-                        <li>Config is automatically generated  -  remote config ready to copy</li>
+                        <li>The config is generated automatically, the remote config is ready to copy</li>
                     </ol>
                     <h4>Live Traffic:</h4>
                     <p>Real-time graph shows in/outbound traffic per tunnel with RX/TX values.</p>
@@ -2595,7 +2720,7 @@ body::after {
                         <li>Encrypt backup traffic (PBS, ZFS replication)</li>
                     </ul>
                 '],
-                ['id' => 'h-updates', 'icon' => '🔄', 'title' => 'System Updates', 'content' => '
+                ['id' => 'h-updates', 'title' => 'System Updates', 'content' => '
                     <p>Management of package updates and the FloppyOps Lite app itself.</p>
                     <h4>System Updates:</h4>
                     <ul>
@@ -2610,16 +2735,16 @@ body::after {
                     <h4>Auto-Update:</h4>
                     <p>Optional automatic update at a configurable time (day + hour).</p>
                 '],
-                ['id' => 'h-navigation', 'icon' => '📑', 'title' => 'Navigation & Layout', 'content' => '
+                ['id' => 'h-navigation', 'title' => 'Navigation & Layout', 'content' => '
                     <p>The navigation is organized into 6 grouped tabs to keep related features together:</p>
                     <h4>Tab Groups:</h4>
                     <ul>
-                        <li><strong>Dashboard</strong>  -  Server overview with live charts and stat cards</li>
-                        <li><strong>VMs/CTs</strong>  -  All virtual machines and containers with IP display and template assignment</li>
-                        <li><strong>Security</strong>  -  Contains: Firewall Templates, Security Check (port scanner + PVE host firewall) and Fail2ban</li>
-                        <li><strong>Network</strong>  -  Contains: Nginx Reverse Proxy (with SSL Health Check) and WireGuard VPN</li>
-                        <li><strong>System</strong>  -  Contains: ZFS Storage and System Updates/Repositories</li>
-                        <li><strong>Help</strong>  -  This help page with search</li>
+                        <li><strong>Dashboard</strong>: Server overview with live charts and stat cards</li>
+                        <li><strong>VMs/CTs</strong>: All virtual machines and containers with IP display and template assignment</li>
+                        <li><strong>Security</strong>: Contains: Firewall Templates, Security Check (port scanner + PVE host firewall) and Fail2ban</li>
+                        <li><strong>Network</strong>: Contains: Nginx Reverse Proxy (with SSL Health Check) and WireGuard VPN</li>
+                        <li><strong>System</strong>: Contains: ZFS Storage and System Updates/Repositories</li>
+                        <li><strong>Help</strong>: This help page with search</li>
                     </ul>
                     <h4>General:</h4>
                     <ul>
@@ -2630,14 +2755,26 @@ body::after {
                     </ul>
                 '],
             ];
+            $helpIcons = [
+                'h-dashboard' => '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+                'h-vms' => '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+                'h-firewall' => '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+                'h-security' => '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+                'h-fail2ban' => '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+                'h-nginx' => '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+                'h-zfs' => '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>',
+                'h-wireguard' => '<path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/><circle cx="12" cy="12" r="2"/>',
+                'h-updates' => '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+                'h-navigation' => '<path d="M4 6h16M4 12h16M4 18h10"/>',
+            ];
             foreach ($helpSections as $s): ?>
-            <div class="help-section" id="<?= $s['id'] ?>" style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);margin-bottom:10px;overflow:hidden">
-                <div style="padding:12px 16px;display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none" onclick="toggleHelp('<?= $s['id'] ?>')">
-                    <span style="font-size:1.1rem;width:24px;text-align:center"><?= $s['icon'] ?></span>
-                    <span style="font-size:.82rem;font-weight:600;flex:1"><?= $s['title'] ?></span>
-                    <span class="help-arrow" style="font-size:.6rem;color:var(--text3);transition:transform .2s">&#9660;</span>
+            <div class="help-section panel" id="<?= $s['id'] ?>" style="margin-bottom:8px">
+                <div class="help-head" role="button" tabindex="0" onclick="toggleHelp('<?= $s['id'] ?>')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleHelp('<?= $s['id'] ?>')}">
+                    <span class="help-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><?= $helpIcons[$s['id']] ?? '' ?></svg></span>
+                    <span style="font-size:.934rem;font-weight:600;flex:1"><?= $s['title'] ?></span>
+                    <svg class="help-arrow chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
                 </div>
-                <div class="help-body" style="display:none;padding:0 16px 16px 50px;font-size:.78rem;color:var(--text2);line-height:1.8">
+                <div class="help-body" style="display:none;padding:0 16px 16px 60px">
                     <?= $s['content'] ?>
                 </div>
             </div>
@@ -2678,16 +2815,16 @@ body::after {
             <button class="modal-close" onclick="closeModal('secDefaultsModal')">&times;</button>
         </div>
         <div class="modal-body">
-            <div style="background:rgba(96,165,250,.06);border:1px solid rgba(96,165,250,.15);border-radius:var(--radius);padding:10px 14px;margin-bottom:14px;font-size:.72rem;color:#94a3b8">
+            <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);padding:10px 14px;margin-bottom:14px;font-size:.8rem;color:var(--text2)">
                 <?= __('sec_default_rules_desc') ?>
             </div>
-            <table style="width:100%;border-collapse:collapse;font-size:.75rem">
+            <table style="width:100%;border-collapse:collapse;font-size:.8rem">
                 <thead><tr style="border-bottom:1px solid var(--border-subtle)">
                     <th style="padding:6px 6px;width:28px"></th>
-                    <th style="padding:6px 10px;text-align:left;color:var(--text3);font-weight:600;font-size:.65rem"><?= __('sec_action') ?></th>
-                    <th style="padding:6px 10px;text-align:left;color:var(--text3);font-weight:600;font-size:.65rem"><?= __('sec_rule_type') ?></th>
-                    <th style="padding:6px 10px;text-align:left;color:var(--text3);font-weight:600;font-size:.65rem"><?= __('sec_port') ?></th>
-                    <th style="padding:6px 10px;text-align:left;color:var(--text3);font-weight:600;font-size:.65rem"><?= __('sec_service') ?></th>
+                    <th style="padding:6px 10px;text-align:left;color:var(--text3);font-weight:600;font-size:.8rem"><?= __('sec_action') ?></th>
+                    <th style="padding:6px 10px;text-align:left;color:var(--text3);font-weight:600;font-size:.8rem"><?= __('sec_rule_type') ?></th>
+                    <th style="padding:6px 10px;text-align:left;color:var(--text3);font-weight:600;font-size:.8rem"><?= __('sec_port') ?></th>
+                    <th style="padding:6px 10px;text-align:left;color:var(--text3);font-weight:600;font-size:.8rem"><?= __('sec_service') ?></th>
                 </tr></thead>
                 <tbody>
 <?php
@@ -2706,7 +2843,7 @@ $defaultRules = [
 foreach ($defaultRules as $i => $r):
     $isDrop = $r[0] === 'DROP';
     $color = $isDrop ? 'var(--red)' : 'var(--green)';
-    $bg = $isDrop ? 'background:rgba(220,53,69,.03)' : '';
+    $bg = $isDrop ? 'background:rgba(240,107,116,.03)' : '';
 ?>
                     <tr style="border-bottom:1px solid var(--border-subtle);<?= $bg ?>">
                         <td style="padding:5px 6px;text-align:center"><input type="checkbox" class="sec-def-cb" data-idx="<?= $i ?>" checked style="accent-color:var(--accent);cursor:pointer"></td>
@@ -2778,18 +2915,18 @@ foreach ($defaultRules as $i => $r):
             <button class="modal-close" onclick="closeModal('fwTemplateModal')">&times;</button>
         </div>
         <div class="modal-body">
-            <div id="fwTplDesc" style="font-size:.72rem;color:var(--text3);margin-bottom:10px"></div>
+            <div id="fwTplDesc" style="font-size:.8rem;color:var(--text3);margin-bottom:10px"></div>
             <div id="fwTplRules" style="max-height:250px;overflow-y:auto;margin-bottom:14px"></div>
             <div style="border-top:1px solid var(--border-subtle);padding-top:12px">
                 <div class="form-group">
                     <label class="form-label"><?= __('fw_apply_to') ?></label>
                     <select class="form-input" id="fwTplTarget"><option value=""><?= __('fw_select_vm') ?></option></select>
                 </div>
-                <label style="display:flex;align-items:center;gap:8px;font-size:.72rem;margin-top:8px;cursor:pointer">
+                <label style="display:flex;align-items:center;gap:8px;font-size:.8rem;margin-top:8px;cursor:pointer">
                     <input type="checkbox" id="fwTplClear">
                     <span><?= __('fw_clear_existing') ?></span>
                 </label>
-                <div id="fwTplClearWarn" style="display:none;font-size:.65rem;color:var(--red);margin-top:4px"><?= __('fw_clear_warn') ?></div>
+                <div id="fwTplClearWarn" style="display:none;font-size:.8rem;color:var(--red);margin-top:4px"><?= __('fw_clear_warn') ?></div>
             </div>
         </div>
         <div class="modal-foot">
@@ -2814,8 +2951,8 @@ foreach ($defaultRules as $i => $r):
                 <div class="form-group"><label class="form-label"><?= __('fw_template_desc') ?></label><input class="form-input" id="fwbDesc" maxlength="255"></div>
             </div>
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-                <span style="font-size:.75rem;font-weight:600"><?= __('sec_fw_rules') ?></span>
-                <button class="btn btn-sm btn-green" onclick="fwbAddRow()" style="font-size:.6rem">+ <?= __('fw_add_rule') ?></button>
+                <span><?= __('sec_fw_rules') ?></span>
+                <button class="btn btn-sm btn-green" onclick="fwbAddRow()" style="font-size:.8rem">+ <?= __('fw_add_rule') ?></button>
             </div>
             <div id="fwbRules" style="max-height:280px;overflow-y:auto"></div>
         </div>
@@ -2836,16 +2973,16 @@ foreach ($defaultRules as $i => $r):
         <div class="modal-body">
             <div id="fwVmRulesContent" style="max-height:300px;overflow-y:auto"></div>
             <div style="border-top:1px solid var(--border-subtle);padding-top:12px;margin-top:12px">
-                <div style="font-size:.72rem;font-weight:600;margin-bottom:8px"><?= __('fw_add_rule') ?></div>
-                <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:6px;font-size:.7rem">
-                    <select class="form-input" id="fwVmrAction" style="font-size:.7rem"><option>ACCEPT</option><option>DROP</option><option>REJECT</option></select>
-                    <input class="form-input" id="fwVmrPort" placeholder="Port" style="font-size:.7rem">
-                    <select class="form-input" id="fwVmrProto" style="font-size:.7rem"><option value="tcp">TCP</option><option value="udp">UDP</option></select>
-                    <input class="form-input" id="fwVmrComment" placeholder="<?= __('sec_rule_comment') ?>" style="font-size:.7rem">
+                <div style="font-size:.8rem;font-weight:600;margin-bottom:8px"><?= __('fw_add_rule') ?></div>
+                <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:6px;font-size:.8rem">
+                    <select class="form-input" id="fwVmrAction" style="font-size:.8rem"><option>ACCEPT</option><option>DROP</option><option>REJECT</option></select>
+                    <input class="form-input" id="fwVmrPort" placeholder="Port" style="font-size:.8rem">
+                    <select class="form-input" id="fwVmrProto" style="font-size:.8rem"><option value="tcp">TCP</option><option value="udp">UDP</option></select>
+                    <input class="form-input" id="fwVmrComment" placeholder="<?= __('sec_rule_comment') ?>" style="font-size:.8rem">
                 </div>
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
-                    <input class="form-input" id="fwVmrSource" placeholder="<?= __('sec_rule_source') ?> (optional)" style="font-size:.7rem">
-                    <button class="btn btn-sm btn-accent" onclick="fwVmAddRule()" style="font-size:.65rem"><?= __('fw_add_rule') ?></button>
+                    <input class="form-input" id="fwVmrSource" placeholder="<?= __('sec_rule_source') ?> (optional)" style="font-size:.8rem">
+                    <button class="btn btn-sm btn-accent" onclick="fwVmAddRule()" style="font-size:.8rem"><?= __('fw_add_rule') ?></button>
                 </div>
             </div>
         </div>
@@ -2925,15 +3062,15 @@ foreach ($defaultRules as $i => $r):
         </div>
         <div class="modal-body">
             <div style="display:flex;gap:6px;margin-bottom:10px">
-                <button class="btn btn-sm" id="wgLogsRefreshBtn" onclick="wgRefreshLogs()" style="font-size:.65rem">Aktualisieren</button>
-                <select id="wgLogsLines" onchange="wgRefreshLogs()" style="background:var(--surface-solid);border:1px solid var(--border-subtle);border-radius:4px;padding:3px 8px;font-size:.65rem;color:var(--text)">
+                <button class="btn btn-sm" id="wgLogsRefreshBtn" onclick="wgRefreshLogs()" style="font-size:.8rem">Aktualisieren</button>
+                <select id="wgLogsLines" onchange="wgRefreshLogs()" style="background:var(--surface-solid);border:1px solid var(--border-subtle);border-radius:4px;padding:3px 8px;font-size:.8rem;color:var(--text)">
                     <option value="30">30 Zeilen</option>
                     <option value="50" selected>50 Zeilen</option>
                     <option value="100">100 Zeilen</option>
                     <option value="200">200 Zeilen</option>
                 </select>
             </div>
-            <pre id="wgLogsContent" style="background:rgba(0,0,0,.3);border:1px solid var(--border-subtle);border-radius:8px;padding:12px;font-family:var(--mono);font-size:.65rem;line-height:1.6;overflow:auto;max-height:400px;color:var(--text2);margin:0;white-space:pre-wrap"></pre>
+            <pre id="wgLogsContent" style="background:rgba(0,0,0,.3);border:1px solid var(--border-subtle);border-radius:8px;padding:12px;font-family:var(--mono);font-size:.8rem;line-height:1.6;overflow:auto;max-height:400px;color:var(--text2);margin:0;white-space:pre-wrap"></pre>
         </div>
         <div class="modal-foot">
             <button class="btn" onclick="closeModal('wgLogsModal')"><?= $lang === 'de' ? 'Schließen' : 'Close' ?></button>
@@ -2964,10 +3101,10 @@ foreach ($defaultRules as $i => $r):
             <button class="modal-close" onclick="closeModal('wgImportModal')">&times;</button>
         </div>
         <div class="modal-body">
-            <div style="background:rgba(64,196,255,.04);border:1px solid rgba(64,196,255,.1);border-radius:6px;padding:8px 12px;margin-bottom:14px;font-size:.68rem;color:var(--text2);line-height:1.5">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="2" style="margin-right:4px;vertical-align:middle"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+            <div style="background:rgba(122,180,240,.04);border:1px solid rgba(122,180,240,.1);border-radius:6px;padding:8px 12px;margin-bottom:14px;font-size:.8rem;color:var(--text2);line-height:1.5">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75" style="margin-right:4px;vertical-align:middle"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
                 <?= $lang === 'de'
-                    ? 'Config-Datei (.conf) eines anderen WireGuard-Servers einfuegen oder hochladen. Die Datei wird unter /etc/wireguard/ gespeichert.'
+                    ? 'Config-Datei (.conf) eines anderen WireGuard-Servers einfügen oder hochladen. Die Datei wird unter /etc/wireguard/ gespeichert.'
                     : 'Paste or upload a config file (.conf) from another WireGuard server. It will be saved to /etc/wireguard/.' ?>
             </div>
             <div class="form-row">
@@ -2989,7 +3126,7 @@ foreach ($defaultRules as $i => $r):
             </div>
             <div class="form-group">
                 <label class="form-label"><?= $lang === 'de' ? 'Config-Inhalt' : 'Config content' ?></label>
-                <textarea class="form-textarea" id="wgImportContent" style="min-height:200px;font-family:var(--mono);font-size:.7rem" placeholder="[Interface]
+                <textarea class="form-textarea" id="wgImportContent" style="min-height:200px;font-family:var(--mono);font-size:.8rem" placeholder="[Interface]
 PrivateKey = ...
 Address = 10.10.30.2/24
 
@@ -3041,8 +3178,8 @@ AllowedIPs = ..."></textarea>
         </div>
         <div class="modal-body">
             <!-- Info -->
-            <div style="background:rgba(64,196,255,.04);border:1px solid rgba(64,196,255,.1);border-radius:6px;padding:8px 12px;margin-bottom:14px;font-size:.68rem;color:var(--text2);line-height:1.5">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="2" style="margin-right:4px;vertical-align:middle"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+            <div style="background:rgba(122,180,240,.04);border:1px solid rgba(122,180,240,.1);border-radius:6px;padding:8px 12px;margin-bottom:14px;font-size:.8rem;color:var(--text2);line-height:1.5">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.75" style="margin-right:4px;vertical-align:middle"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
                 <?= $lang === 'de' ? 'Erstellt einen Nginx Reverse Proxy. Der DNS A-Record der Domain muss auf die IP dieses Servers zeigen.' : 'Creates an Nginx reverse proxy. The domain DNS A record must point to this server\'s IP.' ?>
             </div>
             <div class="form-group">
@@ -3071,8 +3208,8 @@ AllowedIPs = ..."></textarea>
                 <label class="form-check"><input type="checkbox" id="newWs"> <?= __('enable_ws') ?></label>
             </div>
             <div style="display:flex;gap:8px;margin-top:8px;align-items:center" id="newSslMethodRow">
-                <label style="font-size:.7rem;color:var(--text2);white-space:nowrap"><?= $lang === 'de' ? 'SSL-Validierung' : 'SSL validation' ?></label>
-                <select class="form-input" id="newSslMethod" style="width:210px;padding:4px 6px;font-size:.7rem" onchange="toggleCfToken('new')">
+                <label style="font-size:.8rem;color:var(--text2);white-space:nowrap"><?= $lang === 'de' ? 'SSL-Validierung' : 'SSL validation' ?></label>
+                <select class="form-input" id="newSslMethod" style="width:210px;padding:4px 6px;font-size:.8rem" onchange="toggleCfToken('new')">
                     <option value="nginx">nginx (HTTP-01)</option>
                     <option value="dns">Cloudflare DNS (DNS-01)</option>
                 </select>
@@ -3083,8 +3220,8 @@ AllowedIPs = ..."></textarea>
                 <div class="form-hint"><?= $lang === 'de' ? 'Nötig für Domains hinter Cloudflare-Proxy (orange Wolke). Wird pro Domain root-only (0600) gespeichert.' : 'Needed for domains behind the Cloudflare proxy (orange cloud). Stored per-domain, root-only (0600).' ?></div>
             </div>
             <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
-                <label style="font-size:.7rem;color:var(--text2);white-space:nowrap"><?= __('max_upload') ?></label>
-                <select class="form-input" id="newMaxUpload" style="width:90px;padding:4px 6px;font-size:.7rem">
+                <label style="font-size:.8rem;color:var(--text2);white-space:nowrap"><?= __('max_upload') ?></label>
+                <select class="form-input" id="newMaxUpload" style="width:90px;padding:4px 6px;font-size:.8rem">
                     <option value="">Default</option>
                     <option value="10">10 MB</option>
                     <option value="50">50 MB</option>
@@ -3093,8 +3230,8 @@ AllowedIPs = ..."></textarea>
                     <option value="1024">1 GB</option>
                     <option value="0">Unlimited</option>
                 </select>
-                <label style="font-size:.7rem;color:var(--text2);white-space:nowrap;margin-left:8px"><?= __('proxy_timeout') ?></label>
-                <select class="form-input" id="newTimeout" style="width:80px;padding:4px 6px;font-size:.7rem">
+                <label style="font-size:.8rem;color:var(--text2);white-space:nowrap;margin-left:8px"><?= __('proxy_timeout') ?></label>
+                <select class="form-input" id="newTimeout" style="width:80px;padding:4px 6px;font-size:.8rem">
                     <option value="">Default</option>
                     <option value="60" selected>60s</option>
                     <option value="120">120s</option>
@@ -3162,8 +3299,8 @@ AllowedIPs = ..."></textarea>
                 <label class="form-check"><input type="checkbox" id="editWs"> <?= __('enable_ws') ?></label>
             </div>
             <div style="display:flex;gap:8px;margin-top:8px;align-items:center" id="editSslMethodRow">
-                <label style="font-size:.7rem;color:var(--text2);white-space:nowrap"><?= $lang === 'de' ? 'SSL-Validierung' : 'SSL validation' ?></label>
-                <select class="form-input" id="editSslMethod" style="width:210px;padding:4px 6px;font-size:.7rem" onchange="toggleCfToken('edit')">
+                <label style="font-size:.8rem;color:var(--text2);white-space:nowrap"><?= $lang === 'de' ? 'SSL-Validierung' : 'SSL validation' ?></label>
+                <select class="form-input" id="editSslMethod" style="width:210px;padding:4px 6px;font-size:.8rem" onchange="toggleCfToken('edit')">
                     <option value="nginx">nginx (HTTP-01)</option>
                     <option value="dns">Cloudflare DNS (DNS-01)</option>
                 </select>
@@ -3174,8 +3311,8 @@ AllowedIPs = ..."></textarea>
                 <div class="form-hint"><?= $lang === 'de' ? 'Nötig für Domains hinter Cloudflare-Proxy. Wird root-only (0600) gespeichert. Methode jederzeit umstellbar.' : 'Needed for domains behind the Cloudflare proxy. Stored root-only (0600). Method switchable anytime.' ?></div>
             </div>
             <div style="display:flex;gap:8px;margin-top:8px;margin-bottom:12px;align-items:center">
-                <label style="font-size:.7rem;color:var(--text2);white-space:nowrap"><?= __('max_upload') ?></label>
-                <select class="form-input" id="editMaxUpload" style="width:90px;padding:4px 6px;font-size:.7rem">
+                <label style="font-size:.8rem;color:var(--text2);white-space:nowrap"><?= __('max_upload') ?></label>
+                <select class="form-input" id="editMaxUpload" style="width:90px;padding:4px 6px;font-size:.8rem">
                     <option value="">Default</option>
                     <option value="10">10 MB</option>
                     <option value="50">50 MB</option>
@@ -3184,8 +3321,8 @@ AllowedIPs = ..."></textarea>
                     <option value="1024">1 GB</option>
                     <option value="0">Unlimited</option>
                 </select>
-                <label style="font-size:.7rem;color:var(--text2);white-space:nowrap;margin-left:8px"><?= __('proxy_timeout') ?></label>
-                <select class="form-input" id="editTimeout" style="width:80px;padding:4px 6px;font-size:.7rem">
+                <label style="font-size:.8rem;color:var(--text2);white-space:nowrap;margin-left:8px"><?= __('proxy_timeout') ?></label>
+                <select class="form-input" id="editTimeout" style="width:80px;padding:4px 6px;font-size:.8rem">
                     <option value="">Default</option>
                     <option value="60">60s</option>
                     <option value="120">120s</option>
@@ -3197,10 +3334,10 @@ AllowedIPs = ..."></textarea>
             <div style="border-top:1px solid var(--border-subtle);padding-top:10px;margin-top:4px">
                 <div style="display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none" onclick="var el=document.getElementById('editConfigWrap');el.style.display=el.style.display==='none'?'':'none'">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
-                    <span style="font-size:.72rem;color:var(--text3);font-weight:600"><?= __('custom_config') ?></span>
+                    <span style="font-size:.8rem;color:var(--text3);font-weight:600"><?= __('custom_config') ?></span>
                 </div>
                 <div id="editConfigWrap" style="display:none;margin-top:8px">
-                    <textarea class="form-textarea" id="editSiteContent" style="min-height:200px;font-family:var(--mono);font-size:.7rem"></textarea>
+                    <textarea class="form-textarea" id="editSiteContent" style="min-height:200px;font-family:var(--mono);font-size:.8rem"></textarea>
                 </div>
             </div>
         </div>
@@ -3212,7 +3349,7 @@ AllowedIPs = ..."></textarea>
 </div>
 
 <!-- ─ Toast Container ─────────────────────────────────── -->
-<div class="toast-container" id="toasts"></div>
+<div class="toast-container" id="toasts" aria-live="polite"></div>
 
 
 <script>
@@ -3221,7 +3358,7 @@ const LANG = '<?= $lang ?>';
 const T = <?= json_encode($t, JSON_UNESCAPED_UNICODE) ?>;
 </script>
 
-<!-- JS-Module  -  aufgeteilt nach Feature -->
+<!-- JS-Module, aufgeteilt nach Feature -->
 <?php $jsv = fn($f) => APP_VERSION . '-' . (@filemtime(__DIR__ . '/' . $f) ?: time()); ?>
 <script src="js/core.js?v=<?= $jsv('js/core.js') ?>"></script>
 <script src="js/dashboard.js?v=<?= $jsv('js/dashboard.js') ?>"></script>
@@ -3234,26 +3371,16 @@ const T = <?= json_encode($t, JSON_UNESCAPED_UNICODE) ?>;
 <script src="js/firewall.js?v=<?= $jsv('js/firewall.js') ?>"></script>
 <script src="js/updates.js?v=<?= $jsv('js/updates.js') ?>"></script>
 
-<div style="position:fixed;bottom:0;left:0;right:0;z-index:50;border-top:1px solid rgba(255,255,255,.04);background:rgba(5,8,16,.85);backdrop-filter:blur(12px)">
-    <div style="max-width:1320px;margin:0 auto;padding:18px 32px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
-        <div style="display:flex;align-items:center;gap:10px">
-            <div style="width:28px;height:28px;border-radius:6px;background:linear-gradient(135deg,var(--accent),#e04d00);display:flex;align-items:center;justify-content:center;flex-shrink:0">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-            </div>
-            <div>
-                <div style="font-size:.72rem;font-weight:700;color:rgba(255,255,255,.5);letter-spacing:-.01em;font-family:var(--sans)">FloppyOps Lite <span style="font-size:.58rem;font-weight:400;color:rgba(255,255,255,.25);font-family:var(--mono)">v<?= APP_VERSION ?></span></div>
-                <div style="font-size:.65rem;color:rgba(255,255,255,.3);font-family:var(--mono);margin-top:4px">&copy; <?= date('Y') ?> Florian Hesse</div>
-            </div>
-        </div>
-        <div style="display:flex;align-items:center;gap:16px">
-            <a href="https://comnic-it.de" target="_blank" style="font-size:.65rem;color:rgba(255,255,255,.3);text-decoration:none;font-family:var(--mono);transition:color .2s" onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='rgba(255,255,255,.3)'">comnic-it.de</a>
-            <span style="width:1px;height:12px;background:rgba(255,255,255,.1)"></span>
-            <a href="https://github.com/floppy007/floppyops-lite" target="_blank" style="color:rgba(255,255,255,.25);transition:color .2s;display:flex" onmouseover="this.style.color='rgba(255,255,255,.5)'" onmouseout="this.style.color='rgba(255,255,255,.25)'">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
-            </a>
-        </div>
+<footer class="site-footer">
+    <div>FloppyOps Lite <span style="font-family:var(--mono)">v<?= APP_VERSION ?></span> · &copy; <?= date('Y') ?> Florian Hesse</div>
+    <div style="display:flex;align-items:center;gap:16px">
+        <a href="https://comnic-it.de" target="_blank" rel="noopener">comnic-it.de</a>
+        <a href="https://github.com/floppy007/floppyops-lite" target="_blank" rel="noopener" style="display:flex;align-items:center;gap:6px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
+            GitHub
+        </a>
     </div>
-</div>
+</footer>
 
 </body>
 </html>
