@@ -536,12 +536,26 @@ else
     warn "$(L wl_skip)"
 fi
 
+mkdir -p /etc/nginx/snippets
+cat > /etc/nginx/snippets/floppyops-lite-deny.conf <<'DENYEOF'
+# FloppyOps Lite: internal paths, not for the web (managed by update.sh/setup.sh)
+location = /config.php        { deny all; return 404; }
+location ^~ /data/            { deny all; return 404; }
+location ^~ /helpers/         { deny all; return 404; }
+location ^~ /api/             { deny all; return 404; }
+location ^~ /pve-integration/ { deny all; return 404; }
+location ^~ /screenshots/     { deny all; return 404; }
+location ~ /\.(?!well-known/) { deny all; return 404; }
+location ~ \.(md|sh|py|example\.php)$ { deny all; return 404; }
+DENYEOF
+
 cat > "$VHOST_FILE" <<NGINX
 server {
     listen 80;
     listen [::]:80;
     server_name ${SERVER_NAME};
     root ${INSTALL_DIR};
+    include /etc/nginx/snippets/floppyops-lite-deny.conf;
     index index.php;
 ${WHITELIST_BLOCK}
     location / {
@@ -615,6 +629,7 @@ server {
     listen 8443 ssl;
     server_name _;
     root ${INSTALL_DIR};
+    include /etc/nginx/snippets/floppyops-lite-deny.conf;
     index index.php;
 
     ssl_certificate /etc/pve/local/pve-ssl.pem;

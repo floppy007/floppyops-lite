@@ -202,6 +202,67 @@ HOOK
     ok "Certbot Deploy-Hook (nginx reload nach Renew) installiert"
 }
 
+# Older versions of the PVE toolbar button put the PVE auth ticket into the
+# URL (?pve_ticket=...). Replace an installed copy that still does that.
+refresh_pve_toolbar_js() {
+    local target=/usr/share/pve-manager/js/floppyops.js
+    local source="$INSTALL_DIR/pve-integration/floppyops.js"
+    [[ -f "$target" && -f "$source" ]] || return 0
+    run_root_cmd true 2>/dev/null || return 0
+    if grep -q 'pve_ticket' "$target" 2>/dev/null; then
+        run_root_cmd install -o root -g root -m 0644 "$source" "$target"
+        ok "PVE-Toolbar-Script ersetzt (kein Ticket mehr in der URL)"
+    fi
+}
+
+# Keep internal files of the install dir away from the web. The vhost's
+# document root is the whole install dir, so without this nginx serves
+# data/firewall-templates.json, helpers/, .git/, *.sh and *.md to anyone.
+# Prefix locations with ^~ win over the "\.php$" regex location.
+write_deny_snippet() {
+    run_root_cmd install -d -m 0755 /etc/nginx/snippets
+    run_root_cmd tee /etc/nginx/snippets/floppyops-lite-deny.conf >/dev/null <<'DENYEOF'
+# FloppyOps Lite: internal paths, not for the web (managed by update.sh/setup.sh)
+location = /config.php        { deny all; return 404; }
+location ^~ /data/            { deny all; return 404; }
+location ^~ /helpers/         { deny all; return 404; }
+location ^~ /api/             { deny all; return 404; }
+location ^~ /pve-integration/ { deny all; return 404; }
+location ^~ /screenshots/     { deny all; return 404; }
+location ~ /\.(?!well-known/) { deny all; return 404; }
+location ~ \.(md|sh|py|example\.php)$ { deny all; return 404; }
+DENYEOF
+}
+
+harden_panel_vhosts() {
+    command -v nginx >/dev/null 2>&1 || return 0
+    run_root_cmd true 2>/dev/null || return 0
+    local vhosts=() f
+    while IFS= read -r f; do vhosts+=("$f"); done < <(
+        grep -lE "^[[:space:]]*root[[:space:]]+${INSTALL_DIR}/?;" /etc/nginx/sites-available/* 2>/dev/null)
+    [[ ${#vhosts[@]} -gt 0 ]] || return 0
+    write_deny_snippet
+    local bak changed=()
+    bak="$(mktemp -d /tmp/floppyops-vhost-bak.XXXXXX)"
+    for f in "${vhosts[@]}"; do
+        grep -q 'floppyops-lite-deny.conf' "$f" && continue
+        run_root_cmd cp -a "$f" "$bak/$(basename "$f")"
+        run_root_cmd sed -i -E "s#^([[:space:]]*)root[[:space:]]+${INSTALL_DIR}/?;#&\n\1include /etc/nginx/snippets/floppyops-lite-deny.conf;#" "$f"
+        changed+=("$f")
+    done
+    if [[ ${#changed[@]} -eq 0 ]]; then
+        rm -rf "$bak"; return 0
+    fi
+    if run_root_cmd nginx -t >/dev/null 2>&1; then
+        run_root_cmd systemctl reload nginx >/dev/null 2>&1 || true
+        ok "Interne Pfade (data/, helpers/, .git, *.sh, *.md) im Panel-vHost gesperrt"
+    else
+        for f in "${changed[@]}"; do run_root_cmd cp -a "$bak/$(basename "$f")" "$f"; done
+        warn "nginx -t schlug nach dem Sperr-Include fehl, vHosts zurueckgesetzt"
+    fi
+    rm -rf "$bak"
+}
+
 set_permissions() {
     find "$INSTALL_DIR" -type d -exec chmod 755 {} + 2>/dev/null || true
     find "$INSTALL_DIR" -type f -exec chmod 644 {} + 2>/dev/null || true
@@ -328,6 +389,8 @@ info "config.php bleibt unveraendert"
 install_pam_helper
 install_sudoers
 install_security_headers
+harden_panel_vhosts
+refresh_pve_toolbar_js
 install_certbot_deploy_hook
 reload_php_fpm
 
