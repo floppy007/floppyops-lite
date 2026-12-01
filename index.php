@@ -257,6 +257,40 @@ if ($loginCsrfCookie === '' || !preg_match('/^[a-f0-9]{32,64}$/', $loginCsrfCook
 // max 15 min). Per username across all IPs: 30 failures in 15 minutes lock that
 // name for 5 minutes, which slows distributed guessing without letting a single
 // attacker lock root out for long.
+// Client IP for throttling. Behind Cloudflare without nginx real_ip, every
+// request would come from a handful of Cloudflare addresses and attackers
+// would share a counter with the admin. CF-Connecting-IP is only trusted when
+// the connection itself comes from a Cloudflare range.
+function ipInCidr(string $ip, string $cidr): bool {
+    [$net, $bits] = explode('/', $cidr) + [1 => null];
+    $ipBin = @inet_pton($ip);
+    $netBin = @inet_pton($net);
+    if ($ipBin === false || $netBin === false || strlen($ipBin) !== strlen($netBin)) return false;
+    $bits = $bits === null ? strlen($ipBin) * 8 : (int)$bits;
+    $bytes = intdiv($bits, 8);
+    if (substr($ipBin, 0, $bytes) !== substr($netBin, 0, $bytes)) return false;
+    $rest = $bits % 8;
+    if ($rest === 0) return true;
+    $mask = chr((0xff << (8 - $rest)) & 0xff);
+    return (($ipBin[$bytes] & $mask) === ($netBin[$bytes] & $mask));
+}
+
+function throttleClientIp(): string {
+    $remote = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+    $cf = (string)($_SERVER['HTTP_CF_CONNECTING_IP'] ?? '');
+    if ($cf === '' || filter_var($cf, FILTER_VALIDATE_IP) === false) return $remote;
+    $ranges = ['173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
+        '141.101.64.0/18', '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20',
+        '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
+        '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22', '2400:cb00::/32',
+        '2606:4700::/32', '2803:f800::/32', '2405:b500::/32', '2405:8100::/32',
+        '2a06:98c0::/29', '2c0f:f248::/32'];
+    foreach ($ranges as $r) {
+        if (ipInCidr($remote, $r)) return $cf;
+    }
+    return $remote;
+}
+
 function loginThrottleFile(): string {
     $dir = session_save_path() ?: '';
     if (str_contains($dir, ';')) $dir = substr($dir, strrpos($dir, ';') + 1);
@@ -318,7 +352,7 @@ if (isset($_POST['_login'])) {
     $realm = ($authMethod === 'auto' && in_array($postRealm, ['pve', 'pam'], true)) ? $postRealm : $authMethod;
     $loginUser = is_string($_POST['user'] ?? null) ? $_POST['user'] : '';
     $loginPass = is_string($_POST['pass'] ?? null) ? $_POST['pass'] : '';
-    $clientIp = $_SERVER['REMOTE_ADDR'] ?? '';
+    $clientIp = throttleClientIp();
     $lockWait = loginThrottle('check', $clientIp, $loginUser);
     if ($lockWait > 0) {
         error_log("FloppyOps Lite login blocked (throttled) user={$loginUser} ip={$clientIp}");
