@@ -196,32 +196,50 @@ function wgPrepareImportedConfig(string $content, string $peerName = ''): array 
     ];
 }
 
-// Rewrite PostUp/PostDown lines in a full config blob.
-// Strips disallowed commands and returns warnings + a strict-error list so
-// callers can choose to reject (wg-save) or accept-with-warnings (wg-import).
+// Rewrite hook lines (PreUp/PreDown/PostUp/PostDown) in a full config blob.
+// Lines are parsed the way wg-quick parses them: everything from the first
+// '#' is a comment, the key is the text before the first '=', surrounding
+// whitespace is trimmed and keys match case-insensitively. A plain
+// "^PostUp" regex missed " PostUp", "postup", "PreUp" and "PreDown", all of
+// which wg-quick runs as ROOT. Disallowed commands are stripped and returned
+// as warnings plus a strict-error list so callers can choose to reject
+// (wg-save) or accept-with-warnings (wg-import).
 function wgSanitizePostHooksInConfig(string $content): array {
     $warnings = [];
     $errors = [];
-    foreach (['PostUp', 'PostDown'] as $hook) {
-        $content = preg_replace_callback(
-            '/^(' . $hook . '\s*=\s*)(.+)$/mi',
-            static function ($m) use ($hook, &$warnings, &$errors) {
-                $check = wgValidatePostHook($m[2]);
-                if ($check['ok']) {
-                    return $m[1] . $check['sanitized'];
-                }
-                $errors[] = $hook . ': ' . implode(' ; ', $check['rejected']);
-                if ($check['sanitized'] !== '') {
-                    $warnings[] = $hook . ': unzulaessige Befehle entfernt (' . implode(', ', $check['rejected']) . ')';
-                    return $m[1] . $check['sanitized'];
-                }
-                $warnings[] = $hook . ': Zeile entfernt - Befehle nicht auf der Allowlist (' . implode(', ', $check['rejected']) . ')';
-                return '# ' . $hook . ' entfernt: ' . implode(' ; ', $check['rejected']);
-            },
-            $content
-        ) ?? $content;
+    $hooks = ['preup' => 'PreUp', 'predown' => 'PreDown', 'postup' => 'PostUp', 'postdown' => 'PostDown'];
+    $lines = explode("\n", $content);
+    foreach ($lines as $i => $line) {
+        $hashPos = strpos($line, '#');
+        $stripped = $hashPos === false ? $line : substr($line, 0, $hashPos);
+        $eqPos = strpos($stripped, '=');
+        $rawKey = $eqPos === false ? $stripped : substr($stripped, 0, $eqPos);
+        $key = strtolower((string)preg_replace('/\A[[:space:]]+|[[:space:]]+\z/', '', $rawKey));
+        if (!isset($hooks[$key])) continue;
+
+        $hook = $hooks[$key];
+        $value = $eqPos === false ? $stripped : substr($stripped, $eqPos + 1);
+        $value = (string)preg_replace('/\A[[:space:]]+|[[:space:]]+\z/', '', $value);
+        if (str_contains($value, "\0")) {
+            $check = ['ok' => false, 'sanitized' => '', 'rejected' => ['NUL-Byte']];
+        } else {
+            $check = wgValidatePostHook($value);
+        }
+        if ($check['ok']) {
+            if ($check['sanitized'] !== '') $lines[$i] = $hook . ' = ' . $check['sanitized'];
+            continue;
+        }
+        $rejected = implode(' ; ', $check['rejected']);
+        $errors[] = $hook . ': ' . $rejected;
+        if ($check['sanitized'] !== '') {
+            $warnings[] = $hook . ': unzulaessige Befehle entfernt (' . implode(', ', $check['rejected']) . ')';
+            $lines[$i] = $hook . ' = ' . $check['sanitized'];
+            continue;
+        }
+        $warnings[] = $hook . ': Zeile entfernt - Befehle nicht auf der Allowlist (' . implode(', ', $check['rejected']) . ')';
+        $lines[$i] = '# ' . $hook . ' entfernt: ' . preg_replace('/[\x00-\x1f\x7f]/', '', $rejected);
     }
-    return ['content' => $content, 'warnings' => $warnings, 'errors' => $errors];
+    return ['content' => implode("\n", $lines), 'warnings' => $warnings, 'errors' => $errors];
 }
 
 function wgParseRouteNetworks(string $raw): array
@@ -585,7 +603,7 @@ function handleWireguardAPI(string $action): bool {
         }
         $hookCheck = wgSanitizePostHooksInConfig($content);
         if (!empty($hookCheck['errors'])) {
-            echo json_encode(['ok' => false, 'error' => 'PostUp/PostDown enthaelt nicht erlaubte Befehle: ' . implode(' | ', $hookCheck['errors'])]);
+            echo json_encode(['ok' => false, 'error' => 'PreUp/PreDown/PostUp/PostDown enthaelt nicht erlaubte Befehle: ' . implode(' | ', $hookCheck['errors'])]);
             return true;
         }
         $content = $hookCheck['content'];
@@ -810,7 +828,8 @@ function handleWireguardAPI(string $action): bool {
         csrf_check();
         $iface = preg_replace('/[^a-zA-Z0-9]/', '', $_POST['iface'] ?? '');
         $content = trim($_POST['content'] ?? '');
-        $peerName = trim(preg_replace('/[^\w\s\-\.\(\)]/', '', $_POST['peer_name'] ?? ''));
+        // \s in der Klasse [^\w\s…] würde Newlines durchlassen → explizit entfernen.
+        $peerName = trim(preg_replace('/[\r\n]+/', ' ', preg_replace('/[^\w\s\-\.\(\)]/', '', $_POST['peer_name'] ?? '')));
         $autoStart = ($_POST['auto_start'] ?? '') === '1';
         $addFw = ($_POST['add_firewall'] ?? '') === '1';
 
