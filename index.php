@@ -84,7 +84,10 @@ function authenticatePamUser(string $user, string $pass): array {
     }
 
     if (is_array($data) && !empty($data['error'])) {
-        return ['ok' => false, 'error' => (string)$data['error']];
+        // Don't echo PAM's reason text: "User not known" vs. "Authentication
+        // failure" would let a visitor enumerate local accounts.
+        error_log('FloppyOps Lite PAM auth failed: ' . (string)$data['error']);
+        return ['ok' => false, 'error' => 'Linux-Authentifizierung fehlgeschlagen'];
     }
 
     if (str_contains(strtolower($stderr), 'sudo')) {
@@ -222,6 +225,15 @@ function authenticateUser(string $user, string $pass, string $method): array {
     return ['ok' => false, 'error' => 'Benutzername oder Passwort falsch'];
 }
 
+// Path of the current page without query string, for redirects after login and
+// logout. REQUEST_URI is raw client input: "//evil.com" would be read by the
+// browser as a protocol-relative URL, so anything unusual falls back to "/".
+function selfPath(): string {
+    $path = strtok($_SERVER['REQUEST_URI'] ?? '/', '?') ?: '/';
+    if (!preg_match('#\A/(?![/\\\\])[A-Za-z0-9._~/%-]*\z#', $path)) return '/';
+    return $path;
+}
+
 // Double-submit cookie for the login form. A pre-session CSRF token can't live
 // in the session, so we issue a cookie + matching hidden field and compare on
 // submit. Without this, an attacker on another origin can silently log the
@@ -238,16 +250,89 @@ if ($loginCsrfCookie === '' || !preg_match('/^[a-f0-9]{32,64}$/', $loginCsrfCook
     ]);
 }
 
+// ── Login throttling ─────────────────────────────────────
+// Failed logins are counted per client IP and per username in a small JSON
+// file outside the web root (PHP's session directory is not served by nginx).
+// Per IP: 5 free attempts in 15 minutes, then a growing lock (30 s doubling,
+// max 15 min). Per username across all IPs: 30 failures in 15 minutes lock that
+// name for 5 minutes, which slows distributed guessing without letting a single
+// attacker lock root out for long.
+function loginThrottleFile(): string {
+    $dir = session_save_path() ?: '';
+    if (str_contains($dir, ';')) $dir = substr($dir, strrpos($dir, ';') + 1);
+    if ($dir === '' || !is_dir($dir) || !is_writable($dir)) $dir = sys_get_temp_dir();
+    return rtrim($dir, '/') . '/floppyops-lite-login-throttle.json';
+}
+
+function loginThrottle(string $op, string $ip, string $user): int {
+    $fh = @fopen(loginThrottleFile(), 'c+');
+    if (!$fh) return 0;
+    flock($fh, LOCK_EX);
+    $raw = stream_get_contents($fh);
+    $db = json_decode($raw ?: '[]', true);
+    if (!is_array($db)) $db = [];
+    $now = time();
+    $window = 900;
+    foreach ($db as $k => $e) {
+        if (!is_array($e) || ($e['last'] ?? 0) < $now - $window && ($e['until'] ?? 0) < $now) unset($db[$k]);
+    }
+    $ipKey = 'ip:' . $ip;
+    $userKey = 'user:' . strtolower($user);
+    $wait = 0;
+    if ($op === 'check') {
+        foreach ([$ipKey, $userKey] as $k) {
+            $wait = max($wait, ($db[$k]['until'] ?? 0) - $now);
+        }
+    } elseif ($op === 'fail') {
+        foreach ([$ipKey => [5, 30, 900], $userKey => [30, 300, 300]] as $k => [$free, $base, $max]) {
+            $n = ($db[$k]['n'] ?? 0) + 1;
+            $until = $db[$k]['until'] ?? 0;
+            if ($n > $free) {
+                $until = $now + min($max, $base * (2 ** min(10, $n - $free - 1)));
+            }
+            $db[$k] = ['n' => $n, 'last' => $now, 'until' => $until];
+        }
+    } elseif ($op === 'ok') {
+        unset($db[$ipKey]);
+    }
+    if ($op !== 'check') {
+        ftruncate($fh, 0);
+        rewind($fh);
+        fwrite($fh, json_encode($db));
+    }
+    flock($fh, LOCK_UN);
+    fclose($fh);
+    return max(0, $wait);
+}
+
 if (isset($_POST['_login'])) {
     $postCsrf = $_POST['_login_csrf'] ?? '';
-    if ($postCsrf === '' || !hash_equals($loginCsrfCookie, $postCsrf)) {
+    if (!is_string($postCsrf) || $postCsrf === '' || !hash_equals($loginCsrfCookie, $postCsrf)) {
         $loginError = 'Login-Sicherheitstoken ungueltig - bitte Seite neu laden';
         showLoginPage($loginError, $loginCsrfCookie);
         exit;
     }
-    $realm = $_POST['realm'] ?? $authMethod;
-    $authResult = authenticateUser($_POST['user'] ?? '', $_POST['pass'] ?? '', $realm);
+    // The realm dropdown only matters in 'auto' mode. If the admin pinned
+    // AUTH_METHOD to 'pve' or 'pam', the client must not be able to switch it.
+    $postRealm = $_POST['realm'] ?? '';
+    $realm = ($authMethod === 'auto' && in_array($postRealm, ['pve', 'pam'], true)) ? $postRealm : $authMethod;
+    $loginUser = is_string($_POST['user'] ?? null) ? $_POST['user'] : '';
+    $loginPass = is_string($_POST['pass'] ?? null) ? $_POST['pass'] : '';
+    $clientIp = $_SERVER['REMOTE_ADDR'] ?? '';
+    $lockWait = loginThrottle('check', $clientIp, $loginUser);
+    if ($lockWait > 0) {
+        error_log("FloppyOps Lite login blocked (throttled) user={$loginUser} ip={$clientIp}");
+        showLoginPage('Zu viele Fehlversuche. Bitte in ' . (int)ceil($lockWait / 60) . ' Minute(n) erneut versuchen.', $loginCsrfCookie);
+        exit;
+    }
+    $authResult = authenticateUser($loginUser, $loginPass, $realm);
+    if (!$authResult['ok']) {
+        loginThrottle('fail', $clientIp, $loginUser);
+        error_log("FloppyOps Lite login failed user={$loginUser} ip={$clientIp}");
+        usleep(random_int(300000, 700000));
+    }
     if ($authResult['ok']) {
+        loginThrottle('ok', $clientIp, $loginUser);
         // Regenerate the session id on privilege change to prevent fixation:
         // an attacker who pre-set the visitor's PHPSESSID (e.g. via a sibling
         // service on the same host) would otherwise inherit the authed session.
@@ -255,12 +340,35 @@ if (isset($_POST['_login'])) {
         $_SESSION['authed'] = true;
         $_SESSION['auth_user'] = $authResult['user'];
         $_SESSION['auth_method'] = $authResult['method'];
-        header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?'));
+        $_SESSION['login_time'] = time();
+        $_SESSION['last_seen'] = time();
+        header('Location: ' . selfPath());
         exit;
     }
     $loginError = $authResult['error'] ?? 'Benutzername oder Passwort falsch';
 }
-if (isset($_GET['logout'])) { session_destroy(); header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?')); exit; }
+// Logout needs the session's CSRF token so a foreign page can't log the admin out.
+if (isset($_GET['logout'])) {
+    $t = $_GET['t'] ?? '';
+    if (is_string($t) && !empty($_SESSION['csrf']) && hash_equals($_SESSION['csrf'], $t)) {
+        session_destroy();
+    }
+    header('Location: ' . selfPath());
+    exit;
+}
+
+// Session lifetime: 12 h after login, or 2 h without any request.
+if (isset($_SESSION['authed'])) {
+    $now = time();
+    if ($now - ($_SESSION['login_time'] ?? $now) > 43200 || $now - ($_SESSION['last_seen'] ?? $now) > 7200) {
+        session_unset();
+        session_destroy();
+        session_start();
+    } else {
+        $_SESSION['last_seen'] = $now;
+        $_SESSION['login_time'] = $_SESSION['login_time'] ?? $now;
+    }
+}
 
 if (!isset($_SESSION['authed'])) {
     // API-Calls: 401 JSON statt Login-HTML
@@ -499,7 +607,8 @@ if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(32));
 $csrf = $_SESSION['csrf'];
 
 function csrf_check(): void {
-    if (($_POST['_csrf'] ?? '') !== ($_SESSION['csrf'] ?? '')) {
+    $token = $_POST['_csrf'] ?? '';
+    if (!is_string($token) || empty($_SESSION['csrf']) || !hash_equals($_SESSION['csrf'], $token)) {
         http_response_code(403);
         exit(json_encode(['ok' => false, 'error' => 'CSRF-Token ungueltig']));
     }
@@ -1469,7 +1578,7 @@ body::after {
             <a href="https://github.com/floppy007/floppyops-lite/issues/new?template=feature_request.md" target="_blank" style="color:var(--text3);display:flex;text-decoration:none;padding:4px;border-radius:4px;transition:color .2s" title="Feature Request" onmouseover="this.style.color='var(--blue)'" onmouseout="this.style.color='var(--text3)'">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
             </a>
-            <a href="?logout=1" style="color:var(--text3);display:flex;text-decoration:none;padding:4px;border-radius:4px;transition:color .2s" title="Logout" onmouseover="this.style.color='var(--red)'" onmouseout="this.style.color='var(--text3)'">
+            <a href="?logout=1&amp;t=<?= htmlspecialchars($_SESSION['csrf'] ?? '') ?>" style="color:var(--text3);display:flex;text-decoration:none;padding:4px;border-radius:4px;transition:color .2s" title="Logout" onmouseover="this.style.color='var(--red)'" onmouseout="this.style.color='var(--text3)'">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
             </a>
         </div>
