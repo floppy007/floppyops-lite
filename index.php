@@ -1622,6 +1622,8 @@ select { color-scheme: dark; }
     .toast-container { right: 16px; left: 16px; bottom: 16px; align-items: stretch; }
     .toast { width: auto; max-width: none; }
     .section-head > div:last-child { width: 100%; }
+    .seg { width: 100%; }
+    .seg .btn { flex: 1 0 auto; }
 }
 
 /* Bottom sheet on phones */
@@ -2101,7 +2103,7 @@ select { color-scheme: dark; }
 
         <!-- ZFS (eigener Tab) -->
         <div class="tab-panel" id="panel-zfs">
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+            <div class="section-head">
                 <div class="seg" role="tablist">
                     <button class="btn btn-sm zfs-sub active" data-zfstab="pools" onclick="zfsSwitchTab('pools',this)">Pools & Datasets</button>
                     <button class="btn btn-sm zfs-sub" data-zfstab="snaps" onclick="zfsSwitchTab('snaps',this)">Snapshots <span class="count" id="zfsSnapCount" style="margin-left:4px">0</span></button>
@@ -2156,7 +2158,7 @@ select { color-scheme: dark; }
             </div>
 
             <!-- Sub: Pools & Datasets -->
-            <div id="zfsTabPools">
+            <div id="zfsTabPools" style="overflow-x:auto">
                 <div id="zfsPools" style="margin-bottom:14px"></div>
                 <table class="data-table">
                     <thead><tr><th>Dataset</th><th>Belegt</th><th>Verfügbar</th><th>Mountpoint</th><th style="width:150px">Auslastung</th></tr></thead>
