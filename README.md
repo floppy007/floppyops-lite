@@ -7,12 +7,12 @@ FloppyOps Lite is a web UI that runs directly on your Proxmox VE host. It covers
 [![License](https://img.shields.io/badge/License-MIT%20with%20attribution-1f6feb)](LICENSE)
 [![PHP](https://img.shields.io/badge/PHP-8.x-777bb4)](#requirements)
 [![Proxmox VE](https://img.shields.io/badge/Proxmox_VE-8%20%7C%209-e57000)](#requirements)
-[![Version](https://img.shields.io/badge/Version-v1.5.0-0a7f5a)](#whats-new-in-v150)
+[![Version](https://img.shields.io/badge/Version-v1.5.1-0a7f5a)](#whats-new-in-v151)
 [![Issues](https://img.shields.io/badge/GitHub-Issues-111111?logo=github)](https://github.com/floppy007/floppyops-lite/issues)
 
 [Deutsch](#deutsch) | [English](#english)
 
-Current version: `v1.5.0`
+Current version: `v1.5.1`
 
 Quick links:
 - [Installation](#installation)
@@ -32,6 +32,15 @@ On a rented dedicated server with Proxmox VE, many routine tasks still mean logg
 - ZFS and VMs/CTs: snapshots, rollback, clones, guest hardware and network settings
 
 FloppyOps Lite handles these jobs from a self-hosted web UI, without an external SaaS service and without cluster management.
+
+## What's new in v1.5.1?
+
+Updates are signed. See the [CHANGELOG](CHANGELOG.md) for details.
+
+- The self-update and the auto-update cron only install releases whose signature matches the release key pinned on the host. The panel no longer installs the current state of `main`. When a check fails, nothing is installed, and the Updates tab shows the reason.
+- The updater runs as root from `/usr/local/sbin/floppyops-lite-update`. The code directory belongs to root, and only `data/` stays writable for the web server.
+- Plain HTTP requests to the panel are redirected to HTTPS. The redirect is only added to the panel's own nginx vhost, other sites on the host are not touched. If a local reverse proxy in front of the panel talks plain HTTP to it without `X-Forwarded-Proto`, create `/etc/floppyops-lite/no-https-redirect` before updating.
+- Existing installations switch over by themselves, see [Updating](#updating).
 
 ## What's new in v1.5.0?
 
@@ -186,7 +195,7 @@ This is a security release with breaking changes to authentication. Read the [CH
   - Detects PVE 8 (bookworm, .list) and PVE 9 (trixie, .sources DEB822)
   - Warnings for Enterprise without subscription, both repos active, or no PVE repo
   - Subscription status display
-- App self-update: version check against GitHub, one-click update (git pull or download)
+- App self-update: version check against GitHub, installs only signed releases (one click or on a schedule)
 - Auto-update for system and app on a configurable schedule (day and time)
 - Banner when a system reboot is required
 
@@ -270,20 +279,36 @@ The default directory name `server-admin` is historical. `setup.sh` and `update.
 
 ### Updating
 
-The panel can update itself (Updates tab). You can also update manually:
+The panel can update itself (Updates tab), and the auto-update can do it on a schedule. To update by hand, run as root:
 
 ```bash
-cd /var/www/server-admin
-bash update.sh
+floppyops-lite-update
 ```
 
-`bash update.sh` is the recommended way to update, for Git-based and non-Git installs alike.
+From v1.5.1 on, every update path installs only signed releases:
 
-- Git installs: pulls the latest code, validates the release tree, creates a backup and synchronizes the full app tree
-- Non-Git installs: use `bash update.sh --from /path/to/floppyops-lite`
-- `config.php` and `data/` are preserved
-- For Git-based installs, the worktree must be clean
-- The update button in the app uses the same `update.sh`
+- A release is a Git tag `vX.Y.Z`. Its tree contains `MANIFEST` (version and SHA-256 of every file) and `MANIFEST.sig`, an SSH signature over the manifest.
+- The updater downloads the tag archive from GitHub and checks the signature against `/etc/floppyops-lite/allowed_signers`. Only root can change that file. It then checks every file hash, the file list and the version. Nothing from the download runs before these checks pass.
+- Older versions are not installed (no downgrade). If a check fails, nothing changes; the reason goes to `/var/log/floppyops-lite-app-update.log` and the Updates tab.
+- A backup of the code is kept for each update (last 5). `config.php` and `data/` are kept.
+- `--from DIR` installs a release tree from a local directory, for hosts without access to GitHub. The same signature check applies.
+- `update.sh` in the install directory only hands over to `/usr/local/sbin/floppyops-lite-update`. A `.git` directory in the install directory is no longer used.
+
+**Switching from v1.5.0 or older.** The old updater still installs `main` once. After that, the next run of the new `update.sh` sets up signed updates. That run happens with the next auto-update, by the update button, or right away with:
+
+```bash
+sudo bash /var/www/server-admin/update.sh
+```
+
+It does this once:
+
+1. It installs the release key in `/etc/floppyops-lite/allowed_signers`. It takes the key from `keys/allowed_signers` in the installed code. If that copy is missing, it fetches the key over HTTPS from GitHub. Either way, the key is only accepted if its fingerprint matches the one written into `update.sh` (`SHA256:zjWGMgmEJfKvLXW3UES4QDULkaRnpdf04dB45RqvE2U`).
+2. It installs itself as `/usr/local/sbin/floppyops-lite-update`. It changes the owner of the code directory to root and leaves `data/` with `www-data`. It points the auto-update cron to the new updater and rewrites `/etc/sudoers.d/server-admin`. Afterwards the panel may only start `floppyops-lite-update --panel`.
+3. It installs the signed tag of the same version again, so that every file on the host matches the signed release.
+
+After that, every update is checked. A new release key arrives inside a release that is still signed with the old key.
+
+How a release is signed: [docs/RELEASING.md](docs/RELEASING.md).
 
 > **Upgrading from a version before v1.3.1:** the first update still runs your *old* `update.sh`, which only appends sudoers rules. To apply the hardened ruleset completely (remove the old `cp */chmod */pvesh *` catch-alls, add the new scoped rules), run `bash update.sh` once more afterwards, or run `sudo bash setup.sh` once. From v1.3.1 on, a single `update.sh` run regenerates `/etc/sudoers.d/server-admin` completely. Versions before v1.2.1 have no `update.sh` yet: run `sudo bash setup.sh` once, after that `update.sh` works. See [RELEASE_NOTES.md](RELEASE_NOTES.md#upgrade--update).
 
@@ -324,7 +349,12 @@ config.php          → Credentials + settings (not in Git, 0640 root:www-data)
 config.example.php  → Template for config.php
 lang.php            → Translations (DE/EN)
 setup.sh            → Automated setup script, writes /etc/sudoers.d/server-admin
-update.sh           → Update script, also refreshes sudoers + security headers
+update.sh           → Signed-release updater, installed as /usr/local/sbin/floppyops-lite-update
+MANIFEST(.sig)      → File hashes of the release and their signature
+keys/               → Public release key (allowed_signers)
+tools/release.sh    → Signs and checks a release (maintainers)
+tests/              → Tests for the updater
+docs/RELEASING.md   → How to sign and tag a release
 ```
 
 Modular PHP app without framework, database or external dependencies (apart from Chart.js for the traffic graph).
@@ -350,6 +380,15 @@ Wer einen Dedicated Server mit Proxmox VE mietet, landet für viele Alltagsaufga
 - ZFS und VMs/CTs: Snapshots, Rollback, Clone, Hardware- und Netzwerk-Anpassungen
 
 FloppyOps Lite erledigt diese Aufgaben in einer selbst gehosteten Weboberfläche auf deinem Proxmox-Host, ohne externe Plattform und ohne Cluster.
+
+### Was ist neu in v1.5.1?
+
+Updates sind signiert. Details im [CHANGELOG](CHANGELOG.md).
+
+- Selbst-Update und Auto-Update-Cron installieren nur noch Releases, deren Signatur zum auf dem Host hinterlegten Release-Schlüssel passt. Der aktuelle Stand von `main` wird nicht mehr installiert. Schlägt eine Prüfung fehl, wird nichts installiert, und der Updates-Tab zeigt den Grund.
+- Der Updater läuft als root aus `/usr/local/sbin/floppyops-lite-update`. Das Code-Verzeichnis gehört root, nur `data/` bleibt für den Webserver beschreibbar.
+- HTTP-Aufrufe des Panels werden auf HTTPS umgeleitet. Die Umleitung steht nur im nginx-vHost des Panels, andere Seiten auf dem Host bleiben unverändert. Spricht ein lokaler Reverse-Proxy vor dem Panel ohne `X-Forwarded-Proto` per HTTP mit ihm, vor dem Update `/etc/floppyops-lite/no-https-redirect` anlegen.
+- Bestehende Installationen stellen sich selbst um, siehe [Aktualisieren](#aktualisieren).
 
 ### Was ist neu in v1.5.0?
 
@@ -400,6 +439,7 @@ Das ist ein Security-Release mit Breaking Changes bei der Anmeldung. Vor dem Upg
 | ZFS | Eigener Tab: Pools, Datasets, Snapshots, Rollback, Clone (mit IPv6), Auto-Snapshots |
 | WireGuard | Tunnel-Info, Live Traffic, Peer Wizard, Config Import, Setup Scripts, Downloads, Log Viewer, Auto-Refresh, Firewall-Integration |
 | Security | Port-Scanner, PVE Firewall, Regeln verwalten, One-Click Block, Standard-Regeln, IPv6 NDP Proxy Check |
+| Updates | System-Updates, Repositories, App-Update nur mit signierten Releases, Auto-Update nach Zeitplan |
 | Navigation | 6 Tabs (Dashboard, Security, Network, ZFS, Updates, Help), Spinner, Hilfe mit Suche |
 | Auth | Realm-Dropdown (PVE/PAM), CSRF, IP-Whitelist (im Setup konfigurierbar) |
 | PVE Integration | Toolbar-Button, SSL Port 8443, apt-Hook |
@@ -469,20 +509,36 @@ Der Verzeichnisname `server-admin` ist historisch gewachsen. `setup.sh` und `upd
 
 ### Aktualisieren
 
-Das Panel kann sich selbst aktualisieren (Updates-Tab). Manuell geht es auch:
+Das Panel kann sich selbst aktualisieren (Updates-Tab), das Auto-Update erledigt das nach Zeitplan. Von Hand als root:
 
 ```bash
-cd /var/www/server-admin
-bash update.sh
+floppyops-lite-update
 ```
 
-`bash update.sh` ist der empfohlene Update-Weg, für Git- und Nicht-Git-Installationen.
+Ab v1.5.1 installiert jeder Update-Weg nur signierte Releases:
 
-- Git-Installationen: holen den neuesten Code, prüfen den Release-Dateisatz, legen ein Backup an und synchronisieren den vollständigen App-Baum
-- Nicht-Git-Installationen: `bash update.sh --from /pfad/zu/floppyops-lite`
-- `config.php` und `data/` bleiben erhalten
-- Bei Git-Installationen muss der Worktree sauber sein
-- Der Update-Button in der App nutzt dasselbe `update.sh`
+- Ein Release ist ein Git-Tag `vX.Y.Z`. Sein Dateibaum enthält `MANIFEST` (Version und SHA-256 jeder Datei) und `MANIFEST.sig`, eine SSH-Signatur über das Manifest.
+- Der Updater lädt das Tag-Archiv von GitHub und prüft die Signatur gegen `/etc/floppyops-lite/allowed_signers`. Diese Datei kann nur root ändern. Danach prüft er jede Prüfsumme, die Dateiliste und die Version. Aus dem Download läuft nichts, bevor diese Prüfungen bestanden sind.
+- Ältere Versionen werden nicht installiert (kein Downgrade). Schlägt eine Prüfung fehl, bleibt alles, wie es ist. Der Grund steht in `/var/log/floppyops-lite-app-update.log` und im Updates-Tab.
+- Pro Update bleibt eine Sicherung des Codes (die letzten 5). `config.php` und `data/` bleiben erhalten.
+- `--from VERZEICHNIS` installiert einen Release aus einem lokalen Verzeichnis, für Hosts ohne Zugang zu GitHub. Die Signaturprüfung gilt genauso.
+- `update.sh` im Installationsordner gibt nur an `/usr/local/sbin/floppyops-lite-update` weiter. Ein `.git`-Ordner im Installationsordner wird nicht mehr benutzt.
+
+**Umstieg von v1.5.0 oder älter.** Der alte Updater installiert noch einmal `main`. Danach richtet der nächste Lauf des neuen `update.sh` die signierten Updates ein. Dieser Lauf kommt mit dem nächsten Auto-Update oder über den Update-Button. Sofort geht es so:
+
+```bash
+sudo bash /var/www/server-admin/update.sh
+```
+
+Einmalig passiert dabei:
+
+1. Der Release-Schlüssel kommt nach `/etc/floppyops-lite/allowed_signers`. Er stammt aus `keys/allowed_signers` im installierten Code. Fehlt diese Datei, wird er über HTTPS von GitHub geholt. In beiden Fällen gilt er nur, wenn sein Fingerabdruck zu dem in `update.sh` eingetragenen passt (`SHA256:zjWGMgmEJfKvLXW3UES4QDULkaRnpdf04dB45RqvE2U`).
+2. Der Updater installiert sich als `/usr/local/sbin/floppyops-lite-update`. Das Code-Verzeichnis gehört danach root, `data/` bleibt bei `www-data`. Der Auto-Update-Cron zeigt auf den neuen Updater, und `/etc/sudoers.d/server-admin` wird neu geschrieben. Das Panel darf danach nur noch `floppyops-lite-update --panel` starten.
+3. Der signierte Tag derselben Version wird noch einmal installiert, damit jede Datei auf dem Host dem signierten Release entspricht.
+
+Danach wird jedes Update geprüft. Ein neuer Release-Schlüssel kommt mit einem Release, der noch mit dem alten Schlüssel signiert ist.
+
+Wie ein Release signiert wird: [docs/RELEASING.md](docs/RELEASING.md).
 
 > **Upgrade von einer Version vor v1.3.1:** Das erste Update läuft noch über deine *alte* `update.sh`, die sudoers-Regeln nur ergänzt. Damit das gehärtete Regelwerk vollständig greift (alte `cp */chmod */pvesh *`-Catch-alls entfernen, neue eng gefasste Regeln ergänzen), danach einmal zusätzlich `bash update.sh` ausführen oder einmalig `sudo bash setup.sh`. Ab v1.3.1 genügt ein einziger `update.sh`-Lauf: `/etc/sudoers.d/server-admin` wird komplett neu erzeugt. Versionen vor v1.2.1 haben noch kein `update.sh`: einmal `sudo bash setup.sh`, danach funktioniert `update.sh`. Siehe [RELEASE_NOTES.md](RELEASE_NOTES.md#upgrade--update).
 

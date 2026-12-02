@@ -46,6 +46,55 @@ function runLiteUpdateCommand(string $cmd): array {
     ];
 }
 
+// Root-owned updater that installs only signed releases (see update.sh).
+const LITE_UPDATER = '/usr/local/sbin/floppyops-lite-update';
+const LITE_UPDATER_STATUS = '/var/lib/floppyops-lite/update-status.json';
+
+function liteUpdaterMissingHint(): string {
+    return 'Signierte Updates sind noch nicht eingerichtet. Einmal als root ausführen: '
+        . dirname(__DIR__) . '/update.sh';
+}
+
+function readUpdaterStatus(): ?array {
+    $raw = @file_get_contents(LITE_UPDATER_STATUS);
+    $data = $raw ? json_decode($raw, true) : null;
+    if (!is_array($data)) return null;
+    return [
+        'time' => (int)($data['time'] ?? 0),
+        'result' => (string)($data['result'] ?? ''),
+        'installed' => (string)($data['installed'] ?? ''),
+        'latest' => (string)($data['latest'] ?? ''),
+        'message' => (string)($data['message'] ?? ''),
+    ];
+}
+
+// Highest vX.Y.Z tag on GitHub, cached for 10 minutes in data/. Whether that
+// tag is properly signed is decided by the updater, not here.
+function latestReleaseTag(): ?string {
+    $cache = dirname(__DIR__) . '/data/release-tags.json';
+    $cached = @json_decode((string)@file_get_contents($cache), true);
+    if (is_array($cached) && ($cached['time'] ?? 0) > time() - 600 && isset($cached['latest'])) {
+        return $cached['latest'] ?: null;
+    }
+    $ctx = stream_context_create(['http' => [
+        'timeout' => 5,
+        'header' => "User-Agent: FloppyOps-Lite\r\nAccept: application/vnd.github+json\r\n",
+    ]]);
+    $raw = @file_get_contents('https://api.github.com/repos/floppy007/floppyops-lite/tags?per_page=100', false, $ctx);
+    $tags = $raw ? json_decode($raw, true) : null;
+    if (!is_array($tags)) return null;
+    $latest = null;
+    foreach ($tags as $tag) {
+        $name = is_array($tag) ? (string)($tag['name'] ?? '') : '';
+        if (preg_match('/\Av(\d{1,4}\.\d{1,4}\.\d{1,4})\z/', $name, $m)
+            && ($latest === null || version_compare($m[1], $latest, '>'))) {
+            $latest = $m[1];
+        }
+    }
+    @file_put_contents($cache, json_encode(['time' => time(), 'latest' => $latest]));
+    return $latest;
+}
+
 function getAptCodename(): string {
     $codename = trim(shell_exec('lsb_release -cs 2>/dev/null') ?? '');
     if ($codename !== '') {
@@ -178,38 +227,33 @@ function handleUpdatesAPI(string $action): bool {
     // GET: Versionsvergleich lokal vs. GitHub
     if ($action === 'update-check') {
         $localVersion = APP_VERSION;
-        $installDir = __DIR__ . '/..';
-        $isGit = is_dir($installDir . '/.git') || is_dir(dirname($installDir) . '/.git');
-        if ($isGit && !is_dir($installDir . '/.git')) $installDir = dirname($installDir);
-
-        // Check latest version from GitHub
-        $ctx = stream_context_create(['http' => ['timeout' => 5, 'header' => "User-Agent: FloppyOps-Lite\r\n"]]);
-        $gh = @file_get_contents('https://raw.githubusercontent.com/floppy007/floppyops-lite/main/index.php', false, $ctx);
-        $remoteVersion = $localVersion;
-        if ($gh && preg_match("/define\('APP_VERSION',\s*'([^']+)'\)/", $gh, $m)) {
-            $remoteVersion = $m[1];
-        }
-        $updateAvailable = version_compare($remoteVersion, $localVersion, '>');
-
+        $remoteVersion = latestReleaseTag() ?? $localVersion;
         echo json_encode([
             'ok' => true,
             'local_version' => $localVersion,
             'remote_version' => $remoteVersion,
-            'update_available' => $updateAvailable,
-            'is_git' => $isGit,
-            'install_dir' => $installDir,
+            'update_available' => version_compare($remoteVersion, $localVersion, '>'),
+            'signed_updates' => is_file(LITE_UPDATER),
+            'install_dir' => dirname(__DIR__),
+            'last' => readUpdaterStatus(),
         ]);
         return true;
     }
 
-    // POST: Update durchfuehren (git pull oder Direct Download)
+    // POST: Update auf den neuesten signierten Release (root-Updater über sudo)
     if ($action === 'update-pull' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        $appDir = dirname(__DIR__);
-        $cmd = 'FLOPPYOPS_LITE_DEFER_PHP_FPM_RELOAD=1 '
-            . buildShellCommand(['/bin/bash', $appDir . '/update.sh', '--dir', $appDir]);
+        if (!is_file(LITE_UPDATER)) {
+            echo json_encode(['ok' => false, 'output' => liteUpdaterMissingHint()]);
+            return true;
+        }
+        $cmd = buildSudoCommand([LITE_UPDATER, '--panel']);
+        if ($cmd === null) {
+            echo json_encode(['ok' => false, 'output' => 'sudo fehlt']);
+            return true;
+        }
         $res = runLiteUpdateCommand($cmd);
-        echo json_encode(['ok' => $res['ok'], 'output' => $res['output']]);
+        echo json_encode(['ok' => $res['ok'], 'output' => $res['output'], 'last' => readUpdaterStatus()]);
         return true;
     }
 
@@ -561,10 +605,13 @@ SH;
         $cronFile = '/etc/cron.d/floppyops-lite-app-update';
         removeRootFile('/etc/cron.daily/floppyops-lite-app-update'); // remove old format
         if ($enabled) {
+            if (!is_file(LITE_UPDATER)) {
+                echo json_encode(['ok' => false, 'error' => liteUpdaterMissingHint()]);
+                return true;
+            }
             $dayField = $day === 0 ? '*' : (string)$day;
-            $appDir = dirname(__DIR__);
-            $cmd = buildShellCommand(['/bin/bash', $appDir . '/update.sh', '--dir', $appDir]);
-            $script = "# FloppyOps Lite App Auto-Update\n0 {$hour} * * {$dayField} root {$cmd} > /var/log/floppyops-lite-app-update.log 2>&1\n";
+            $cmd = LITE_UPDATER . ' --cron';
+            $script = "# FloppyOps Lite App Auto-Update (signed releases only)\n0 {$hour} * * {$dayField} root {$cmd} > /var/log/floppyops-lite-app-update.log 2>&1\n";
             $write = writeRootFile($cronFile, $script, 0644);
             if (!$write['ok']) {
                 echo json_encode(['ok' => false, 'error' => $write['error'], 'output' => $write['output'] ?? '']);

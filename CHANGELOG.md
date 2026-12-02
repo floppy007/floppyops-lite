@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.5.1 (2026-12-02): signed updates
+
+Updates are only installed from signed releases. The updater moved out of the web server's reach, and the panel redirects plain HTTP to HTTPS.
+
+### Security
+- **Signed releases only.** The self-update, the update button and the auto-update cron no longer install `main`. A release is a tag `vX.Y.Z` whose tree holds `MANIFEST` (format line, version, SHA-256 of every file) and `MANIFEST.sig`, an SSH signature (`ssh-keygen -Y sign`, namespace `floppyops-lite-release`). The updater checks the signature against `/etc/floppyops-lite/allowed_signers`, then the exact file list, every hash, no symlinks or `..` paths, and that MANIFEST version, tag and `APP_VERSION` match. Releases older than the installed version are refused. If a check fails, nothing is installed. The reason is written to `/var/log/floppyops-lite-app-update.log` and `/var/lib/floppyops-lite/update-status.json`, and the Updates tab shows it.
+- **Root-owned updater.** `update.sh` is installed as `/usr/local/sbin/floppyops-lite-update`. The copy in the install directory only hands over to it. The sudo rule for the panel allows exactly `floppyops-lite-update --panel`; the cron runs `--cron` as root.
+- **Code directory belongs to root.** Only `data/` stays `www-data` (0750); `config.php` is `root:www-data 0640`. Before, the web server user owned the code that root executed during updates.
+- **HTTP to HTTPS for the panel.** The updater adds `snippets/floppyops-lite-https-redirect.conf` to the panel's own server blocks that listen on plain HTTP. Requests that already came in over HTTPS at a proxy (`X-Forwarded-Proto: https`, e.g. Cloudflare) and ACME HTTP-01 challenges are not redirected. Other vhosts and `conf.d` are not changed. `nginx -t` runs first, and on failure the old files are restored. To switch the redirect off, create `/etc/floppyops-lite/no-https-redirect`. Do that before updating if the panel's plain-HTTP vhost sits behind a local reverse proxy that does not send `X-Forwarded-Proto`, otherwise requests loop.
+- The nginx block for internal paths also covers `keys/`, `tools/`, `tests/` and `MANIFEST`. It is now applied by `setup.sh` and on every update.
+
+### Changed
+- `update.sh --from DIR` only accepts a signed release tree. Git-based installs no longer use `git pull`. A `.git` directory in the install directory is left alone and is not used.
+- The Updates tab shows "Signed releases" as the update method, the time and result of the last run, and a notice when signed updates are not set up yet.
+- New: `tools/release.sh` signs and checks releases, `docs/RELEASING.md` describes the steps, `tests/update-signing.test.sh` tests the updater.
+
+### Upgrade
+- From v1.5.0 or older, the first update still runs the old updater and installs `main`. The next run of the new `update.sh` (the next auto-update, the update button, or `sudo bash update.sh`) sets up signed updates once. It installs the release key, but only if its fingerprint matches the one in `update.sh`. It also installs the updater in `/usr/local/sbin`, hands the code directory to root and rewrites cron and sudoers. Then it reinstalls the signed tag of the same version.
+
 ## v1.5.0 (2026-12-01): security fixes and a calmer interface
 
 Fixes from a new security audit, a login brake, and a reworked interface with a command palette, stacked toasts and bottom sheets on phones.

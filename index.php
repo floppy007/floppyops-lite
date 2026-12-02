@@ -11,7 +11,7 @@
 // ║    5. JavaScript Module                      (js/*.js)         ║
 // ╚══════════════════════════════════════════════════════════════════╝
 
-define('APP_VERSION', '1.5.0');
+define('APP_VERSION', '1.5.1');
 require_once __DIR__ . '/config.php';
 // Harden session cookie before the session is started: HttpOnly blocks JS access,
 // Secure pins the cookie to TLS connections (the panel is reachable on :8443 with

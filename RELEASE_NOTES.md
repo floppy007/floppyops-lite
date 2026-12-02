@@ -12,7 +12,15 @@ in [CHANGELOG.md](CHANGELOG.md).
 
 ### DE — Deutsch
 
-**Normales Update (ab v1.2.1):**
+**Normales Update (ab v1.5.1, nur signierte Releases):**
+
+    sudo floppyops-lite-update
+
+**Umstieg von v1.5.0 oder älter auf signierte Updates:** nach dem ersten Update
+einmal `sudo bash /var/www/server-admin/update.sh` (oder den nächsten
+Auto-Update-Lauf abwarten). Details im README unter „Aktualisieren“.
+
+**Update von v1.2.1 bis v1.5.0 (alter Weg):**
 
     cd /var/www/server-admin && ./update.sh
 
@@ -35,7 +43,15 @@ dauerhaft.
 
 ### EN — English
 
-**Normal update (v1.2.1 and newer):**
+**Normal update (v1.5.1 and newer, signed releases only):**
+
+    sudo floppyops-lite-update
+
+**Switching from v1.5.0 or older to signed updates:** after the first update,
+run `sudo bash /var/www/server-admin/update.sh` once (or wait for the next
+auto-update). Details in the README under "Updating".
+
+**Updating v1.2.1 to v1.5.0 (old way):**
 
     cd /var/www/server-admin && ./update.sh
 
@@ -54,6 +70,36 @@ and validates `/etc/sudoers.d/server-admin`.
 
 **Very old installs (v1.1.x / v1.2.0):** these predate `update.sh`. Run
 `sudo ./setup.sh` once; `update.sh` works from then on.
+
+---
+
+## v1.5.1 (2026-12-02)
+
+### DE: Deutsch
+
+**Signierte Updates.**
+
+**Geändert**
+- Das Panel installiert nur noch signierte Releases. Vor jedem Update prüft es die Signatur und jede Datei. Schlägt die Prüfung fehl, wird nichts installiert, und im Updates-Tab steht der Grund.
+- Der Updater liegt jetzt unter `/usr/local/sbin/floppyops-lite-update` und gehört root, genauso wie das Code-Verzeichnis. Nur `data/` bleibt für den Webserver beschreibbar.
+- Das Panel leitet HTTP auf HTTPS um. Die Umleitung steht nur in seinem eigenen nginx-vHost.
+- Der Updates-Tab zeigt, wann das letzte Update lief und mit welchem Ergebnis.
+
+**Umstieg**
+- Von v1.5.0 oder älter: Das erste Update installiert noch über den alten Weg. Der nächste Lauf richtet die signierten Updates einmalig ein. Er kommt mit dem nächsten Auto-Update oder über den Update-Button. Sofort geht es mit `sudo bash /var/www/server-admin/update.sh`. Danach steht im Updates-Tab „Signierte Releases“.
+
+### EN: English
+
+**Signed updates.**
+
+**Changed**
+- The panel only installs signed releases. Before each update it checks the signature and every file. If a check fails, nothing is installed and the Updates tab shows why.
+- The updater now lives in `/usr/local/sbin/floppyops-lite-update`. It belongs to root, and so does the code directory. Only `data/` stays writable for the web server.
+- The panel redirects HTTP to HTTPS, only in its own nginx vhost.
+- The Updates tab shows when the last update ran and how it went.
+
+**Switching over**
+- From v1.5.0 or older: the first update still installs the old way. The next run sets up signed updates once. It comes with the next auto-update, or you can start it with the update button. To do it right away, run `sudo bash /var/www/server-admin/update.sh`. Afterwards the Updates tab shows "Signed releases".
 
 ---
 

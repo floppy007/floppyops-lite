@@ -24,8 +24,10 @@ const UPD_TEXT = {
     installedLabel: T.updates_installed_label,
     availableLabel: T.updates_available_label,
     methodLabel: T.updates_method_label,
-    methodGit: T.updates_method_git,
-    methodDownload: T.updates_method_download,
+    methodSigned: T.updates_method_signed,
+    lastRun: T.updates_last_run,
+    signedMissing: T.updates_signed_missing,
+    verifyFailed: T.updates_verify_failed,
     versionAvailable: T.updates_version_available,
     repoWarnBoth: T.updates_repo_warn_both,
     repoWarnNoSub: T.updates_repo_warn_no_sub,
@@ -74,7 +76,8 @@ async function loadUpdates() {
             let html = '<div style="display:flex;flex-direction:column;gap:6px">';
             html += '<div style="display:flex;justify-content:space-between"><span style="color:var(--text3)">' + UPD_TEXT.installedLabel + ':</span><span style="font-family:var(--mono);font-weight:600">v' + escapeHtml(app.local_version) + '</span></div>';
             html += '<div style="display:flex;justify-content:space-between"><span style="color:var(--text3)">' + UPD_TEXT.availableLabel + ':</span><span style="font-family:var(--mono)">v' + escapeHtml(app.remote_version) + '</span></div>';
-            html += '<div style="display:flex;justify-content:space-between"><span style="color:var(--text3)">' + UPD_TEXT.methodLabel + ':</span><span>' + (app.is_git ? UPD_TEXT.methodGit : UPD_TEXT.methodDownload) + '</span></div>';
+            html += '<div style="display:flex;justify-content:space-between"><span style="color:var(--text3)">' + UPD_TEXT.methodLabel + ':</span><span>' + UPD_TEXT.methodSigned + '</span></div>';
+            html += renderUpdaterStatus(app);
             if (app.update_available) {
                 html += '<div style="margin-top:6px;padding:8px 12px;background:rgba(122,180,240,.06);border:1px solid rgba(122,180,240,.15);border-radius:6px;display:flex;align-items:center;gap:8px">';
                 html += '<span style="color:var(--blue);font-weight:600">v' + escapeHtml(app.remote_version) + ' ' + UPD_TEXT.versionAvailable + '</span>';
@@ -282,6 +285,23 @@ async function monitorAptUpgrade(btn, outEl) {
             return;
         }
     }
+}
+
+// Last result of the root updater (signature check, install, errors).
+function renderUpdaterStatus(app) {
+    const warnIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
+    const box = (title, text) => '<div role="status" style="margin-top:6px;padding:8px 12px;border:1px solid var(--yellow);border-radius:6px;display:flex;gap:8px;align-items:flex-start;color:var(--text)">'
+        + '<span style="color:var(--yellow);flex:none;margin-top:2px">' + warnIcon + '</span><span><strong>' + escapeHtml(title) + '</strong> ' + escapeHtml(text) + '</span></div>';
+    if (!app.signed_updates) {
+        return box(UPD_TEXT.signedMissing, (app.install_dir || '/var/www/server-admin') + '/update.sh');
+    }
+    const last = app.last;
+    if (!last || !last.time) return '';
+    const when = new Date(last.time * 1000).toLocaleString();
+    if (last.result === 'verify-failed' || last.result === 'error') {
+        return box(UPD_TEXT.verifyFailed + ' (' + when + '):', last.message || '');
+    }
+    return '<div style="display:flex;justify-content:space-between;gap:12px"><span style="color:var(--text3)">' + UPD_TEXT.lastRun + ':</span><span style="text-align:right">' + escapeHtml(when) + ', ' + escapeHtml(last.message || last.result) + '</span></div>';
 }
 
 async function appUpdate(btnEl) {

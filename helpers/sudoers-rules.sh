@@ -139,7 +139,11 @@ emit_sudoers_rules() {
     echo "www-data ALL=(root) NOPASSWD: /usr/bin/cp /tmp/* /etc/pve/lxc/*"
     echo "www-data ALL=(root) NOPASSWD: /usr/bin/cp /tmp/* /etc/pve/qemu-server/*"
     echo "www-data ALL=(root) NOPASSWD: /usr/bin/ss -tlnpH"
-    # Self-Update + System Updates
+    # Self-Update: only the root-owned updater with one fixed argument. It
+    # installs nothing that isn't a signed release, so the panel can start it.
+    echo "Defaults!/usr/local/sbin/floppyops-lite-update env_reset"
+    echo "www-data ALL=(root) NOPASSWD: /usr/local/sbin/floppyops-lite-update --panel"
+    # System Updates
     echo "www-data ALL=(root) NOPASSWD: /usr/local/libexec/floppyops-lite/pam_auth.py --user *"
     echo "www-data ALL=(root) NOPASSWD: /usr/bin/systemctl list-units --type=service --all php*-fpm.service --no-legend"
     echo "www-data ALL=(root) NOPASSWD: /usr/bin/systemctl reload php*-fpm.service"

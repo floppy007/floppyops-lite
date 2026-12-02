@@ -1,118 +1,394 @@
 #!/bin/bash
 #
-# FloppyOps Lite — Update Script
-# Aktualisiert eine bestehende Installation auf die neueste Version.
+# FloppyOps Lite: updater
+#
+# Installs only signed releases. A release is a git tag vX.Y.Z whose tree
+# contains MANIFEST (version + SHA-256 of every file) and MANIFEST.sig, an
+# SSH signature made with `ssh-keygen -Y sign`. The signature is checked
+# against the public key in /etc/floppyops-lite/allowed_signers, which only
+# root can change. Nothing from a downloaded tree is executed before the
+# signature and every file hash have been checked.
+#
+# Installed as /usr/local/sbin/floppyops-lite-update (root-owned). The copy
+# in the install directory only forwards to it.
 #
 # Usage:
-#   bash update.sh                  # Update aus Git (wenn .git vorhanden)
-#   bash update.sh --from /pfad     # Update aus lokalem Verzeichnis
+#   floppyops-lite-update                 update to the newest signed release
+#   floppyops-lite-update --cron          same, for the cron job
+#   floppyops-lite-update --panel         same, started from the panel (sudo)
+#   floppyops-lite-update --from DIR      install a signed release tree from DIR
+#   floppyops-lite-update --verify DIR    only check the signature of DIR
+#   floppyops-lite-update --migrate-only  set up key, updater and permissions
+#   floppyops-lite-update --nginx-harden  only (re)apply the panel nginx rules
+#
+# Options: --dir INSTALL_DIR, --reinstall (allow the installed version again),
+#          --no-system (skip sudoers/PAM/nginx/cron/php-fpm, for tests)
 #
 set -euo pipefail
+umask 022
+export LC_ALL=C
 
-# ── Colors ────────────────────────────────────────────────
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-CYAN='\033[0;36m'
-BOLD='\033[1m'
-NC='\033[0m'
+# The FLOPPYOPS_LITE_* overrides below exist for tests only. When another
+# user starts the updater through sudo (the panel), they are dropped, whatever
+# the sudo environment settings of the host are.
+if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]] || [[ " $* " == *" --panel "* ]]; then
+    while IFS= read -r _v; do
+        [[ -n "$_v" ]] && unset "$_v"
+    done < <(compgen -e | grep '^FLOPPYOPS_LITE_' || true)
+    unset _v
+fi
 
-ok()   { echo -e "  ${GREEN}✓${NC}  $1"; }
-warn() { echo -e "  ${YELLOW}⚠${NC}  $1"; }
-fail() { echo -e "  ${RED}✗${NC}  $1"; }
-info() { echo -e "  ${CYAN}ℹ${NC}  $1"; }
-cleanup() { [[ -n "${WORK_DIR:-}" && -d "${WORK_DIR:-}" ]] && rm -rf "$WORK_DIR"; }
-trap cleanup EXIT
+# ── Constants ─────────────────────────────────────────────
+REPO_SLUG="floppy007/floppyops-lite"
+SBIN_PATH="${FLOPPYOPS_LITE_SBIN:-/usr/local/sbin/floppyops-lite-update}"
+ETC_DIR="${FLOPPYOPS_LITE_ETC_DIR:-/etc/floppyops-lite}"
+STATE_DIR="${FLOPPYOPS_LITE_STATE_DIR:-/var/lib/floppyops-lite}"
+SIGNERS_FILE="$ETC_DIR/allowed_signers"
+STATUS_FILE="$STATE_DIR/update-status.json"
+SIGN_PRINCIPAL="release@floppyops-lite"
+SIGN_NAMESPACE="floppyops-lite-release"
+MANIFEST_FORMAT="floppyops-lite-manifest 1"
+# Fingerprint of the key in keys/allowed_signers. It is only used once, when an
+# installation has no /etc/floppyops-lite/allowed_signers yet. Later key
+# changes arrive inside a release signed with the previous key.
+RELEASE_KEY_FPR="SHA256:zjWGMgmEJfKvLXW3UES4QDULkaRnpdf04dB45RqvE2U"
+TAGS_URL="${FLOPPYOPS_LITE_TAGS_URL:-https://api.github.com/repos/$REPO_SLUG/tags?per_page=100}"
+ARCHIVE_URL_BASE="https://codeload.github.com/$REPO_SLUG/tar.gz/refs/tags"
+KEY_URL="https://raw.githubusercontent.com/$REPO_SLUG/main/keys/allowed_signers"
+# Overridable for tests only (see above).
+NGINX_DIR="${FLOPPYOPS_LITE_NGINX_DIR:-/etc/nginx}"
+NGINX_BIN="${FLOPPYOPS_LITE_NGINX_BIN:-nginx}"
+NGINX_SNIPPETS="$NGINX_DIR/snippets"
+DENY_SNIPPET="$NGINX_SNIPPETS/floppyops-lite-deny.conf"
+REDIRECT_SNIPPET="$NGINX_SNIPPETS/floppyops-lite-https-redirect.conf"
+MAX_CANDIDATES=10
 
-run_root_cmd() {
-    if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
-        "$@"
-    else
-        sudo -n "$@"
-    fi
-}
+# ── Output ────────────────────────────────────────────────
+if [[ -t 1 ]]; then
+    RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
+else
+    RED=''; GREEN=''; YELLOW=''; CYAN=''; BOLD=''; NC=''
+fi
+ok()   { echo -e "  ${GREEN}ok${NC}    $1"; }
+warn() { echo -e "  ${YELLOW}warn${NC}  $1"; }
+fail() { echo -e "  ${RED}fail${NC}  $1" >&2; }
+info() { echo -e "  ${CYAN}info${NC}  $1"; }
 
-download_release_to_temp() {
-    WORK_DIR="$(mktemp -d /tmp/floppyops-lite-update-XXXXXX)"
-    local archive="$WORK_DIR/release.tar.gz"
-
-    info "Kein Git-Repository erkannt, lade Release-Archiv von GitHub..."
-    curl -L --fail -A "FloppyOps-Lite" \
-        -o "$archive" \
-        "https://codeload.github.com/floppy007/floppyops-lite/tar.gz/refs/heads/main"
-
-    tar -xzf "$archive" -C "$WORK_DIR"
-
-    local extracted_dir
-    extracted_dir="$(find "$WORK_DIR" -maxdepth 1 -mindepth 1 -type d -name 'floppyops-lite-*' | head -n 1)"
-    [[ -n "$extracted_dir" ]] || { fail "Entpacktes Release-Verzeichnis nicht gefunden"; exit 1; }
-
-    SOURCE_DIR="$extracted_dir"
-}
-
-reload_php_fpm() {
-    local units=()
-    while IFS= read -r unit; do
-        [[ -n "$unit" ]] && units+=("$unit")
-    done < <(run_root_cmd systemctl list-units --type=service --all 'php*-fpm.service' --no-legend 2>/dev/null | awk '{print $1}')
-
-    if [[ ${#units[@]} -eq 0 ]]; then
-        warn "Keine php-fpm systemd Units gefunden, ueberspringe Reload"
-        return 0
-    fi
-
-    if [[ "${FLOPPYOPS_LITE_DEFER_PHP_FPM_RELOAD:-0}" == "1" ]]; then
-        (
-            sleep 1
-            local unit
-            for unit in "${units[@]}"; do
-                if run_root_cmd systemctl reload "$unit" 2>/dev/null; then
-                    continue
-                fi
-                run_root_cmd systemctl restart "$unit" >/dev/null 2>&1 || true
-            done
-        ) >/dev/null 2>&1 &
-        ok "PHP-FPM Reload im Hintergrund geplant"
-        return 0
-    fi
-
-    local unit
-    for unit in "${units[@]}"; do
-        if run_root_cmd systemctl reload "$unit" 2>/dev/null; then
-            ok "PHP-FPM neu geladen: $unit"
-            continue
-        fi
-
-        warn "Reload fehlgeschlagen, versuche Restart: $unit"
-        run_root_cmd systemctl restart "$unit"
-        ok "PHP-FPM neu gestartet: $unit"
+WORK_DIRS=()
+cleanup() {
+    local d
+    for d in "${WORK_DIRS[@]+"${WORK_DIRS[@]}"}"; do
+        [[ -n "$d" && -d "$d" ]] && rm -rf -- "$d"
     done
 }
+trap cleanup EXIT
 
-require_file() {
-    local file="$1"
-    [[ -f "$file" ]] || { fail "Pflichtdatei fehlt: $file"; exit 1; }
+# Sets NEW_DIR. Not called in a subshell, so the cleanup list stays complete.
+new_work_dir() {
+    NEW_DIR="$(mktemp -d /tmp/floppyops-lite-update-XXXXXX)"
+    WORK_DIRS+=("$NEW_DIR")
 }
 
-require_dir() {
-    local dir="$1"
-    [[ -d "$dir" ]] || { fail "Pflichtverzeichnis fehlt: $dir"; exit 1; }
+json_escape() {
+    local s="${1//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\n'/ }"
+    s="${s//$'\r'/ }"
+    s="${s//$'\t'/ }"
+    s="$(printf '%s' "$s" | tr -d '\000-\037\177')"
+    printf '%s' "$s"
 }
 
-# Regeneriert /etc/sudoers.d/server-admin VOLLSTÄNDIG aus der gemeinsamen Quelle
-# helpers/sudoers-rules.sh und ersetzt die Datei atomar. Anders als das frühere
-# additive ensure_sudoers_line() entfernt das auch veraltete/zu breite Altregeln
-# (cp */chmod */chown */iptables */pvesh */cat /etc/pve/*) auf bestehenden Hosts.
+# result: ok | up-to-date | migrated | verify-failed | error
+write_status() {
+    local result="$1" message="$2" latest="${3:-}"
+    [[ "$NO_SYSTEM" == "1" && -z "${FLOPPYOPS_LITE_STATE_DIR:-}" ]] && return 0
+    mkdir -p "$STATE_DIR"
+    chmod 0755 "$STATE_DIR"
+    local tmp
+    tmp="$(mktemp "$STATE_DIR/.status.XXXXXX")"
+    printf '{"time":%s,"result":"%s","installed":"%s","latest":"%s","message":"%s"}\n' \
+        "$(date +%s)" "$(json_escape "$result")" "$(json_escape "$(installed_version)")" \
+        "$(json_escape "$latest")" "$(json_escape "$message")" > "$tmp"
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "$STATUS_FILE"
+}
+
+die_status() {
+    local result="$1" message="$2" latest="${3:-}"
+    fail "$message"
+    write_status "$result" "$message" "$latest" || true
+    exit 1
+}
+
+# ── Versions ──────────────────────────────────────────────
+valid_version() { [[ "$1" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]; }
+
+# true if $1 > $2
+version_gt() {
+    [[ "$1" != "$2" ]] && [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" == "$1" ]]
+}
+
+tree_version() {
+    grep -oP "define\('APP_VERSION',\s*'\K[0-9]+\.[0-9]+\.[0-9]+(?=')" "$1/index.php" 2>/dev/null | head -n1 || true
+}
+
+installed_version() {
+    local v
+    v="$(tree_version "$INSTALL_DIR")"
+    printf '%s' "${v:-0.0.0}"
+}
+
+# ── Signature and manifest check ──────────────────────────
+# Checks a release tree. $1 = tree, $2 = expected version (optional).
+# Prints the version and returns 0, or prints the reason and returns 1.
+verify_release_tree() {
+    local tree="$1" expected="${2:-}"
+    local manifest="$tree/MANIFEST" sig="$tree/MANIFEST.sig"
+
+    [[ -f "$SIGNERS_FILE" ]] || { echo "kein Release-Schlüssel ($SIGNERS_FILE fehlt)"; return 1; }
+    # Before any file of the tree is read: only regular files and directories.
+    if [[ -L "$tree" || -n "$(find "$tree" -mindepth 1 ! -type f ! -type d -print -quit)" ]]; then
+        echo "Release enthält Symlinks oder Sonderdateien"; return 1
+    fi
+    [[ -f "$manifest" && ! -L "$manifest" ]] || { echo "MANIFEST fehlt (kein signierter Release)"; return 1; }
+    [[ -f "$sig" && ! -L "$sig" ]] || { echo "MANIFEST.sig fehlt (kein signierter Release)"; return 1; }
+
+    if ! ssh-keygen -Y verify -f "$SIGNERS_FILE" -I "$SIGN_PRINCIPAL" -n "$SIGN_NAMESPACE" \
+            -s "$sig" < "$manifest" >/dev/null 2>&1; then
+        echo "Signatur ungültig oder von einem unbekannten Schlüssel"
+        return 1
+    fi
+
+    # From here on the MANIFEST content is trusted.
+    local first version line
+    first="$(head -n1 "$manifest")"
+    [[ "$first" == "$MANIFEST_FORMAT" ]] || { echo "unbekanntes MANIFEST-Format"; return 1; }
+    version="$(grep -m1 -E '^version [0-9]+\.[0-9]+\.[0-9]+$' "$manifest" | cut -d' ' -f2 || true)"
+    valid_version "$version" || { echo "MANIFEST ohne gültige Version"; return 1; }
+    if [[ -n "$expected" && "$version" != "$expected" ]]; then
+        echo "Version im MANIFEST ($version) passt nicht zum Tag (v$expected)"
+        return 1
+    fi
+    if [[ "$(tree_version "$tree")" != "$version" ]]; then
+        echo "APP_VERSION in index.php passt nicht zum MANIFEST ($version)"
+        return 1
+    fi
+
+    local listed actual sums
+    listed="$(mktemp)"; actual="$(mktemp)"; sums="$(mktemp)"
+    local bad=""
+    while IFS= read -r line; do
+        case "$line" in
+            "$MANIFEST_FORMAT"|version\ *) continue ;;
+            sha256\ *)
+                if [[ "$line" =~ ^sha256\ ([0-9a-f]{64})\ ([A-Za-z0-9._/@+-]+)$ ]]; then
+                    local h="${BASH_REMATCH[1]}" p="${BASH_REMATCH[2]}"
+                    if [[ "$p" == /* || "/$p/" == */../* || "/$p/" == */./* || "$p" == MANIFEST || "$p" == MANIFEST.sig ]]; then
+                        bad="unzulässiger Pfad im MANIFEST: $p"; break
+                    fi
+                    printf '%s\n' "$p" >> "$listed"
+                    printf '%s  %s\n' "$h" "$p" >> "$sums"
+                else
+                    bad="unlesbare MANIFEST-Zeile"; break
+                fi
+                ;;
+            *) bad="unbekannte MANIFEST-Zeile"; break ;;
+        esac
+    done < "$manifest"
+    if [[ -n "$bad" ]]; then rm -f "$listed" "$actual" "$sums"; echo "$bad"; return 1; fi
+
+    if [[ -n "$(find "$tree" -mindepth 1 ! -type f ! -type d -print -quit)" ]]; then
+        rm -f "$listed" "$actual" "$sums"; echo "Release enthält Symlinks oder Sonderdateien"; return 1
+    fi
+    (cd "$tree" && find . -type f ! -path ./MANIFEST ! -path ./MANIFEST.sig -printf '%P\n') | sort > "$actual"
+    sort -o "$listed" "$listed"
+    if [[ -n "$(sort "$listed" | uniq -d)" ]]; then
+        rm -f "$listed" "$actual" "$sums"; echo "MANIFEST listet Dateien doppelt"; return 1
+    fi
+    if ! cmp -s "$listed" "$actual"; then
+        local extra missing
+        extra="$(comm -13 "$listed" "$actual" | head -n3 | tr '\n' ' ')"
+        missing="$(comm -23 "$listed" "$actual" | head -n3 | tr '\n' ' ')"
+        rm -f "$listed" "$actual" "$sums"
+        echo "Dateiliste weicht vom MANIFEST ab (zusätzlich: ${extra:-keine}; fehlt: ${missing:-keine})"
+        return 1
+    fi
+    if ! (cd "$tree" && sha256sum --quiet --strict -c "$sums") >/dev/null 2>&1; then
+        local which
+        which="$(cd "$tree" && sha256sum --quiet -c "$sums" 2>/dev/null | head -n1 | cut -d: -f1 || true)"
+        rm -f "$listed" "$actual" "$sums"
+        echo "Prüfsumme stimmt nicht${which:+: $which}"
+        return 1
+    fi
+    rm -f "$listed" "$actual" "$sums"
+    printf '%s\n' "$version"
+    return 0
+}
+
+# ── Release key ───────────────────────────────────────────
+key_fingerprints() {
+    # Prints the fingerprint of every key line in an allowed_signers file.
+    local file="$1" line keyfile
+    keyfile="$(mktemp)"
+    while IFS= read -r line; do
+        [[ -z "$line" || "$line" == \#* ]] && continue
+        printf '%s\n' "$line" | grep -oE '(ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9-]+|sk-ssh-ed25519@openssh.com|sk-ecdsa-sha2-nistp256@openssh.com) [A-Za-z0-9+/=]+' > "$keyfile" || continue
+        ssh-keygen -lf "$keyfile" 2>/dev/null | awk '{print $2}'
+    done < "$file"
+    rm -f "$keyfile"
+}
+
+valid_signers_file() {
+    # Only lines for our principal and namespace are accepted.
+    local file="$1" line n=0
+    while IFS= read -r line; do
+        [[ -z "$line" || "$line" == \#* ]] && continue
+        [[ "$line" =~ ^release@floppyops-lite\ namespaces=\"floppyops-lite-release\"\ (ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9-]+|sk-ssh-ed25519@openssh.com|sk-ecdsa-sha2-nistp256@openssh.com)\ [A-Za-z0-9+/=]+(\ .*)?$ ]] || return 1
+        n=$((n + 1))
+    done < "$file"
+    [[ $n -gt 0 ]]
+}
+
+install_signers_file() {
+    local src="$1"
+    mkdir -p "$ETC_DIR"
+    chmod 0755 "$ETC_DIR"
+    install -o root -g root -m 0644 "$src" "$SIGNERS_FILE"
+}
+
+# First run only: take the key from the local tree or over HTTPS, but only if
+# its fingerprint matches RELEASE_KEY_FPR in this script.
+bootstrap_signers() {
+    [[ -f "$SIGNERS_FILE" ]] && return 0
+    local candidate="" c
+    for c in "$SCRIPT_DIR/keys/allowed_signers" "$INSTALL_DIR/keys/allowed_signers"; do
+        if [[ -f "$c" ]] && valid_signers_file "$c" && key_fingerprints "$c" | grep -qxF "$RELEASE_KEY_FPR"; then
+            candidate="$c"; break
+        fi
+    done
+    if [[ -z "$candidate" ]]; then
+        local dl
+        new_work_dir
+        dl="$NEW_DIR/allowed_signers"
+        info "Lade Release-Schlüssel einmalig über HTTPS"
+        if curl -fsSL --proto '=https' --tlsv1.2 --max-time 30 --max-filesize 65536 -A "FloppyOps-Lite" -o "$dl" "$KEY_URL" \
+                && valid_signers_file "$dl" && key_fingerprints "$dl" | grep -qxF "$RELEASE_KEY_FPR"; then
+            candidate="$dl"
+        fi
+    fi
+    [[ -n "$candidate" ]] || die_status error "Release-Schlüssel nicht gefunden oder Fingerabdruck passt nicht ($RELEASE_KEY_FPR)"
+    install_signers_file "$candidate"
+    ok "Release-Schlüssel installiert ($RELEASE_KEY_FPR)"
+}
+
+# A verified release may carry a new key (rotation). It was signed with the
+# previous key, so it is trusted.
+update_signers_from_tree() {
+    local tree="$1" src="$1/keys/allowed_signers"
+    [[ -f "$src" ]] || return 0
+    cmp -s "$src" "$SIGNERS_FILE" && return 0
+    valid_signers_file "$src" || { warn "keys/allowed_signers im Release ist ungültig, Schlüssel bleibt"; return 0; }
+    install_signers_file "$src"
+    ok "Release-Schlüssel aus signiertem Release übernommen"
+}
+
+# ── Fetching releases ─────────────────────────────────────
+list_remote_versions() {
+    curl -fsSL --proto '=https' --tlsv1.2 --max-time 30 -A "FloppyOps-Lite" "$TAGS_URL" \
+        | grep -oE '"name": *"v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}"' \
+        | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' \
+        | sort -uV
+}
+
+# Downloads tag v$1 and sets FETCHED_TREE to the extracted tree.
+fetch_release_tree() {
+    local version="$1" dir archive top
+    FETCHED_TREE=""
+    new_work_dir
+    dir="$NEW_DIR"
+    archive="$dir/release.tar.gz"
+    curl -fsSL --proto '=https' --tlsv1.2 --max-time 120 --max-filesize 52428800 -A "FloppyOps-Lite" \
+        -o "$archive" "$ARCHIVE_URL_BASE/v$version" || return 1
+    mkdir "$dir/x"
+    tar -xzf "$archive" -C "$dir/x" --no-same-owner --no-same-permissions 2>/dev/null || return 1
+    top="$(find "$dir/x" -mindepth 1 -maxdepth 1)"
+    [[ -n "$top" && "$(printf '%s\n' "$top" | wc -l)" -eq 1 && -d "$top" && ! -L "$top" ]] || return 1
+    FETCHED_TREE="$top"
+}
+
+# ── Installing ────────────────────────────────────────────
+require_file() { [[ -f "$1" ]] || { fail "Pflichtdatei fehlt: $1"; return 1; }; }
+require_dir()  { [[ -d "$1" ]] || { fail "Pflichtverzeichnis fehlt: $1"; return 1; }; }
+
+validate_tree() {
+    local tree="$1"
+    require_file "$tree/index.php" && require_file "$tree/lang.php" \
+        && require_file "$tree/setup.sh" && require_file "$tree/update.sh" \
+        && require_dir "$tree/api" && require_dir "$tree/helpers" && require_dir "$tree/js" \
+        && require_file "$tree/helpers/pam_auth.py" && require_file "$tree/helpers/sudoers-rules.sh" \
+        || return 1
+    if command -v php >/dev/null 2>&1; then
+        local f
+        while IFS= read -r f; do
+            php -l "$f" >/dev/null || { fail "PHP-Syntaxfehler: $f"; return 1; }
+        done < <(find "$tree" -maxdepth 2 -type f -name '*.php' | sort)
+    fi
+}
+
+set_permissions() {
+    # data/ and config.php may have been written by www-data: never follow a
+    # symlink there, and leave the content of data/ alone.
+    if [[ -L "$INSTALL_DIR/data" ]]; then
+        fail "$INSTALL_DIR/data ist ein Symlink, Rechte nicht gesetzt"; return 1
+    fi
+    find "$INSTALL_DIR" -path "$INSTALL_DIR/data" -prune -o -path "$INSTALL_DIR/config.php" -prune \
+        -o -exec chown -h root:root {} +
+    find "$INSTALL_DIR" -path "$INSTALL_DIR/data" -prune -o -type d -exec chmod 0755 {} +
+    find "$INSTALL_DIR" -path "$INSTALL_DIR/data" -prune -o -path "$INSTALL_DIR/config.php" -prune \
+        -o -type f -exec chmod 0644 {} +
+    local f
+    for f in setup.sh update.sh pve-integration/install.sh tools/release.sh; do
+        [[ -f "$INSTALL_DIR/$f" ]] && chmod 0755 "$INSTALL_DIR/$f"
+    done
+    if [[ -L "$INSTALL_DIR/config.php" ]]; then
+        warn "config.php ist ein Symlink, Rechte nicht geändert"
+    elif [[ -f "$INSTALL_DIR/config.php" ]]; then
+        chown root:www-data "$INSTALL_DIR/config.php"
+        chmod 0640 "$INSTALL_DIR/config.php"
+    fi
+    mkdir -p "$INSTALL_DIR/data"
+    chown -h www-data:www-data "$INSTALL_DIR/data"
+    chmod 0750 "$INSTALL_DIR/data"
+}
+
+sync_release() {
+    local source="$1"
+    local backup_root="/root/floppyops-lite-update-backups"
+    local backup_dir="$backup_root/$(date +%Y%m%d-%H%M%S)"
+    (umask 077; mkdir -p "$backup_root" "$backup_dir")
+    chmod 0700 "$backup_root" "$backup_dir"
+    rsync -a --exclude='/.git' --exclude='/data/' "$INSTALL_DIR/" "$backup_dir/" >/dev/null
+    info "Backup erstellt: $backup_dir"
+    find "$backup_root" -mindepth 1 -maxdepth 1 -type d -name '20*' | sort | head -n -5 \
+        | while IFS= read -r old; do rm -rf -- "$old"; done
+
+    rsync -a --delete --no-owner --no-group \
+        --exclude='/.git' --exclude='/config.php' --exclude='/data/' \
+        "$source/" "$INSTALL_DIR/"
+    set_permissions
+}
+
+install_self() {
+    local src="$1"
+    [[ "$NO_SYSTEM" == "1" && -z "${FLOPPYOPS_LITE_SBIN:-}" ]] && return 0
+    mkdir -p "$(dirname "$SBIN_PATH")"
+    install -o root -g root -m 0755 "$src" "$SBIN_PATH"
+}
+
 install_sudoers() {
-    if ! run_root_cmd true 2>/dev/null; then
-        warn "Sudoers-Update uebersprungen (kein root/sudo ohne Passwort)"
-        return 0
-    fi
-    local helper="$INSTALL_DIR/helpers/sudoers-rules.sh"
-    if [[ ! -f "$helper" ]]; then
-        warn "helpers/sudoers-rules.sh fehlt — Sudoers unveraendert"
-        return 0
-    fi
+    local tree="$1" helper="$1/helpers/sudoers-rules.sh"
+    [[ -f "$helper" ]] || { warn "helpers/sudoers-rules.sh fehlt, Sudoers unverändert"; return 0; }
     # shellcheck source=helpers/sudoers-rules.sh
     source "$helper"
     local tmp
@@ -120,58 +396,41 @@ install_sudoers() {
     emit_sudoers_rules > "$tmp"
     if ! visudo -cf "$tmp" >/dev/null 2>&1; then
         rm -f "$tmp"
-        fail "Erzeugte Sudoers-Regeln ungueltig — /etc/sudoers.d/server-admin unveraendert"
+        fail "Erzeugte Sudoers-Regeln ungültig, /etc/sudoers.d/server-admin unverändert"
         return 1
     fi
-    run_root_cmd install -o root -g root -m 0440 "$tmp" /etc/sudoers.d/server-admin
+    install -o root -g root -m 0440 "$tmp" /etc/sudoers.d/server-admin
     rm -f "$tmp"
-    ok "Sudoers neu generiert (gehaertetes Regelwerk, Catch-alls entfernt)"
+    ok "Sudoers neu erzeugt"
 }
 
 install_pam_helper() {
     local source="$INSTALL_DIR/helpers/pam_auth.py"
     [[ -f "$source" ]] || return 0
-
-    if ! run_root_cmd true 2>/dev/null; then
-        warn "PAM-Helper-Update uebersprungen (kein root/sudo ohne Passwort)"
-        return 0
-    fi
-
     if ! python3 - <<'PY' >/dev/null 2>&1
 import importlib.util
 import sys
 sys.exit(0 if importlib.util.find_spec("pam") or importlib.util.find_spec("PAM") else 1)
 PY
     then
-        info "Installiere python3-pam..."
-        run_root_cmd apt-get update
-        run_root_cmd apt-get install -y python3-pam
-        ok "python3-pam installiert"
+        info "Installiere python3-pam"
+        apt-get update -qq || true
+        apt-get install -y -qq python3-pam || warn "python3-pam konnte nicht installiert werden"
     fi
-
-    run_root_cmd mkdir -p /usr/local/libexec/floppyops-lite
-    run_root_cmd install -o root -g www-data -m 0750 "$source" /usr/local/libexec/floppyops-lite/pam_auth.py
-    ok "PAM-Helper aktualisiert"
-
-    run_root_cmd tee /etc/pam.d/floppyops-lite >/dev/null <<'PAMEOF'
+    mkdir -p /usr/local/libexec/floppyops-lite
+    install -o root -g www-data -m 0750 "$source" /usr/local/libexec/floppyops-lite/pam_auth.py
+    cat > /etc/pam.d/floppyops-lite <<'PAMEOF'
 # PAM stack for FloppyOps Lite local Linux auth
 @include common-auth
 @include common-account
 PAMEOF
-    run_root_cmd chmod 644 /etc/pam.d/floppyops-lite
-    ok "PAM-Service aktualisiert"
-    # Die sudoers-Regel für den PAM-Helper wird zentral in install_sudoers()
-    # mitgeschrieben (gemeinsame Quelle helpers/sudoers-rules.sh).
+    chmod 644 /etc/pam.d/floppyops-lite
+    ok "PAM-Helper aktualisiert"
 }
 
 install_security_headers() {
-    if ! command -v nginx >/dev/null 2>&1; then
-        return 0
-    fi
-    if ! run_root_cmd true 2>/dev/null; then
-        return 0
-    fi
-    run_root_cmd tee /etc/nginx/conf.d/security-headers.conf >/dev/null <<'SECEOF'
+    command -v nginx >/dev/null 2>&1 || return 0
+    cat > /etc/nginx/conf.d/security-headers.conf <<'SECEOF'
 add_header X-Frame-Options "DENY" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
@@ -179,227 +438,425 @@ add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
 add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
 add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
 SECEOF
-    if run_root_cmd nginx -t >/dev/null 2>&1; then
-        run_root_cmd systemctl reload nginx >/dev/null 2>&1 || true
-        ok "Security-Header in /etc/nginx/conf.d/security-headers.conf aktualisiert"
+    if nginx -t >/dev/null 2>&1; then
+        systemctl reload nginx >/dev/null 2>&1 || true
+        ok "Security-Header aktualisiert"
     else
-        warn "Security-Header geschrieben, aber nginx -t fehlgeschlagen — bitte manuell pruefen"
+        warn "Security-Header geschrieben, aber nginx -t schlug fehl, bitte prüfen"
     fi
 }
 
-# Globaler certbot-Deploy-Hook: nach JEDER Erneuerung nginx neu laden, damit auch
-# DNS-01/dns-cloudflare-Zerts (ohne Installer) nach Auto-Renew sofort ausgeliefert
-# werden. Idempotent — wird bei jedem Update überschrieben.
 install_certbot_deploy_hook() {
     command -v certbot >/dev/null 2>&1 || return 0
-    run_root_cmd true 2>/dev/null || return 0
-    run_root_cmd install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
-    run_root_cmd tee /etc/letsencrypt/renewal-hooks/deploy/00-reload-nginx.sh >/dev/null <<'HOOK'
+    install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
+    cat > /etc/letsencrypt/renewal-hooks/deploy/00-reload-nginx.sh <<'HOOK'
 #!/bin/sh
 systemctl reload nginx 2>/dev/null || true
 HOOK
-    run_root_cmd chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/00-reload-nginx.sh
-    ok "Certbot Deploy-Hook (nginx reload nach Renew) installiert"
+    chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/00-reload-nginx.sh
 }
 
-# Older versions of the PVE toolbar button put the PVE auth ticket into the
-# URL (?pve_ticket=...). Replace an installed copy that still does that.
+# Older PVE toolbar buttons put the PVE auth ticket into the URL.
 refresh_pve_toolbar_js() {
     local target=/usr/share/pve-manager/js/floppyops.js
     local source="$INSTALL_DIR/pve-integration/floppyops.js"
     [[ -f "$target" && -f "$source" ]] || return 0
-    run_root_cmd true 2>/dev/null || return 0
     if grep -q 'pve_ticket' "$target" 2>/dev/null; then
-        run_root_cmd install -o root -g root -m 0644 "$source" "$target"
+        install -o root -g root -m 0644 "$source" "$target"
         ok "PVE-Toolbar-Script ersetzt (kein Ticket mehr in der URL)"
     fi
 }
 
-# Keep internal files of the install dir away from the web. The vhost's
-# document root is the whole install dir, so without this nginx serves
-# data/firewall-templates.json, helpers/, .git/, *.sh and *.md to anyone.
-# Prefix locations with ^~ win over the "\.php$" regex location.
+reload_php_fpm() {
+    local defer="$1" units=() unit
+    while IFS= read -r unit; do
+        [[ -n "$unit" ]] && units+=("$unit")
+    done < <(systemctl list-units --type=service --all 'php*-fpm.service' --no-legend 2>/dev/null | awk '{print $1}')
+    [[ ${#units[@]} -gt 0 ]] || { warn "Keine php-fpm-Unit gefunden"; return 0; }
+    if [[ "$defer" == "1" ]]; then
+        # Started from the panel: reload after this request has answered.
+        ( sleep 2; for unit in "${units[@]}"; do systemctl reload "$unit" 2>/dev/null || systemctl restart "$unit" 2>/dev/null || true; done ) >/dev/null 2>&1 &
+        disown || true
+        ok "PHP-FPM-Reload geplant"
+        return 0
+    fi
+    for unit in "${units[@]}"; do
+        systemctl reload "$unit" 2>/dev/null || systemctl restart "$unit" || true
+    done
+    ok "PHP-FPM neu geladen"
+}
+
+# ── Cron and layout migration ─────────────────────────────
+cron_command() {
+    printf '%s --cron' "$SBIN_PATH"
+}
+
+remember_install_dir() {
+    [[ "$INSTALL_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] || return 0
+    mkdir -p "$ETC_DIR"
+    chmod 0755 "$ETC_DIR"
+    printf '%s\n' "$INSTALL_DIR" > "$ETC_DIR/install-dir"
+    chmod 0644 "$ETC_DIR/install-dir"
+}
+
+migrate_cron() {
+    local f=/etc/cron.d/floppyops-lite-app-update
+    if [[ -f "$f" ]] && grep -q 'update\.sh' "$f"; then
+        local sched
+        sched="$(grep -m1 -E '^[0-9*]' "$f" | awk '{print $1, $2, $3, $4, $5}')"
+        [[ -n "$sched" ]] || sched="0 4 * * *"
+        printf '# FloppyOps Lite App Auto-Update (signed releases only)\n%s root %s > /var/log/floppyops-lite-app-update.log 2>&1\n' \
+            "$sched" "$(cron_command)" > "$f.new"
+        chmod 0644 "$f.new"
+        mv -f "$f.new" "$f"
+        ok "Auto-Update-Cron auf $SBIN_PATH umgestellt"
+    fi
+    local d=/etc/cron.daily/floppyops-lite-app-update
+    if [[ -f "$d" ]] && grep -q 'update\.sh' "$d"; then
+        printf '#!/bin/sh\nexec %s >> /var/log/floppyops-lite-app-update.log 2>&1\n' "$(cron_command)" > "$d.new"
+        chmod 0755 "$d.new"
+        mv -f "$d.new" "$d"
+        ok "cron.daily-Eintrag auf $SBIN_PATH umgestellt"
+    fi
+}
+
+# ── nginx: internal paths and HTTPS redirect for the panel ─
 write_deny_snippet() {
-    run_root_cmd install -d -m 0755 /etc/nginx/snippets
-    run_root_cmd tee /etc/nginx/snippets/floppyops-lite-deny.conf >/dev/null <<'DENYEOF'
-# FloppyOps Lite: internal paths, not for the web (managed by update.sh/setup.sh)
+    mkdir -p "$NGINX_SNIPPETS"
+    cat > "$DENY_SNIPPET" <<'DENYEOF'
+# FloppyOps Lite: internal paths, not for the web (managed by floppyops-lite-update)
 location = /config.php        { deny all; return 404; }
 location ^~ /data/            { deny all; return 404; }
 location ^~ /helpers/         { deny all; return 404; }
 location ^~ /api/             { deny all; return 404; }
+location ^~ /keys/            { deny all; return 404; }
+location ^~ /tools/           { deny all; return 404; }
+location ^~ /tests/           { deny all; return 404; }
 location ^~ /pve-integration/ { deny all; return 404; }
 location ^~ /screenshots/     { deny all; return 404; }
 location ~ /\.(?!well-known/) { deny all; return 404; }
-location ~ \.(md|sh|py|example\.php)$ { deny all; return 404; }
+location ~ (\.(md|sh|py|example\.php)|/MANIFEST(\.sig)?)$ { deny all; return 404; }
 DENYEOF
 }
 
-harden_panel_vhosts() {
-    command -v nginx >/dev/null 2>&1 || return 0
-    run_root_cmd true 2>/dev/null || return 0
-    local vhosts=() f
-    while IFS= read -r f; do vhosts+=("$f"); done < <(
-        grep -lE "^[[:space:]]*root[[:space:]]+${INSTALL_DIR}/?;" /etc/nginx/sites-available/* 2>/dev/null)
-    [[ ${#vhosts[@]} -gt 0 ]] || return 0
+write_redirect_snippet() {
+    local port="$1" target='https://$host$request_uri'
+    [[ "$port" != "443" ]] && target="https://\$host:${port}\$request_uri"
+    mkdir -p "$NGINX_SNIPPETS"
+    cat > "$REDIRECT_SNIPPET" <<REDIREOF
+# FloppyOps Lite: plain HTTP to HTTPS for the panel (managed by floppyops-lite-update)
+# Not redirected: requests that already arrived over HTTPS at a proxy in front
+# (X-Forwarded-Proto, e.g. Cloudflare) and ACME HTTP-01 challenges.
+set \$floppyops_to_https 1;
+if (\$scheme = https) { set \$floppyops_to_https 0; }
+if (\$http_x_forwarded_proto = https) { set \$floppyops_to_https 0; }
+if (\$request_uri ~ "^/\\.well-known/acme-challenge/") { set \$floppyops_to_https 0; }
+if (\$floppyops_to_https = 1) { return 301 ${target}; }
+REDIREOF
+}
+
+# awk over one vhost file. mode=ports prints the TLS ports of panel server
+# blocks; mode=patch prints the file with the include lines added to panel
+# server blocks (deny: every panel block, redirect: blocks with a plain-HTTP
+# listen). mode=strip removes the redirect include.
+vhost_awk() {
+    local mode="$1" file="$2" redirect="${3:-0}"
+    awk -v mode="$mode" -v root="$INSTALL_DIR" -v redirect="$redirect" \
+        -v deny_inc="include $DENY_SNIPPET;" -v redir_inc="include $REDIRECT_SNIPPET;" '
+    function strip(s) { sub(/#.*/, "", s); return s }
+    function count(s, ch,   n, i) { n = 0; for (i = 1; i <= length(s); i++) if (substr(s, i, 1) == ch) n++; return n }
+    { line[NR] = $0 }
+    END {
+        depth = 0; inblock = 0
+        for (i = 1; i <= NR; i++) {
+            s = strip(line[i])
+            if (!inblock && depth == 0 && s ~ /^[ \t]*server[ \t]*\{/) { inblock = 1; bstart = i; rootl = 0; plain = 0; hasdeny = 0; hasredir = 0; nports = 0 }
+            if (inblock) {
+                t = s; gsub(/^[ \t]+|[ \t;]+$/, "", t); split(t, w, /[ \t]+/)
+                if (w[1] == "root" && (w[2] == root || w[2] == root "/")) rootl = i
+                if (w[1] == "listen") {
+                    if (t ~ /(^|[ \t])ssl([ \t]|$)/ || t ~ /(^|[ \t])quic([ \t]|$)/) {
+                        p = w[2]; sub(/.*:/, "", p); if (p ~ /^[0-9]+$/) ports[++nports] = p
+                    } else plain = 1
+                }
+                if (index(line[i], deny_inc)) hasdeny = 1
+                if (index(line[i], redir_inc)) hasredir = 1
+            }
+            depth += count(s, "{") - count(s, "}")
+            if (inblock && depth == 0) {
+                inblock = 0
+                if (rootl) {
+                    for (k = 1; k <= nports; k++) tls[ports[k]] = 1
+                    if (!hasdeny) adddeny[rootl] = 1
+                    if (redirect == 1 && plain && !hasredir) addredir[rootl] = 1
+                }
+            }
+        }
+        if (mode == "ports") { for (p in tls) print p; exit }
+        for (i = 1; i <= NR; i++) {
+            if (mode == "strip" && index(line[i], redir_inc)) continue
+            print line[i]
+            if (mode == "patch") {
+                ind = line[i]; sub(/[^ \t].*$/, "", ind)
+                if (i in adddeny) print ind deny_inc
+                if (i in addredir) print ind redir_inc
+            }
+        }
+    }' "$file"
+}
+
+panel_vhost_files() {
+    local re
+    re="$(printf '%s' "$INSTALL_DIR" | sed 's/[.[\*^$()+?{|]/\\&/g')"
+    grep -lE "^[[:space:]]*root[[:space:]]+${re}/?;" "$NGINX_DIR"/sites-available/* 2>/dev/null || true
+}
+
+nginx_harden() {
+    command -v "$NGINX_BIN" >/dev/null 2>&1 || return 0
+    local files=() f
+    while IFS= read -r f; do [[ -n "$f" ]] && files+=("$f"); done < <(panel_vhost_files)
+    [[ ${#files[@]} -gt 0 ]] || { info "Kein Panel-vHost gefunden, nginx unverändert"; return 0; }
+
+    local ports="" port="" redirect=1
+    for f in "${files[@]}"; do ports+="$(vhost_awk ports "$f")"$'\n'; done
+    if grep -qx 443 <<<"$ports"; then port=443
+    elif grep -qx 8443 <<<"$ports"; then port=8443
+    else port="$(grep -m1 -E '^[0-9]+$' <<<"$ports" || true)"; fi
+    if [[ -f "$ETC_DIR/no-https-redirect" ]]; then
+        redirect=0; info "HTTPS-Weiterleitung abgeschaltet ($ETC_DIR/no-https-redirect)"
+    elif [[ -z "$port" ]]; then
+        redirect=0; warn "Kein HTTPS-vHost für das Panel gefunden, keine Weiterleitung von Port 80"
+    fi
+
+    local bak changed=() snapshot_deny="" snapshot_redir=""
+    new_work_dir
+    bak="$NEW_DIR"
+    [[ -f "$DENY_SNIPPET" ]] && cp -a "$DENY_SNIPPET" "$bak/deny.conf" && snapshot_deny=1
+    [[ -f "$REDIRECT_SNIPPET" ]] && cp -a "$REDIRECT_SNIPPET" "$bak/redir.conf" && snapshot_redir=1
     write_deny_snippet
-    local bak changed=()
-    bak="$(mktemp -d /tmp/floppyops-vhost-bak.XXXXXX)"
-    for f in "${vhosts[@]}"; do
-        grep -q 'floppyops-lite-deny.conf' "$f" && continue
-        run_root_cmd cp -a "$f" "$bak/$(basename "$f")"
-        run_root_cmd sed -i -E "s#^([[:space:]]*)root[[:space:]]+${INSTALL_DIR}/?;#&\n\1include /etc/nginx/snippets/floppyops-lite-deny.conf;#" "$f"
-        changed+=("$f")
+    [[ "$redirect" == "1" ]] && write_redirect_snippet "$port"
+
+    local i=0
+    for f in "${files[@]}"; do
+        i=$((i + 1))
+        local mode=patch
+        [[ "$redirect" == "0" ]] && mode=strip
+        vhost_awk "$mode" "$f" "$redirect" > "$bak/new.$i"
+        if [[ "$redirect" == "0" ]]; then
+            # strip only removes; deny includes are added in a second pass
+            vhost_awk patch "$bak/new.$i" 0 > "$bak/new2.$i" && mv -f "$bak/new2.$i" "$bak/new.$i"
+        fi
+        if ! cmp -s "$f" "$bak/new.$i"; then
+            cp -a "$f" "$bak/orig.$i"
+            cat "$bak/new.$i" > "$f"
+            changed+=("$i:$f")
+        fi
     done
-    if [[ ${#changed[@]} -eq 0 ]]; then
-        rm -rf "$bak"; return 0
+
+    if "$NGINX_BIN" -t >/dev/null 2>&1; then
+        if [[ ${#changed[@]} -gt 0 || "$redirect" == "1" ]]; then
+            [[ "$NGINX_BIN" == "nginx" ]] && { systemctl reload nginx >/dev/null 2>&1 || true; }
+        fi
+        [[ ${#changed[@]} -gt 0 ]] && ok "Panel-vHost angepasst (${#changed[@]} Datei(en))"
+        [[ "$redirect" == "1" ]] && ok "HTTP leitet auf HTTPS (Port $port) um"
+        ok "Interne Pfade gesperrt"
+        return 0
     fi
-    if run_root_cmd nginx -t >/dev/null 2>&1; then
-        run_root_cmd systemctl reload nginx >/dev/null 2>&1 || true
-        ok "Interne Pfade (data/, helpers/, .git, *.sh, *.md) im Panel-vHost gesperrt"
-    else
-        for f in "${changed[@]}"; do run_root_cmd cp -a "$bak/$(basename "$f")" "$f"; done
-        warn "nginx -t schlug nach dem Sperr-Include fehl, vHosts zurueckgesetzt"
-    fi
-    rm -rf "$bak"
+    local entry
+    for entry in "${changed[@]+"${changed[@]}"}"; do
+        cat "$bak/orig.${entry%%:*}" > "${entry#*:}"
+    done
+    if [[ -n "$snapshot_deny" ]]; then cp -a "$bak/deny.conf" "$DENY_SNIPPET"; fi
+    if [[ -n "$snapshot_redir" ]]; then cp -a "$bak/redir.conf" "$REDIRECT_SNIPPET"; else rm -f "$REDIRECT_SNIPPET"; fi
+    warn "nginx -t schlug nach der Anpassung fehl, alte vHost-Dateien wiederhergestellt"
+    return 0
 }
 
-set_permissions() {
-    find "$INSTALL_DIR" -type d -exec chmod 755 {} + 2>/dev/null || true
-    find "$INSTALL_DIR" -type f -exec chmod 644 {} + 2>/dev/null || true
-    chown -R www-data:www-data "$INSTALL_DIR" 2>/dev/null || true
-    chmod 755 "$INSTALL_DIR/setup.sh" "$INSTALL_DIR/update.sh" 2>/dev/null || true
-    chmod 755 "$INSTALL_DIR/pve-integration/install.sh" 2>/dev/null || true
-    chmod 640 "$INSTALL_DIR/config.php" 2>/dev/null || true
-    chown root:www-data "$INSTALL_DIR/config.php" 2>/dev/null || true
-    chmod 750 "$INSTALL_DIR/data" 2>/dev/null || true
-    chown -R www-data:www-data "$INSTALL_DIR/data" 2>/dev/null || true
+# ── System integration after a verified install ───────────
+post_install() {
+    local tree="$1" defer="$2"
+    install_self "$tree/update.sh"
+    update_signers_from_tree "$tree"
+    [[ "$NO_SYSTEM" == "1" ]] && return 0
+    install_pam_helper
+    install_sudoers "$tree" || warn "Sudoers unverändert"
+    install_security_headers
+    nginx_harden
+    refresh_pve_toolbar_js
+    install_certbot_deploy_hook
+    migrate_cron
+    reload_php_fpm "$defer"
 }
 
-validate_tree() {
-    local tree="$1"
-    require_file "$tree/index.php"
-    require_file "$tree/lang.php"
-    require_file "$tree/setup.sh"
-    require_file "$tree/update.sh"
-    require_dir "$tree/api"
-    require_dir "$tree/helpers"
-    require_dir "$tree/js"
-    require_dir "$tree/public"
-    require_file "$tree/helpers/pam_auth.py"
-    require_file "$tree/public/style.css"
-
-    php -l "$tree/index.php" >/dev/null
-    while IFS= read -r phpfile; do
-        php -l "$phpfile" >/dev/null
-    done < <(find "$tree/api" -maxdepth 1 -type f -name '*.php' | sort)
-}
-
-sync_release() {
-    local source="$1"
-    local backup_dir="$BACKUP_ROOT/$(date +%Y%m%d-%H%M%S)"
-
-    # Backups contain config.php, so keep them private and only the last 5.
-    (umask 077; mkdir -p "$BACKUP_ROOT" "$backup_dir")
-    chmod 700 "$BACKUP_ROOT" "$backup_dir" 2>/dev/null || true
-    rsync -a --exclude='.git' "$INSTALL_DIR/" "$backup_dir/" >/dev/null
-    info "Backup erstellt: $backup_dir"
-    find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '20*' | sort | head -n -5 \
-        | while IFS= read -r old; do rm -rf -- "$old"; done
-
-    rsync -a --delete \
-        --exclude='.git' \
-        --exclude='config.php' \
-        --exclude='data/' \
-        "$source/" "$INSTALL_DIR/"
-
-    mkdir -p "$INSTALL_DIR/data"
-    set_permissions
-    validate_tree "$INSTALL_DIR"
-}
-
-# ── Defaults ──────────────────────────────────────────────
+# ── Arguments ─────────────────────────────────────────────
+# The install dir is remembered in $ETC_DIR/install-dir, so the panel (which may
+# only call "--panel" through sudo) and cron update the right directory.
 INSTALL_DIR="/var/www/server-admin"
+if [[ -f "$ETC_DIR/install-dir" ]]; then
+    _dir="$(head -n1 "$ETC_DIR/install-dir")"
+    [[ "$_dir" =~ ^/[A-Za-z0-9._/-]+$ ]] && INSTALL_DIR="$_dir"
+fi
+MODE="update"
 SOURCE_DIR=""
-BACKUP_ROOT="/root/floppyops-lite-update-backups"
-WORK_DIR=""
+REINSTALL=0
+NO_SYSTEM=0
+DEFER_RELOAD=0
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(dirname "$SCRIPT_PATH")"
+ORIG_ARGS=("$@")
 
-# ── Parse Arguments ───────────────────────────────────────
 while [[ $# -gt 0 ]]; do
-    case $1 in
-        --from)    SOURCE_DIR="$2"; shift 2 ;;
-        --dir)     INSTALL_DIR="$2"; shift 2 ;;
-        --help|-h)
-            echo "FloppyOps Lite — Update"
-            echo ""
-            echo "Usage: bash update.sh [OPTIONS]"
-            echo ""
-            echo "Options:"
-            echo "  --from /pfad   Update aus lokalem Verzeichnis (statt Git)"
-            echo "  --dir /pfad    Installationsverzeichnis (default: /var/www/server-admin)"
-            echo "  --help         Hilfe anzeigen"
-            exit 0
-            ;;
-        *) echo "Unbekannte Option: $1"; exit 1 ;;
+    case "$1" in
+        --cron)          MODE="update"; shift ;;
+        --panel)         MODE="update"; DEFER_RELOAD=1; shift ;;
+        --from)          MODE="from"; SOURCE_DIR="${2:-}"; shift 2 ;;
+        --verify)        MODE="verify"; SOURCE_DIR="${2:-}"; shift 2 ;;
+        --migrate-only)  MODE="migrate"; shift ;;
+        --nginx-harden)  MODE="nginx"; shift ;;
+        --dir)           INSTALL_DIR="${2:-}"; shift 2 ;;
+        --reinstall)     REINSTALL=1; shift ;;
+        --no-system)     NO_SYSTEM=1; shift ;;
+        --help|-h)       sed -n '2,26p' "$SCRIPT_PATH"; exit 0 ;;
+        *)               echo "Unbekannte Option: $1" >&2; exit 2 ;;
     esac
 done
+INSTALL_DIR="${INSTALL_DIR%/}"
 
-if ! run_root_cmd true 2>/dev/null; then
-    BACKUP_ROOT="/var/tmp/floppyops-lite-update-backups"
-fi
-
-# ── Pre-Checks ───────────────────────────────────────────
-if [[ ! -f "$INSTALL_DIR/index.php" ]]; then
-    fail "Keine Installation gefunden in $INSTALL_DIR"
-    echo "  Nutze setup.sh fuer die Erstinstallation."
+# --verify needs no root and changes nothing.
+if [[ "$MODE" == "verify" ]]; then
+    [[ -d "$SOURCE_DIR" ]] || { echo "Verzeichnis fehlt: $SOURCE_DIR" >&2; exit 2; }
+    if out="$(verify_release_tree "$SOURCE_DIR")"; then
+        echo "OK: signierter Release v$out"
+        exit 0
+    fi
+    echo "FEHLER: $out" >&2
     exit 1
 fi
 
-OLD_VERSION=$(grep -oP "define\('APP_VERSION',\s*'\\K[^']+" "$INSTALL_DIR/index.php" 2>/dev/null || echo "unbekannt")
-echo ""
-echo -e "${BOLD}FloppyOps Lite — Update${NC}"
-echo -e "Installiert in: ${CYAN}$INSTALL_DIR${NC}"
-echo -e "Aktuelle Version: ${YELLOW}v$OLD_VERSION${NC}"
-echo ""
-
-# ── Update-Methode bestimmen ─────────────────────────────
-if [[ -n "$SOURCE_DIR" ]]; then
-    [[ -f "$SOURCE_DIR/index.php" ]] || { fail "Keine gueltige Quelle: $SOURCE_DIR/index.php nicht gefunden"; exit 1; }
-    info "Update-Quelle: $SOURCE_DIR"
-elif [[ -d "$INSTALL_DIR/.git" ]]; then
-    info "Git-Repository erkannt, hole Release-Stand aus Git..."
-    cd "$INSTALL_DIR"
-    if [[ -n "$(git status --porcelain)" ]]; then
-        fail "Git-Worktree ist nicht sauber. Bitte zuerst committen oder stashen."
-        exit 1
-    fi
-    git fetch origin main 2>&1 | while read -r line; do echo "  $line"; done
-    git pull --ff-only origin main 2>&1 | while read -r line; do echo "  $line"; done
-    WORK_DIR="$(mktemp -d /tmp/floppyops-lite-update-XXXXXX)"
-    git archive --format=tar HEAD | tar -xf - -C "$WORK_DIR"
-    SOURCE_DIR="$WORK_DIR"
-else
-    download_release_to_temp
+if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
+    echo "floppyops-lite-update muss als root laufen (im Panel über sudo)." >&2
+    exit 1
 fi
 
-info "Validiere Release-Dateisatz..."
-validate_tree "$SOURCE_DIR"
-ok "Release-Dateisatz validiert"
+# A copy in the install dir hands over to the root-owned updater, unless this
+# run is the migration that installs it.
+if [[ "$SCRIPT_PATH" != "$(readlink -f "$SBIN_PATH" 2>/dev/null || echo "$SBIN_PATH")" && -x "$SBIN_PATH" \
+      && "$(stat -c %u "$SBIN_PATH")" == "0" && -z "${FLOPPYOPS_LITE_REEXEC:-}" ]]; then
+    export FLOPPYOPS_LITE_REEXEC=1
+    exec "$SBIN_PATH" "${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}"
+fi
 
-info "Synchronisiere vollstaendigen Release-Stand..."
-sync_release "$SOURCE_DIR"
-ok "Dateien vollstaendig synchronisiert"
+[[ -f "$INSTALL_DIR/index.php" ]] || { echo "Keine Installation in $INSTALL_DIR" >&2; exit 1; }
 
-info "config.php bleibt unveraendert"
-install_pam_helper
-install_sudoers
-install_security_headers
-harden_panel_vhosts
-refresh_pve_toolbar_js
-install_certbot_deploy_hook
-reload_php_fpm
+mkdir -p "$STATE_DIR"
+exec 9>"$STATE_DIR/update.lock"
+flock -n 9 || { echo "Ein anderes Update läuft gerade." >&2; exit 1; }
 
-# ── Ergebnis ─────────────────────────────────────────────
-NEW_VERSION=$(grep -oP "define\('APP_VERSION',\s*'\\K[^']+" "$INSTALL_DIR/index.php" 2>/dev/null || echo "unbekannt")
-echo ""
-echo -e "${GREEN}${BOLD}  ✓ Update abgeschlossen: v$OLD_VERSION → v$NEW_VERSION${NC}"
-echo ""
+echo -e "${BOLD}FloppyOps Lite: Update${NC} ($(date '+%F %T %Z'))"
+echo "  Installation: $INSTALL_DIR, Version v$(installed_version)"
+
+if [[ "$MODE" == "nginx" ]]; then
+    nginx_harden
+    exit 0
+fi
+
+# ── Migration of older installations (runs once) ──────────
+MIGRATING=0
+if [[ ! -f "$SIGNERS_FILE" || ! -x "$SBIN_PATH" ]]; then
+    MIGRATING=1
+    info "Erster Lauf mit signierten Updates: richte Schlüssel und Updater ein"
+fi
+bootstrap_signers
+remember_install_dir
+if [[ ! -x "$SBIN_PATH" ]]; then
+    install_self "$SCRIPT_PATH"
+    ok "Updater nach $SBIN_PATH installiert"
+fi
+if [[ "$MIGRATING" == "1" ]]; then
+    set_permissions
+    ok "Code-Verzeichnis gehört jetzt root (nur data/ gehört www-data)"
+    if [[ "$NO_SYSTEM" != "1" ]]; then
+        migrate_cron
+        # Rules from the updater's own tree, not from the install dir that
+        # www-data could write until now.
+        install_sudoers "$SCRIPT_DIR" || true
+    fi
+fi
+if [[ "$MODE" == "migrate" ]]; then
+    write_status migrated "Signierte Updates eingerichtet" ""
+    exit 0
+fi
+
+# ── Choose the release ────────────────────────────────────
+INSTALLED="$(installed_version)"
+TREE=""
+LATEST=""
+if [[ "$MODE" == "from" ]]; then
+    [[ -d "$SOURCE_DIR" && ! -L "$SOURCE_DIR" ]] || die_status error "Quelle fehlt: $SOURCE_DIR"
+    # Check and install from a private copy, so nobody can swap files in the
+    # source directory between the check and the install. Symlinks are copied
+    # as links and then rejected by the check; .git of a checkout is skipped.
+    new_work_dir
+    rsync -a --no-owner --no-group --exclude='/.git' "$SOURCE_DIR/" "$NEW_DIR/tree/" \
+        || die_status error "Quelle nicht lesbar: $SOURCE_DIR"
+    SOURCE_DIR="$NEW_DIR/tree"
+    if ! out="$(verify_release_tree "$SOURCE_DIR")"; then
+        die_status verify-failed "Quelle abgelehnt: $out"
+    fi
+    LATEST="$out"
+    if ! version_gt "$LATEST" "$INSTALLED" && ! [[ "$LATEST" == "$INSTALLED" && "$REINSTALL" == "1" ]]; then
+        die_status error "Quelle hat v$LATEST, installiert ist v$INSTALLED (kein Downgrade)" "$LATEST"
+    fi
+    TREE="$SOURCE_DIR"
+else
+    info "Suche signierte Releases auf GitHub"
+    versions="$(list_remote_versions)" || die_status error "Release-Liste von GitHub nicht abrufbar"
+    LATEST="$(tail -n1 <<<"$versions")"
+    candidates=()
+    while IFS= read -r v; do
+        [[ -z "$v" ]] && continue
+        if version_gt "$v" "$INSTALLED" || [[ "$v" == "$INSTALLED" && ( "$REINSTALL" == "1" || "$MIGRATING" == "1" ) ]]; then
+            candidates+=("$v")
+        fi
+    done < <(sort -rV <<<"$versions")
+    if [[ ${#candidates[@]} -eq 0 ]]; then
+        ok "Kein neuerer Release (installiert v$INSTALLED, neuester Tag v${LATEST:-?})"
+        write_status up-to-date "Aktuell" "$LATEST"
+        exit 0
+    fi
+    errors=""
+    for v in "${candidates[@]:0:$MAX_CANDIDATES}"; do
+        info "Prüfe v$v"
+        if ! fetch_release_tree "$v"; then
+            errors+="v$v: Download fehlgeschlagen; "
+            continue
+        fi
+        if out="$(verify_release_tree "$FETCHED_TREE" "$v")"; then
+            TREE="$FETCHED_TREE"; LATEST="$v"
+            ok "v$v: Signatur und alle Prüfsummen gültig"
+            break
+        fi
+        warn "v$v abgelehnt: $out"
+        errors+="v$v: $out; "
+    done
+    if [[ -z "$TREE" ]]; then
+        if [[ "$MIGRATING" == "1" ]] && ! version_gt "${candidates[0]}" "$INSTALLED"; then
+            # Only the installed version was a candidate and it has no signed
+            # tag yet: the migration itself succeeded.
+            write_status migrated "Signierte Updates eingerichtet. Der installierte Code (v$INSTALLED) ist noch nicht gegen einen signierten Release geprüft, das passiert mit dem nächsten Release." "$LATEST"
+            ok "Migration abgeschlossen"
+            exit 0
+        fi
+        die_status verify-failed "Kein Update installiert: ${errors%; }" "$LATEST"
+    fi
+fi
+
+# ── Install ───────────────────────────────────────────────
+validate_tree "$TREE" || die_status error "Release v$LATEST ist unvollständig" "$LATEST"
+info "Installiere v$LATEST"
+set -o errtrace
+trap 'write_status error "Update auf v$LATEST abgebrochen, Details im Update-Log" "$LATEST" || true' ERR
+sync_release "$TREE"
+post_install "$TREE" "$DEFER_RELOAD"
+write_status ok "v$LATEST installiert (Signatur geprüft)" "$LATEST"
+echo -e "  ${GREEN}${BOLD}Update abgeschlossen: v$INSTALLED -> v$(installed_version)${NC}"

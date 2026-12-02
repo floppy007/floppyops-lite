@@ -444,18 +444,34 @@ PHPEOF
     fi
 fi
 
+# Release key for signed updates
+if [[ -f "$SCRIPT_DIR/keys/allowed_signers" ]]; then
+    mkdir -p "$INSTALL_DIR/keys"
+    cp "$SCRIPT_DIR/keys/allowed_signers" "$INSTALL_DIR/keys/allowed_signers"
+    install -d -o root -g root -m 0755 /etc/floppyops-lite
+    install -o root -g root -m 0644 "$SCRIPT_DIR/keys/allowed_signers" /etc/floppyops-lite/allowed_signers
+    printf '%s\n' "$INSTALL_DIR" > /etc/floppyops-lite/install-dir
+    chmod 0644 /etc/floppyops-lite/install-dir
+    ok "Release-Schlüssel für signierte Updates installiert"
+else
+    die "keys/allowed_signers $(L not_found_in) $SCRIPT_DIR"
+fi
+
+# Updater outside the web root, owned by root. The copy in INSTALL_DIR forwards to it.
+install -o root -g root -m 0755 "$SCRIPT_DIR/update.sh" /usr/local/sbin/floppyops-lite-update
+ok "Updater installiert: /usr/local/sbin/floppyops-lite-update"
+
 # Data directory for firewall templates etc.
 mkdir -p "$INSTALL_DIR/data"
 
-# Permissions
-chown -R www-data:www-data "$INSTALL_DIR"
-chmod 644 "$INSTALL_DIR/index.php" "$INSTALL_DIR/lang.php"
-chmod 644 "$INSTALL_DIR/api/"*.php
-chmod 644 "$INSTALL_DIR/js/"*.js
-chmod 644 "$INSTALL_DIR/public/style.css"
-chmod 644 "$INSTALL_DIR/helpers/pam_auth.py"
+# Permissions: code belongs to root, PHP (www-data) may only write to data/.
+chown -R root:root "$INSTALL_DIR"
+find "$INSTALL_DIR" -path "$INSTALL_DIR/data" -prune -o -type d -exec chmod 755 {} +
+find "$INSTALL_DIR" -path "$INSTALL_DIR/data" -prune -o -type f -exec chmod 644 {} +
 chmod 755 "$INSTALL_DIR/setup.sh" "$INSTALL_DIR/update.sh"
+chown root:www-data "$INSTALL_DIR/config.php"
 chmod 640 "$INSTALL_DIR/config.php"
+chown -R www-data:www-data "$INSTALL_DIR/data"
 chmod 750 "$INSTALL_DIR/data"
 ok "$(L perms_set)"
 
@@ -543,10 +559,13 @@ location = /config.php        { deny all; return 404; }
 location ^~ /data/            { deny all; return 404; }
 location ^~ /helpers/         { deny all; return 404; }
 location ^~ /api/             { deny all; return 404; }
+location ^~ /keys/            { deny all; return 404; }
+location ^~ /tools/           { deny all; return 404; }
+location ^~ /tests/           { deny all; return 404; }
 location ^~ /pve-integration/ { deny all; return 404; }
 location ^~ /screenshots/     { deny all; return 404; }
 location ~ /\.(?!well-known/) { deny all; return 404; }
-location ~ \.(md|sh|py|example\.php)$ { deny all; return 404; }
+location ~ (\.(md|sh|py|example\.php)|/MANIFEST(\.sig)?)$ { deny all; return 404; }
 DENYEOF
 
 cat > "$VHOST_FILE" <<NGINX
@@ -816,6 +835,11 @@ fi
 
 step "$(L step_finish)"
 
+# nginx: block internal paths and send plain HTTP to HTTPS for the panel
+/usr/local/sbin/floppyops-lite-update --dir "$INSTALL_DIR" --nginx-harden >> /tmp/floppyops-lite-setup.log 2>&1 \
+    && ok "nginx: interne Pfade gesperrt, HTTP auf HTTPS umgeleitet (sofern HTTPS-vHost vorhanden)" \
+    || warn "nginx-Härtung fehlgeschlagen, siehe /tmp/floppyops-lite-setup.log"
+
 # Verify
 VERIFY_OK=true
 [[ ! -f "$INSTALL_DIR/index.php" ]]   && fail "index.php missing" && VERIFY_OK=false
@@ -828,6 +852,8 @@ VERIFY_OK=true
 [[ ! -f "$INSTALL_DIR/helpers/pam_auth.py" ]] && fail "helpers/pam_auth.py missing" && VERIFY_OK=false
 [[ ! -f "$INSTALL_DIR/setup.sh" ]]    && fail "setup.sh missing" && VERIFY_OK=false
 [[ ! -f "$INSTALL_DIR/update.sh" ]]   && fail "update.sh missing" && VERIFY_OK=false
+[[ ! -x /usr/local/sbin/floppyops-lite-update ]] && fail "updater missing" && VERIFY_OK=false
+[[ ! -f /etc/floppyops-lite/allowed_signers ]] && fail "release key missing" && VERIFY_OK=false
 [[ ! -S "$PHP_SOCK" ]]                && fail "PHP-FPM not running" && VERIFY_OK=false
 systemctl is-active --quiet nginx     || { fail "Nginx not running"; VERIFY_OK=false; }
 

@@ -1,0 +1,3 @@
+# FloppyOps Lite release signing key (ssh-keygen -Y verify allowed_signers format).
+# Releases (MANIFEST.sig) must be signed with the matching private key.
+release@floppyops-lite namespaces="floppyops-lite-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGSqO50GzrOqR3xy4LECbw3BueNf7YEBrS5aSvRo0Znd
