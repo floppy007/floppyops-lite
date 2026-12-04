@@ -109,86 +109,19 @@ function getAptCodename(): string {
     return 'bookworm';
 }
 
-function writeAptSourceFile(string $path, string $content): array {
-    $cp = findExecutable(['/usr/bin/cp', '/bin/cp']);
-    if ($cp === null) {
-        return ['ok' => false, 'error' => 'cp nicht gefunden'];
+// Repository files are written by the root helper; it builds the content
+// itself from the component/codename (or toggles an existing file).
+function aptRepoHelper(string $verb, array $args): array {
+    $r = runRootHelper($verb, $args);
+    if (!$r['ok']) {
+        return ['ok' => false, 'error' => 'Repository-Datei konnte nicht geschrieben werden', 'output' => rootHelperText($r)];
     }
-
-    $tmp = tempnam('/tmp', 'floppyops-lite_repo_');
-    if ($tmp === false) {
-        return ['ok' => false, 'error' => 'Temp-Datei konnte nicht erstellt werden'];
-    }
-
-    file_put_contents($tmp, $content);
-    $cmd = buildSudoCommand([$cp, $tmp, $path], '2>&1');
-    $output = $cmd !== null ? (shell_exec($cmd) ?? '') : '';
-    @unlink($tmp);
-
-    if (!is_file($path)) {
-        return ['ok' => false, 'error' => "Datei konnte nicht geschrieben werden: {$path}", 'output' => trim($output)];
-    }
-
-    return ['ok' => true, 'output' => trim($output)];
+    return ['ok' => true, 'output' => ''];
 }
 
-function updateRepoEnabledState(string $path, bool $enable): array {
-    if (!is_file($path)) {
-        return ['ok' => false, 'error' => "Datei nicht gefunden: {$path}"];
-    }
-
-    $content = @file_get_contents($path);
-    if ($content === false) {
-        return ['ok' => false, 'error' => "Datei konnte nicht gelesen werden: {$path}"];
-    }
-
-    if (str_ends_with($path, '.sources')) {
-        $content = preg_replace('/^Enabled:\s*(yes|no)\s*\n?/mi', '', $content);
-        $content = "Enabled: " . ($enable ? 'yes' : 'no') . "\n" . trim($content) . "\n";
-    } else {
-        $content = $enable
-            ? preg_replace('/^#\s*/m', '', $content)
-            : preg_replace('/^(?!#)(.+)/m', '# $1', $content);
-    }
-
-    return writeAptSourceFile($path, $content);
-}
-
-function writeRootFile(string $path, string $content, int $mode = 0644): array {
-    $cp = findExecutable(['/usr/bin/cp', '/bin/cp']);
-    $chmod = findExecutable(['/usr/bin/chmod', '/bin/chmod']);
-    if ($cp === null || $chmod === null) {
-        return ['ok' => false, 'error' => 'cp/chmod nicht gefunden'];
-    }
-
-    $tmp = tempnam('/tmp', 'floppyops-lite_file_');
-    if ($tmp === false) {
-        return ['ok' => false, 'error' => 'Temp-Datei konnte nicht erstellt werden'];
-    }
-
-    file_put_contents($tmp, $content);
-    $copyCmd = buildSudoCommand([$cp, $tmp, $path], '2>&1');
-    $copyOut = $copyCmd !== null ? (shell_exec($copyCmd) ?? '') : '';
-    @unlink($tmp);
-    if (!is_file($path)) {
-        return ['ok' => false, 'error' => "Datei konnte nicht geschrieben werden: {$path}", 'output' => trim($copyOut)];
-    }
-
-    $chmodCmd = buildSudoCommand([$chmod, sprintf('%04o', $mode), $path], '2>&1');
-    $chmodOut = $chmodCmd !== null ? (shell_exec($chmodCmd) ?? '') : '';
-
-    return ['ok' => true, 'output' => trim($copyOut . "\n" . $chmodOut)];
-}
-
-function removeRootFile(string $path): void {
-    $rm = findExecutable(['/usr/bin/rm', '/bin/rm']);
-    if ($rm === null || !is_file($path)) {
-        return;
-    }
-    $cmd = buildSudoCommand([$rm, '-f', $path], '2>/dev/null');
-    if ($cmd !== null) {
-        shell_exec($cmd);
-    }
+function aptUpdateResult(): array {
+    $r = runRootHelper('apt-update', ['quiet']);
+    return ['ok' => $r['ok'], 'output' => rootHelperText($r)];
 }
 
 function getAptUpgradePaths(): array {
@@ -372,17 +305,8 @@ function handleUpdatesAPI(string $action): bool {
 
         // Create new repo if file doesn't exist
         if (!$file && $component && $enable) {
-            $url = 'http://download.proxmox.com/debian/pve';
-            if ($isTrixie) {
-                $file = 'pve-' . str_replace('pve-', '', $component) . '.sources';
-                $path = '/etc/apt/sources.list.d/' . $file;
-                $content = "Enabled: yes\nTypes: deb\nURIs: {$url}\nSuites: {$codename}\nComponents: {$component}\nSigned-By: /usr/share/keyrings/proxmox-archive-keyring.gpg\n";
-            } else {
-                $file = 'pve-' . str_replace('pve-', '', $component) . '.list';
-                $path = '/etc/apt/sources.list.d/' . $file;
-                $content = "deb {$url} {$codename} {$component}\n";
-            }
-            $write = writeAptSourceFile($path, $content);
+            $file = 'pve-' . str_replace('pve-', '', $component) . ($isTrixie ? '.sources' : '.list');
+            $write = aptRepoHelper('apt-repo-create', [$component, $codename]);
             if (!$write['ok']) {
                 echo json_encode(['ok' => false, 'error' => $write['error'], 'output' => $write['output'] ?? '']);
                 return true;
@@ -391,7 +315,7 @@ function handleUpdatesAPI(string $action): bool {
         } elseif ($file && preg_match('/^[a-zA-Z0-9._-]+$/', $file)) {
             $path = '/etc/apt/sources.list.d/' . $file;
             if (file_exists($path)) {
-                $write = updateRepoEnabledState($path, $enable);
+                $write = aptRepoHelper('apt-repo-toggle', [$file, $enable ? 'on' : 'off']);
                 if (!$write['ok']) {
                     echo json_encode(['ok' => false, 'error' => $write['error'], 'output' => $write['output'] ?? '']);
                     return true;
@@ -400,7 +324,7 @@ function handleUpdatesAPI(string $action): bool {
             }
         }
 
-        $update = runLiteUpdateCommand(buildSudoCommand(['/usr/bin/apt-get', 'update'], '-qq 2>&1') ?? '');
+        $update = aptUpdateResult();
         if (!$update['ok']) {
             echo json_encode(['ok' => false, 'error' => 'apt update fehlgeschlagen', 'output' => $update['output']]);
             return true;
@@ -422,7 +346,7 @@ function handleUpdatesAPI(string $action): bool {
             if (!str_contains($content, 'pve-enterprise')) {
                 continue;
             }
-            $write = updateRepoEnabledState($path, false);
+            $write = aptRepoHelper('apt-repo-toggle', [basename($path), 'off']);
             if (!$write['ok']) {
                 echo json_encode(['ok' => false, 'error' => $write['error'], 'output' => $write['output'] ?? '']);
                 return true;
@@ -434,7 +358,7 @@ function handleUpdatesAPI(string $action): bool {
             if (!preg_match('/^[^#]*pve-enterprise/m', $content)) {
                 continue;
             }
-            $write = updateRepoEnabledState($path, false);
+            $write = aptRepoHelper('apt-repo-toggle', [basename($path), 'off']);
             if (!$write['ok']) {
                 echo json_encode(['ok' => false, 'error' => $write['error'], 'output' => $write['output'] ?? '']);
                 return true;
@@ -447,14 +371,7 @@ function handleUpdatesAPI(string $action): bool {
             if (!str_contains($content, 'enterprise.proxmox.com/debian/ceph-')) {
                 continue;
             }
-            $cephRepo = '';
-            if (preg_match('/^URIs:\s*\S*\/debian\/(ceph-[^\s]+)\s*$/mi', $content, $m)) {
-                $cephRepo = trim($m[1]);
-            }
-            $write = writeAptSourceFile(
-                $path,
-                "Enabled: yes\nTypes: deb\nURIs: http://download.proxmox.com/debian/{$cephRepo}\nSuites: {$codename}\nComponents: no-subscription\nSigned-By: /usr/share/keyrings/proxmox-archive-keyring.gpg\n"
-            );
+            $write = aptRepoHelper('apt-repo-ceph-nosub', [basename($path), $codename]);
             if (!$write['ok']) {
                 echo json_encode(['ok' => false, 'error' => $write['error'], 'output' => $write['output'] ?? '']);
                 return true;
@@ -462,23 +379,15 @@ function handleUpdatesAPI(string $action): bool {
             $output[] = 'Aktiviert: ' . basename($path) . ' (Ceph Community)';
         }
 
-        if ($isTrixie) {
-            $src = '/etc/apt/sources.list.d/proxmox.sources';
-            $content = "Enabled: yes\nTypes: deb\nURIs: http://download.proxmox.com/debian/pve\nSuites: {$codename}\nComponents: pve-no-subscription\nSigned-By: /usr/share/keyrings/proxmox-archive-keyring.gpg\n";
-            $write = writeAptSourceFile($src, $content);
-            $target = basename($src);
-        } else {
-            $src = '/etc/apt/sources.list.d/pve-no-subscription.list';
-            $write = writeAptSourceFile($src, "deb http://download.proxmox.com/debian/pve {$codename} pve-no-subscription\n");
-            $target = basename($src);
-        }
+        $target = $isTrixie ? 'proxmox.sources' : 'pve-no-subscription.list';
+        $write = aptRepoHelper('apt-repo-nosub', [$codename]);
         if (!$write['ok']) {
             echo json_encode(['ok' => false, 'error' => $write['error'], 'output' => $write['output'] ?? '']);
             return true;
         }
         $output[] = 'Aktiviert: ' . $target;
 
-        $update = runLiteUpdateCommand(buildSudoCommand(['/usr/bin/apt-get', 'update'], '-qq 2>&1') ?? '');
+        $update = aptUpdateResult();
         if (!$update['ok']) {
             echo json_encode(['ok' => false, 'error' => 'apt update fehlgeschlagen', 'output' => $update['output']]);
             return true;
@@ -518,7 +427,7 @@ function handleUpdatesAPI(string $action): bool {
     // POST: apt-get update ausfuehren
     if ($action === 'apt-refresh' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        $out = shell_exec('sudo apt-get update 2>&1') ?? '';
+        $out = rootHelperText(runRootHelper('apt-update'));
         $ok = str_contains($out, 'Reading package lists') || str_contains($out, 'Paketlisten werden gelesen');
         echo json_encode(['ok' => $ok, 'output' => trim(substr($out, -500))]);
         return true;
@@ -534,12 +443,14 @@ function handleUpdatesAPI(string $action): bool {
             return true;
         }
 
-        $upgradeCmd = buildSudoCommand(['/usr/bin/apt-get', 'dist-upgrade', '-y'], '>> ' . escapeshellarg($paths['log']) . ' 2>&1');
-        $autoremoveCmd = buildSudoCommand(['/usr/bin/apt-get', 'autoremove', '-y'], '>> ' . escapeshellarg($paths['log']) . ' 2>&1');
+        $upgradeCmd = rootHelperShellCommand('apt-dist-upgrade');
+        $autoremoveCmd = rootHelperShellCommand('apt-autoremove');
         if ($upgradeCmd === null || $autoremoveCmd === null) {
             echo json_encode(['ok' => false, 'error' => 'apt-get konnte nicht gestartet werden']);
             return true;
         }
+        $upgradeCmd .= ' >> ' . escapeshellarg($paths['log']) . ' 2>&1';
+        $autoremoveCmd .= ' >> ' . escapeshellarg($paths['log']) . ' 2>&1';
 
         @unlink($paths['log']);
         file_put_contents($paths['state'], json_encode([
@@ -602,23 +513,21 @@ SH;
         $enabled = ($_POST['enabled'] ?? '') === '1';
         $day = (int)($_POST['day'] ?? 0);
         $hour = max(0, min(23, (int)($_POST['hour'] ?? 4)));
-        $cronFile = '/etc/cron.d/floppyops-lite-app-update';
-        removeRootFile('/etc/cron.daily/floppyops-lite-app-update'); // remove old format
+        // The helper writes /etc/cron.d/floppyops-lite-app-update with a fixed
+        // line ("0 H * * D root /usr/local/sbin/floppyops-lite-update --cron")
+        // and removes the old cron.daily file.
         if ($enabled) {
             if (!is_file(LITE_UPDATER)) {
                 echo json_encode(['ok' => false, 'error' => liteUpdaterMissingHint()]);
                 return true;
             }
-            $dayField = $day === 0 ? '*' : (string)$day;
-            $cmd = LITE_UPDATER . ' --cron';
-            $script = "# FloppyOps Lite App Auto-Update (signed releases only)\n0 {$hour} * * {$dayField} root {$cmd} > /var/log/floppyops-lite-app-update.log 2>&1\n";
-            $write = writeRootFile($cronFile, $script, 0644);
+            $write = runRootHelper('cron-set', ['app', $hour, $day]);
             if (!$write['ok']) {
-                echo json_encode(['ok' => false, 'error' => $write['error'], 'output' => $write['output'] ?? '']);
+                echo json_encode(['ok' => false, 'error' => 'Datei konnte nicht geschrieben werden: /etc/cron.d/floppyops-lite-app-update', 'output' => rootHelperText($write)]);
                 return true;
             }
         } else {
-            removeRootFile($cronFile);
+            runRootHelper('cron-remove', ['app']);
         }
         echo json_encode(['ok' => true, 'enabled' => $enabled, 'day' => $day, 'hour' => $hour]);
         return true;
@@ -646,20 +555,15 @@ SH;
         $enabled = ($_POST['enabled'] ?? '') === '1';
         $day = (int)($_POST['day'] ?? 0); // 0=daily, 1-7=Mon-Sun
         $hour = max(0, min(23, (int)($_POST['hour'] ?? 3)));
-        $cronFile = '/etc/cron.d/floppyops-lite-update';
+        // Fixed apt line in the helper; it also removes the old cron.daily file.
         if ($enabled) {
-            $dayField = $day === 0 ? '*' : (string)$day;
-            $script = "# FloppyOps Lite Auto-Update\n0 {$hour} * * {$dayField} root apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y -qq && apt-get autoremove -y -qq > /var/log/floppyops-lite-update.log 2>&1\n";
-            $write = writeRootFile($cronFile, $script, 0644);
+            $write = runRootHelper('cron-set', ['system', $hour, $day]);
             if (!$write['ok']) {
-                echo json_encode(['ok' => false, 'error' => $write['error'], 'output' => $write['output'] ?? '']);
+                echo json_encode(['ok' => false, 'error' => 'Datei konnte nicht geschrieben werden: /etc/cron.d/floppyops-lite-update', 'output' => rootHelperText($write)]);
                 return true;
             }
-            // Remove old cron.daily file if exists
-            removeRootFile('/etc/cron.daily/floppyops-lite-update');
         } else {
-            removeRootFile($cronFile);
-            removeRootFile('/etc/cron.daily/floppyops-lite-update');
+            runRootHelper('cron-remove', ['system']);
         }
         echo json_encode(['ok' => true, 'enabled' => $enabled, 'day' => $day, 'hour' => $hour]);
         return true;

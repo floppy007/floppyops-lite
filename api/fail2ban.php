@@ -20,7 +20,6 @@
 function handleFail2banAPI(string $action): bool {
     $fail2banClient = findExecutable(['/usr/bin/fail2ban-client', '/bin/fail2ban-client']);
     $systemctl = findExecutable(['/usr/bin/systemctl', '/bin/systemctl']);
-    $tail = findExecutable(['/usr/bin/tail', '/bin/tail']);
 
     // GET: Alle Fail2ban Jails mit Ban-Statistiken
     if ($action === 'f2b-jails') {
@@ -29,14 +28,12 @@ function handleFail2banAPI(string $action): bool {
             return true;
         }
 
-        $statusCmd = buildSudoCommand([$fail2banClient, 'status'], '2>/dev/null');
-        $raw = $statusCmd !== null ? (shell_exec($statusCmd) ?? '') : '';
+        $raw = runRootHelper('f2b-status')['out'];
         preg_match('/Jail list:\s*(.*)$/m', $raw, $m);
         $names = array_filter(array_map('trim', explode(',', $m[1] ?? '')));
         $jails = [];
         foreach ($names as $name) {
-            $jailStatusCmd = buildSudoCommand([$fail2banClient, 'status', $name], '2>/dev/null');
-            $st = $jailStatusCmd !== null ? (shell_exec($jailStatusCmd) ?? '') : '';
+            $st = preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $name) ? runRootHelper('f2b-status', [$name])['out'] : '';
             preg_match('/Currently failed:\s*(\d+)/', $st, $cf);
             preg_match('/Total failed:\s*(\d+)/', $st, $tf);
             preg_match('/Currently banned:\s*(\d+)/', $st, $cb);
@@ -63,9 +60,9 @@ function handleFail2banAPI(string $action): bool {
         if (file_exists($log) && is_readable($log)) {
             $lines = array_slice(file($log, FILE_IGNORE_NEW_LINES), -80);
             $lines = array_reverse($lines);
-        } elseif ($tail !== null) {
-            $tailCmd = buildSudoCommand([$tail, '-80', $log], '2>/dev/null');
-            $raw = $tailCmd !== null ? (shell_exec($tailCmd) ?? '') : '';
+        } else {
+            // The helper reads only /var/log/fail2ban.log (last 80 lines).
+            $raw = runRootHelper('f2b-log')['out'];
             $lines = array_reverse(array_filter(explode("\n", $raw)));
         }
         echo json_encode($lines);
@@ -110,10 +107,9 @@ function handleFail2banAPI(string $action): bool {
         $path = "/etc/fail2ban/$file";
         file_put_contents($path, $content);
         // Restart fail2ban
-        $restartCmd = buildSudoCommand([$systemctl, 'restart', 'fail2ban'], '2>&1');
-        $statusCmd = buildSudoCommand([$systemctl, 'is-active', 'fail2ban'], '2>/dev/null');
-        $out = $restartCmd !== null ? (shell_exec($restartCmd) ?? '') : '';
-        $active = $statusCmd !== null ? trim(shell_exec($statusCmd) ?? '') : '';
+        $out = rootHelperText(runRootHelper('f2b-restart'));
+        // is-active needs no root.
+        $active = trim(shell_exec(buildShellCommand([$systemctl, 'is-active', 'fail2ban'], '2>/dev/null')) ?? '');
         echo json_encode(['ok' => $active === 'active', 'status' => $active, 'output' => trim($out)]);
         return true;
     }
@@ -141,8 +137,7 @@ function handleFail2banAPI(string $action): bool {
             echo json_encode(['ok' => false, 'error' => 'Ungültige Parameter']);
             return true;
         }
-        $unbanCmd = buildSudoCommand([$fail2banClient, 'set', $jail, 'unbanip', $ip], '2>&1');
-        $out = $unbanCmd !== null ? shell_exec($unbanCmd) : '';
+        $out = rootHelperText(runRootHelper('f2b-unban', [$jail, $ip]));
         echo json_encode(['ok' => true, 'output' => trim($out ?? '')]);
         return true;
     }

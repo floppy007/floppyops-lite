@@ -31,8 +31,9 @@ function secIsPublicPveRule(array $rule): bool {
 }
 
 function secDeleteFirewallRule(string $path): void {
-    shell_exec("sudo pvesh delete $path 2>&1");
+    pveDelete($path);
 }
+
 
 function secFindLitePublicSitePath(): ?string {
     foreach (glob('/etc/nginx/sites-enabled/*') as $path) {
@@ -56,53 +57,13 @@ function secReadRootFile(string $path): array {
         return ['ok' => true, 'content' => $content];
     }
 
-    $cat = findExecutable(['/usr/bin/cat', '/bin/cat']);
-    $cmd = buildSudoCommand([$cat ?: '/bin/cat', $path], '2>/dev/null');
-    $content = $cmd !== null ? shell_exec($cmd) : null;
-    if ($content !== null && $content !== '') {
+    $r = runRootHelper('nginx-site-read', [basename($path)]);
+    $content = $r['ok'] ? $r['out'] : '';
+    if ($content !== '') {
         return ['ok' => true, 'content' => $content];
     }
 
     return ['ok' => false, 'error' => "Konnte Datei nicht lesen: {$path}"];
-}
-
-function secWriteNginxSite(string $path, string $content): array {
-    $tmp = tempnam('/tmp', 'nginx_');
-    if ($tmp === false) {
-        return ['ok' => false, 'error' => 'Temp-Datei konnte nicht erstellt werden'];
-    }
-
-    file_put_contents($tmp, $content);
-    $cp = findExecutable(['/usr/bin/cp', '/bin/cp']) ?: '/usr/bin/cp';
-    $copyCmd = buildSudoCommand([$cp, $tmp, $path], '2>&1');
-    $output = $copyCmd !== null ? (shell_exec($copyCmd) ?? '') : '';
-    @unlink($tmp);
-
-    if (!is_file($path)) {
-        return ['ok' => false, 'error' => "Datei nicht gefunden: {$path}", 'details' => trim($output)];
-    }
-
-    $verify = @file_get_contents($path);
-    if ($verify !== $content) {
-        return ['ok' => false, 'error' => "Datei {$path} wurde nicht korrekt geschrieben", 'details' => trim($output)];
-    }
-
-    return ['ok' => true];
-}
-
-function secNginxReload(): array {
-    $nginx = findExecutable(['/usr/sbin/nginx', '/sbin/nginx']) ?: '/usr/sbin/nginx';
-    $systemctl = findExecutable(['/usr/bin/systemctl', '/bin/systemctl']) ?: '/usr/bin/systemctl';
-
-    $testCmd = buildSudoCommand([$nginx, '-t'], '2>&1');
-    $testOut = $testCmd !== null ? (shell_exec($testCmd) ?? '') : '';
-    if (!str_contains($testOut, 'syntax is ok') || !str_contains($testOut, 'test is successful')) {
-        return ['ok' => false, 'error' => 'nginx -t fehlgeschlagen', 'details' => trim($testOut)];
-    }
-
-    $reloadCmd = buildSudoCommand([$systemctl, 'reload', 'nginx'], '2>&1');
-    $reloadOut = $reloadCmd !== null ? (shell_exec($reloadCmd) ?? '') : '';
-    return ['ok' => true, 'details' => trim($reloadOut)];
 }
 
 function secHasLiteAppWhitelist(string $content): bool {
@@ -170,10 +131,10 @@ function handleSecurityAPI(string $action): bool {
         usort($unique, fn($a, $b) => ($b['risk'] ? 1 : 0) - ($a['risk'] ? 1 : 0) ?: $a['port'] - $b['port']);
 
         // PVE Firewall status
-        $dcFw = json_decode(shell_exec("sudo pvesh get /cluster/firewall/options --output-format json 2>/dev/null") ?? '{}', true);
-        $nodeFw = json_decode(shell_exec("sudo pvesh get /nodes/" . escapeshellarg($node) . "/firewall/options --output-format json 2>/dev/null") ?? '{}', true);
-        $dcRules = json_decode(shell_exec("sudo pvesh get /cluster/firewall/rules --output-format json 2>/dev/null") ?? '[]', true) ?: [];
-        $nodeRules = json_decode(shell_exec("sudo pvesh get /nodes/" . escapeshellarg($node) . "/firewall/rules --output-format json 2>/dev/null") ?? '[]', true) ?: [];
+        $dcFw = pveGet('/cluster/firewall/options');
+        $nodeFw = pveGet("/nodes/$node/firewall/options");
+        $dcRules = pveGet('/cluster/firewall/rules');
+        $nodeRules = pveGet("/nodes/$node/firewall/rules");
         $publicDc = array_values(array_filter($dcRules, 'secIsPublicPveRule'));
         $publicNode = array_values(array_filter($nodeRules, 'secIsPublicPveRule'));
         $liteSitePath = secFindLitePublicSitePath();
@@ -221,8 +182,8 @@ function handleSecurityAPI(string $action): bool {
     // GET: PVE Firewall-Regeln lesen (Node + Datacenter)
     if ($action === 'sec-fw-rules') {
         $node = trim(shell_exec('hostname -s 2>/dev/null') ?? '');
-        $nodeRules = json_decode(shell_exec("sudo pvesh get /nodes/" . escapeshellarg($node) . "/firewall/rules --output-format json 2>/dev/null") ?? '[]', true) ?: [];
-        $dcRules = json_decode(shell_exec("sudo pvesh get /cluster/firewall/rules --output-format json 2>/dev/null") ?? '[]', true) ?: [];
+        $nodeRules = pveGet("/nodes/$node/firewall/rules");
+        $dcRules = pveGet('/cluster/firewall/rules');
         echo json_encode(['ok' => true, 'node_rules' => $nodeRules, 'cluster_rules' => $dcRules, 'node' => $node]);
         return true;
     }
@@ -237,32 +198,13 @@ function handleSecurityAPI(string $action): bool {
             return true;
         }
 
-        $read = secReadRootFile($sitePath);
-        if (!$read['ok']) {
-            echo json_encode(['ok' => false, 'error' => $read['error']]);
+        // The helper finds the panel vhost itself, adds/removes the allow/deny
+        // block, runs nginx -t (restoring the file on failure) and reloads.
+        $r = runRootHelper('panel-public', [$enable ? 'on' : 'off']);
+        $res = rootHelperJson($r);
+        if (!$r['ok'] || !$res || empty($res['ok'])) {
+            echo json_encode(['ok' => false, 'error' => $res['error'] ?? 'nginx-Site konnte nicht geändert werden', 'details' => $res['details'] ?? rootHelperText($r)]);
             return true;
-        }
-
-        $content = $read['content'];
-        $whitelistBlock = "    allow 127.0.0.1;\n    allow 10.10.20.0/24;\n    allow 10.10.10.0/24;\n    deny all;\n\n";
-        $updated = $content;
-        if ($enable) {
-            $updated = preg_replace('/^\s*allow\s+.+;\n(?:^\s*allow\s+.+;\n)*^\s*deny\s+all;\n\n/m', '', $content, 1) ?? $content;
-        } elseif (!secHasLiteAppWhitelist($content)) {
-            $updated = preg_replace('/(^\s*index\s+index\.php;\s*$\n?)/m', "$1\n" . $whitelistBlock, $content, 1) ?? $content;
-        }
-
-        if ($updated !== $content) {
-            $write = secWriteNginxSite($sitePath, $updated);
-            if (!$write['ok']) {
-                echo json_encode(['ok' => false, 'error' => $write['error'], 'details' => $write['details'] ?? '']);
-                return true;
-            }
-            $reload = secNginxReload();
-            if (!$reload['ok']) {
-                echo json_encode(['ok' => false, 'error' => $reload['error'], 'details' => $reload['details'] ?? '']);
-                return true;
-            }
         }
 
         echo json_encode(['ok' => true, 'enabled' => $enable]);
@@ -275,19 +217,20 @@ function handleSecurityAPI(string $action): bool {
         $node = trim(shell_exec('hostname -s 2>/dev/null') ?? '');
         $enable = ($_POST['enable'] ?? '') === '1';
 
-        $dcRules = json_decode(shell_exec("sudo pvesh get /cluster/firewall/rules --output-format json 2>/dev/null") ?? '[]', true) ?: [];
-        $nodeRules = json_decode(shell_exec("sudo pvesh get /nodes/" . escapeshellarg($node) . "/firewall/rules --output-format json 2>/dev/null") ?? '[]', true) ?: [];
+        $dcRules = pveGet('/cluster/firewall/rules');
+        $nodeRules = pveGet("/nodes/$node/firewall/rules");
 
         if ($enable) {
             $hasDc = !empty(array_filter($dcRules, 'secIsPublicPveRule'));
             $hasNode = !empty(array_filter($nodeRules, 'secIsPublicPveRule'));
-            $comment = escapeshellarg('PVE WebUI public access (FloppyOps Lite)');
+            $rule = ['action' => 'ACCEPT', 'type' => 'in', 'proto' => 'tcp', 'dport' => '8006', 'enable' => 1,
+                'comment' => 'PVE WebUI public access (FloppyOps Lite)'];
 
             if (!$hasDc) {
-                shell_exec("sudo pvesh create /cluster/firewall/rules --action ACCEPT --type in --proto tcp --dport 8006 --enable 1 --comment $comment 2>&1");
+                pveCreate('/cluster/firewall/rules', $rule);
             }
             if (!$hasNode) {
-                shell_exec("sudo pvesh create /nodes/" . escapeshellarg($node) . "/firewall/rules --action ACCEPT --type in --proto tcp --dport 8006 --enable 1 --comment $comment 2>&1");
+                pveCreate("/nodes/$node/firewall/rules", $rule);
             }
         } else {
             foreach ($dcRules as $rule) {
@@ -297,13 +240,13 @@ function handleSecurityAPI(string $action): bool {
             }
             foreach ($nodeRules as $rule) {
                 if (secIsPublicPveRule($rule) && isset($rule['pos'])) {
-                    secDeleteFirewallRule("/nodes/" . escapeshellarg($node) . "/firewall/rules/" . (int)$rule['pos']);
+                    secDeleteFirewallRule("/nodes/$node/firewall/rules/" . (int)$rule['pos']);
                 }
             }
         }
 
-        $dcRulesAfter = json_decode(shell_exec("sudo pvesh get /cluster/firewall/rules --output-format json 2>/dev/null") ?? '[]', true) ?: [];
-        $nodeRulesAfter = json_decode(shell_exec("sudo pvesh get /nodes/" . escapeshellarg($node) . "/firewall/rules --output-format json 2>/dev/null") ?? '[]', true) ?: [];
+        $dcRulesAfter = pveGet('/cluster/firewall/rules');
+        $nodeRulesAfter = pveGet("/nodes/$node/firewall/rules");
         $effective = !empty(array_filter($dcRulesAfter, 'secIsPublicPveRule')) || !empty(array_filter($nodeRulesAfter, 'secIsPublicPveRule'));
         echo json_encode(['ok' => true, 'enabled' => $effective]);
         return true;
@@ -317,7 +260,7 @@ function handleSecurityAPI(string $action): bool {
 
         if ($level === 'node') {
             // Safety: ensure SSH + PVE WebUI ACCEPT rules exist
-            $rules = json_decode(shell_exec("sudo pvesh get /nodes/" . escapeshellarg($node) . "/firewall/rules --output-format json 2>/dev/null") ?? '[]', true) ?: [];
+            $rules = pveGet("/nodes/$node/firewall/rules");
             $has22 = false; $has8006 = false;
             foreach ($rules as $r) {
                 if (($r['action'] ?? '') === 'ACCEPT' && ($r['type'] ?? '') === 'in') {
@@ -326,11 +269,11 @@ function handleSecurityAPI(string $action): bool {
                     if ($dp == '8006') $has8006 = true;
                 }
             }
-            if (!$has22) shell_exec("sudo pvesh create /nodes/" . escapeshellarg($node) . "/firewall/rules --action ACCEPT --type in --dport 22 --enable 1 --comment 'SSH (auto-added)' 2>&1");
-            if (!$has8006) shell_exec("sudo pvesh create /nodes/" . escapeshellarg($node) . "/firewall/rules --action ACCEPT --type in --dport 8006 --enable 1 --comment 'PVE WebUI (auto-added)' 2>&1");
-            shell_exec("sudo pvesh set /nodes/" . escapeshellarg($node) . "/firewall/options --enable 1 2>&1");
+            if (!$has22) pveCreate("/nodes/$node/firewall/rules", ['action' => 'ACCEPT', 'type' => 'in', 'dport' => '22', 'enable' => 1, 'comment' => 'SSH (auto-added)']);
+            if (!$has8006) pveCreate("/nodes/$node/firewall/rules", ['action' => 'ACCEPT', 'type' => 'in', 'dport' => '8006', 'enable' => 1, 'comment' => 'PVE WebUI (auto-added)']);
+            pveSet("/nodes/$node/firewall/options", ['enable' => 1]);
         } else {
-            shell_exec("sudo pvesh set /cluster/firewall/options --enable 1 2>&1");
+            pveSet('/cluster/firewall/options', ['enable' => 1]);
         }
         echo json_encode(['ok' => true]);
         return true;
@@ -342,11 +285,9 @@ function handleSecurityAPI(string $action): bool {
         $node = trim(shell_exec('hostname -s 2>/dev/null') ?? '');
         $port = (int)($_POST['port'] ?? 0);
         if ($port < 1 || $port > 65535) { echo json_encode(['error' => 'Invalid port']); return true; }
-        $out = shell_exec("sudo pvesh create /nodes/" . escapeshellarg($node) . "/firewall/rules"
-            . " --action DROP --type in --dport " . escapeshellarg((string)$port)
-            . " --enable 1 --comment " . escapeshellarg("Blocked by FloppyOps (port $port)")
-            . " 2>&1");
-        echo json_encode(['ok' => true, 'output' => trim($out ?? '')]);
+        $out = pveCreate("/nodes/$node/firewall/rules", ['action' => 'DROP', 'type' => 'in', 'dport' => (string)$port,
+            'enable' => 1, 'comment' => "Blocked by FloppyOps (port $port)"]);
+        echo json_encode(['ok' => true, 'output' => $out]);
         return true;
     }
 
@@ -359,6 +300,8 @@ function handleSecurityAPI(string $action): bool {
         $dport = $_POST['dport'] ?? '';
         $source = $_POST['source'] ?? '';
         $comment = substr(preg_replace('/[^\w\s\-\.\/():,]/', '', $_POST['comment'] ?? ''), 0, 256);
+        // One line, no leading '-' (the root helper refuses option-like values).
+        $comment = trim(ltrim(trim((string)preg_replace('/\s+/', ' ', $comment)), '-'));
         $level = $_POST['level'] ?? 'node';
 
         if (!in_array($ruleAction, ['ACCEPT', 'DROP', 'REJECT'])) { echo json_encode(['error' => 'Invalid action']); return true; }
@@ -366,13 +309,13 @@ function handleSecurityAPI(string $action): bool {
         if ($dport !== '' && !preg_match('/^\d+([:\-]\d+)?$/', $dport)) { echo json_encode(['error' => 'Invalid port']); return true; }
         if ($source !== '' && !preg_match('/^[\d\.\/]+$/', $source)) { echo json_encode(['error' => 'Invalid source']); return true; }
 
-        $path = $level === 'dc' ? "/cluster/firewall/rules" : "/nodes/" . escapeshellarg($node) . "/firewall/rules";
-        $cmd = "sudo pvesh create $path --action " . escapeshellarg($ruleAction) . " --type " . escapeshellarg($type) . " --enable 1";
-        if ($dport !== '') $cmd .= " --dport " . escapeshellarg($dport);
-        if ($source !== '') $cmd .= " --source " . escapeshellarg($source);
-        if ($comment !== '') $cmd .= " --comment " . escapeshellarg($comment);
-        $out = shell_exec("$cmd 2>&1");
-        echo json_encode(['ok' => true, 'output' => trim($out ?? '')]);
+        $path = $level === 'dc' ? "/cluster/firewall/rules" : "/nodes/$node/firewall/rules";
+        $opts = ['action' => $ruleAction, 'type' => $type, 'enable' => 1];
+        if ($dport !== '') $opts['dport'] = $dport;
+        if ($source !== '') $opts['source'] = $source;
+        if ($comment !== '') $opts['comment'] = $comment;
+        $out = pveCreate($path, $opts);
+        echo json_encode(['ok' => true, 'output' => $out]);
         return true;
     }
 
@@ -380,10 +323,10 @@ function handleSecurityAPI(string $action): bool {
     if ($action === 'sec-fw-defaults' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
         $node = trim(shell_exec('hostname -s 2>/dev/null') ?? '');
-        $basePath = "/nodes/" . escapeshellarg($node) . "/firewall/rules";
+        $basePath = "/nodes/$node/firewall/rules";
 
         // Existing rules — avoid duplicates
-        $existing = json_decode(shell_exec("sudo pvesh get $basePath --output-format json 2>/dev/null") ?? '[]', true) ?: [];
+        $existing = pveGet($basePath);
         $existingPorts = [];
         foreach ($existing as $r) {
             $dp = $r['dport'] ?? '';
@@ -418,12 +361,8 @@ function handleSecurityAPI(string $action): bool {
         foreach ($defaults as $rule) {
             $key = $rule['action'] . ':' . $rule['dport'];
             if (isset($existingPorts[$key])) continue;
-            shell_exec("sudo pvesh create $basePath"
-                . " --action " . escapeshellarg($rule['action'])
-                . " --type in --enable 1"
-                . " --dport " . escapeshellarg($rule['dport'])
-                . " --comment " . escapeshellarg($rule['comment'])
-                . " 2>&1");
+            pveCreate($basePath, ['action' => $rule['action'], 'type' => 'in', 'enable' => 1,
+                'dport' => $rule['dport'], 'comment' => $rule['comment']]);
             $added++;
         }
         echo json_encode(['ok' => true, 'added' => $added]);
@@ -437,9 +376,9 @@ function handleSecurityAPI(string $action): bool {
         $pos = (int)($_POST['pos'] ?? -1);
         $level = $_POST['level'] ?? 'node';
         if ($pos < 0) { echo json_encode(['error' => 'Invalid position']); return true; }
-        $path = $level === 'dc' ? "/cluster/firewall/rules/$pos" : "/nodes/" . escapeshellarg($node) . "/firewall/rules/$pos";
-        $out = shell_exec("sudo pvesh delete $path 2>&1");
-        echo json_encode(['ok' => true, 'output' => trim($out ?? '')]);
+        $path = $level === 'dc' ? "/cluster/firewall/rules/$pos" : "/nodes/$node/firewall/rules/$pos";
+        $out = pveDelete($path);
+        echo json_encode(['ok' => true, 'output' => $out]);
         return true;
     }
 

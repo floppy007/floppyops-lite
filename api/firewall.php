@@ -270,13 +270,11 @@ function handleFirewallAPI(string $action): bool {
         }
 
         $node = trim(shell_exec('hostname 2>/dev/null') ?? '');
-        $ctRaw = shell_exec("sudo pvesh get /nodes/$node/lxc --output-format json 2>/dev/null") ?? '[]';
-        $vmRaw = shell_exec("sudo pvesh get /nodes/$node/qemu --output-format json 2>/dev/null") ?? '[]';
         $guests = [];
-        foreach (json_decode($ctRaw, true) ?: [] as $ct) {
+        foreach (pveGet("/nodes/$node/lxc") as $ct) {
             $guests[] = ['vmid' => (int)$ct['vmid'], 'name' => $ct['name'] ?? '', 'type' => 'lxc', 'status' => $ct['status'] ?? 'unknown'];
         }
-        foreach (json_decode($vmRaw, true) ?: [] as $vm) {
+        foreach (pveGet("/nodes/$node/qemu") as $vm) {
             $guests[] = ['vmid' => (int)$vm['vmid'], 'name' => $vm['name'] ?? '', 'type' => 'qemu', 'status' => $vm['status'] ?? 'unknown'];
         }
         usort($guests, fn($a, $b) => $a['vmid'] - $b['vmid']);
@@ -303,15 +301,14 @@ function handleFirewallAPI(string $action): bool {
 
         foreach ($guests as &$g) {
             $prefix = $g['type'] === 'qemu' ? 'qemu' : 'lxc';
-            $opts = json_decode(shell_exec("sudo pvesh get /nodes/" . escapeshellarg($node) . "/$prefix/{$g['vmid']}/firewall/options --output-format json 2>/dev/null") ?? '{}', true) ?: [];
+            $opts = pveGet("/nodes/$node/$prefix/{$g['vmid']}/firewall/options");
             $g['fw_enabled'] = !empty($opts['enable']);
             $g['fw_policy_in'] = $opts['policy_in'] ?? 'ACCEPT';
-            $rules = json_decode(shell_exec("sudo pvesh get /nodes/" . escapeshellarg($node) . "/$prefix/{$g['vmid']}/firewall/rules --output-format json 2>/dev/null") ?? '[]', true) ?: [];
+            $rules = pveGet("/nodes/$node/$prefix/{$g['vmid']}/firewall/rules");
             $g['rule_count'] = count($rules);
 
             // Get IPs from CT/VM config via pvesh
-            $conf = shell_exec("sudo pvesh get /nodes/" . escapeshellarg($node) . "/$prefix/{$g['vmid']}/config --output-format json 2>/dev/null") ?? '{}';
-            $confData = json_decode($conf, true) ?: [];
+            $confData = pveGet("/nodes/$node/$prefix/{$g['vmid']}/config");
             $g['ips'] = [];
             $g['is_public'] = false;
             for ($ni = 0; $ni < 8; $ni++) {
@@ -346,8 +343,8 @@ function handleFirewallAPI(string $action): bool {
         $vmid = (int)($_GET['vmid'] ?? 0);
         $type = ($_GET['type'] ?? 'lxc') === 'qemu' ? 'qemu' : 'lxc';
         if ($vmid < 1) { echo json_encode(['error' => 'Invalid VMID']); return true; }
-        $rules = json_decode(shell_exec("sudo pvesh get /nodes/" . escapeshellarg($node) . "/$type/$vmid/firewall/rules --output-format json 2>/dev/null") ?? '[]', true) ?: [];
-        $opts = json_decode(shell_exec("sudo pvesh get /nodes/" . escapeshellarg($node) . "/$type/$vmid/firewall/options --output-format json 2>/dev/null") ?? '{}', true) ?: [];
+        $rules = pveGet("/nodes/$node/$type/$vmid/firewall/rules");
+        $opts = pveGet("/nodes/$node/$type/$vmid/firewall/options");
         echo json_encode(['ok' => true, 'rules' => $rules, 'options' => $opts, 'vmid' => $vmid, 'type' => $type]);
         return true;
     }
@@ -365,20 +362,20 @@ function handleFirewallAPI(string $action): bool {
         $tpl = findFwTemplate($templateId);
         if (!$tpl) { echo json_encode(['error' => 'Template not found']); return true; }
 
-        $basePath = "/nodes/" . escapeshellarg($node) . "/$type/$vmid/firewall";
+        $basePath = "/nodes/$node/$type/$vmid/firewall";
 
         // Clear existing rules (reverse order to avoid position shifts)
         if ($clearExisting) {
-            $existing = json_decode(shell_exec("sudo pvesh get $basePath/rules --output-format json 2>/dev/null") ?? '[]', true) ?: [];
+            $existing = pveGet("$basePath/rules");
             $positions = array_column($existing, 'pos');
             rsort($positions);
             foreach ($positions as $pos) {
-                shell_exec("sudo pvesh delete $basePath/rules/$pos 2>&1");
+                pveDelete("$basePath/rules/" . (int)$pos);
             }
         }
 
         // Enable firewall + set policy DROP
-        shell_exec("sudo pvesh set $basePath/options --enable 1 --policy_in DROP 2>&1");
+        pveSet("$basePath/options", ['enable' => 1, 'policy_in' => 'DROP']);
 
         // Use overridden rules if provided, otherwise template defaults
         $rulesOverride = $_POST['rules_override'] ?? '';
@@ -389,7 +386,7 @@ function handleFirewallAPI(string $action): bool {
         }
 
         // Fetch existing rules to avoid duplicates
-        $existing = json_decode(shell_exec("sudo pvesh get $basePath/rules --output-format json 2>/dev/null") ?? '[]', true) ?: [];
+        $existing = pveGet("$basePath/rules");
         $existingKeys = [];
         foreach ($existing as $er) {
             $key = ($er['action'] ?? '') . ':' . ($er['type'] ?? '') . ':' . ($er['dport'] ?? $er['macro'] ?? '') . ':' . ($er['proto'] ?? $er['macro'] ?? '') . ':' . ($er['source'] ?? '');
@@ -403,16 +400,17 @@ function handleFirewallAPI(string $action): bool {
             $key = ($rule['action'] ?? '') . ':' . ($rule['type'] ?? '') . ':' . ($rule['dport'] ?? $rule['macro'] ?? '') . ':' . ($rule['proto'] ?? $rule['macro'] ?? '') . ':' . ($rule['source'] ?? '');
             if (isset($existingKeys[$key])) { $skipped++; continue; }
 
-            $cmd = "sudo pvesh create $basePath/rules --action " . escapeshellarg($rule['action']) . " --type " . escapeshellarg($rule['type']) . " --enable 1";
+            $opts = ['action' => (string)($rule['action'] ?? ''), 'type' => (string)($rule['type'] ?? ''), 'enable' => 1];
             if (!empty($rule['macro'])) {
-                $cmd .= " --macro " . escapeshellarg($rule['macro']);
+                $opts['macro'] = (string)$rule['macro'];
             } else {
-                if (!empty($rule['dport'])) $cmd .= " --dport " . escapeshellarg($rule['dport']);
-                if (!empty($rule['proto'])) $cmd .= " --proto " . escapeshellarg($rule['proto']);
+                if (!empty($rule['dport'])) $opts['dport'] = (string)$rule['dport'];
+                if (!empty($rule['proto'])) $opts['proto'] = (string)$rule['proto'];
             }
-            if (!empty($rule['source'])) $cmd .= " --source " . escapeshellarg($rule['source']);
-            if (!empty($rule['comment'])) $cmd .= " --comment " . escapeshellarg($rule['comment']);
-            shell_exec("$cmd 2>&1");
+            if (!empty($rule['source'])) $opts['source'] = (string)$rule['source'];
+            $c = trim(ltrim(trim((string)preg_replace('/\s+/', ' ', (string)($rule['comment'] ?? ''))), '-'));
+            if ($c !== '') $opts['comment'] = $c;
+            pveCreate("$basePath/rules", $opts);
             $added++;
         }
         saveFwAssignment($vmid, $type, $templateId, $tpl['name']);
@@ -428,9 +426,9 @@ function handleFirewallAPI(string $action): bool {
         $type = ($_POST['type'] ?? 'lxc') === 'qemu' ? 'qemu' : 'lxc';
         $enable = (int)($_POST['enable'] ?? 0);
         if ($vmid < 1) { echo json_encode(['error' => 'Invalid VMID']); return true; }
-        $cmd = "sudo pvesh set /nodes/" . escapeshellarg($node) . "/$type/$vmid/firewall/options --enable $enable";
-        if ($enable) $cmd .= " --policy_in DROP";
-        shell_exec("$cmd 2>&1");
+        $opts = ['enable' => $enable ? 1 : 0];
+        if ($enable) $opts['policy_in'] = 'DROP';
+        pveSet("/nodes/$node/$type/$vmid/firewall/options", $opts);
         echo json_encode(['ok' => true]);
         return true;
     }
@@ -443,7 +441,7 @@ function handleFirewallAPI(string $action): bool {
         $type = ($_POST['type'] ?? 'lxc') === 'qemu' ? 'qemu' : 'lxc';
         $pos = (int)($_POST['pos'] ?? -1);
         if ($vmid < 1 || $pos < 0) { echo json_encode(['error' => 'Invalid params']); return true; }
-        shell_exec("sudo pvesh delete /nodes/" . escapeshellarg($node) . "/$type/$vmid/firewall/rules/$pos 2>&1");
+        pveDelete("/nodes/$node/$type/$vmid/firewall/rules/$pos");
         echo json_encode(['ok' => true]);
         return true;
     }
@@ -461,21 +459,23 @@ function handleFirewallAPI(string $action): bool {
         $source = $_POST['source'] ?? '';
         $macro = $_POST['macro'] ?? '';
         $comment = substr(preg_replace('/[^\w\s\-\.\/():,]/', '', $_POST['comment'] ?? ''), 0, 128);
+        // One line, no leading '-' (the root helper refuses option-like values).
+        $comment = trim(ltrim(trim((string)preg_replace('/\s+/', ' ', $comment)), '-'));
 
         if ($vmid < 1) { echo json_encode(['error' => 'Invalid VMID']); return true; }
         if (!in_array($ruleAction, ['ACCEPT','DROP','REJECT'])) { echo json_encode(['error' => 'Invalid action']); return true; }
         if (!in_array($ruleType, ['in','out'])) { echo json_encode(['error' => 'Invalid type']); return true; }
 
-        $basePath = "/nodes/" . escapeshellarg($node) . "/$type/$vmid/firewall/rules";
-        $cmd = "sudo pvesh create $basePath --action " . escapeshellarg($ruleAction) . " --type " . escapeshellarg($ruleType) . " --enable 1";
-        if ($macro !== '') { $cmd .= " --macro " . escapeshellarg($macro); }
+        $basePath = "/nodes/$node/$type/$vmid/firewall/rules";
+        $opts = ['action' => $ruleAction, 'type' => $ruleType, 'enable' => 1];
+        if ($macro !== '') { $opts['macro'] = $macro; }
         else {
-            if ($dport !== '' && preg_match('/^\d+([:\-]\d+)?$/', $dport)) $cmd .= " --dport " . escapeshellarg($dport);
-            if (in_array($proto, ['tcp','udp','icmp'])) $cmd .= " --proto " . escapeshellarg($proto);
+            if ($dport !== '' && preg_match('/^\d+([:\-]\d+)?$/', $dport)) $opts['dport'] = $dport;
+            if (in_array($proto, ['tcp','udp','icmp'])) $opts['proto'] = $proto;
         }
-        if ($source !== '' && preg_match('/^[\d\.\/]+$/', $source)) $cmd .= " --source " . escapeshellarg($source);
-        if ($comment !== '') $cmd .= " --comment " . escapeshellarg($comment);
-        shell_exec("$cmd 2>&1");
+        if ($source !== '' && preg_match('/^[\d\.\/]+$/', $source)) $opts['source'] = $source;
+        if ($comment !== '') $opts['comment'] = $comment;
+        pveCreate($basePath, $opts);
         echo json_encode(['ok' => true]);
         return true;
     }

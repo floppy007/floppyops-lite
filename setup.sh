@@ -417,6 +417,8 @@ fi
 if [[ -d "$SCRIPT_DIR/helpers" ]] && [[ -f "$SCRIPT_DIR/helpers/pam_auth.py" ]]; then
     mkdir -p "$INSTALL_DIR/helpers"
     cp "$SCRIPT_DIR/helpers/pam_auth.py" "$INSTALL_DIR/helpers/pam_auth.py"
+    [[ -f "$SCRIPT_DIR/helpers/root-helper.py" ]] || die "helpers/root-helper.py $(L not_found_in) $SCRIPT_DIR/helpers"
+    cp "$SCRIPT_DIR/helpers/root-helper.py" "$INSTALL_DIR/helpers/root-helper.py"
     # sudoers-rules.sh wird von update.sh (Self-Update) aus INSTALL_DIR gesourct.
     [[ -f "$SCRIPT_DIR/helpers/sudoers-rules.sh" ]] && cp "$SCRIPT_DIR/helpers/sudoers-rules.sh" "$INSTALL_DIR/helpers/sudoers-rules.sh"
     ok "helpers/pam_auth.py $(L copied)"
@@ -478,6 +480,9 @@ ok "$(L perms_set)"
 mkdir -p /usr/local/libexec/floppyops-lite
 install -o root -g www-data -m 0750 "$INSTALL_DIR/helpers/pam_auth.py" /usr/local/libexec/floppyops-lite/pam_auth.py
 ok "PAM-Helper installiert"
+# Root helper: everything the panel does as root goes through it (see sudoers).
+install -o root -g root -m 0755 "$INSTALL_DIR/helpers/root-helper.py" /usr/local/libexec/floppyops-lite/root-helper
+ok "Root-Helper installiert"
 
 cat > /etc/pam.d/floppyops-lite <<'PAMEOF'
 # PAM stack for FloppyOps Lite local Linux auth
@@ -721,8 +726,9 @@ RLEOF
         ok "$(L ratelimit)"
     fi
 
-    chown root:www-data /etc/nginx/sites-available /etc/nginx/sites-enabled
-    chmod 775 /etc/nginx/sites-available /etc/nginx/sites-enabled
+    # Site files are written by the root helper; the directories stay root-only.
+    chown root:root /etc/nginx/sites-available /etc/nginx/sites-enabled
+    chmod 755 /etc/nginx/sites-available /etc/nginx/sites-enabled
     ok "$(L proxy_mgmt)"
 
     # Certbot timer
@@ -850,6 +856,7 @@ VERIFY_OK=true
 [[ ! -d "$INSTALL_DIR/public" ]]      && fail "public/ directory missing" && VERIFY_OK=false
 [[ ! -f "$INSTALL_DIR/public/style.css" ]] && fail "public/style.css missing" && VERIFY_OK=false
 [[ ! -f "$INSTALL_DIR/helpers/pam_auth.py" ]] && fail "helpers/pam_auth.py missing" && VERIFY_OK=false
+[[ ! -x /usr/local/libexec/floppyops-lite/root-helper ]] && fail "root helper missing" && VERIFY_OK=false
 [[ ! -f "$INSTALL_DIR/setup.sh" ]]    && fail "setup.sh missing" && VERIFY_OK=false
 [[ ! -f "$INSTALL_DIR/update.sh" ]]   && fail "update.sh missing" && VERIFY_OK=false
 [[ ! -x /usr/local/sbin/floppyops-lite-update ]] && fail "updater missing" && VERIFY_OK=false

@@ -44,21 +44,15 @@ function handleDashboardAPI(string $action): bool {
         $totalBanned = 0;
         $fail2banClient = findExecutable(['/usr/bin/fail2ban-client', '/bin/fail2ban-client']);
         if ($fail2banClient !== null) {
-            $f2bStatusCmd = buildSudoCommand([$fail2banClient, 'status'], '2>/dev/null');
-            if ($f2bStatusCmd !== null) {
-                $f2bRaw = shell_exec($f2bStatusCmd) ?? '';
-                preg_match('/Jail list:\s*(.*)$/m', $f2bRaw, $jm);
-                $jails = $jm[1] ?? '';
-                $jailList = array_filter(array_map('trim', explode(',', $jails)));
-                foreach ($jailList as $j) {
-                    $jStatusCmd = buildSudoCommand([$fail2banClient, 'status', $j], '2>/dev/null');
-                    if ($jStatusCmd === null) {
-                        break;
-                    }
-                    $jStatus = shell_exec($jStatusCmd) ?? '';
-                    preg_match('/Currently banned:\s*(\d+)/', $jStatus, $bm);
-                    $totalBanned += (int)($bm[1] ?? 0);
-                }
+            $f2bRaw = runRootHelper('f2b-status')['out'];
+            preg_match('/Jail list:\s*(.*)$/m', $f2bRaw, $jm);
+            $jails = $jm[1] ?? '';
+            $jailList = array_filter(array_map('trim', explode(',', $jails)));
+            foreach ($jailList as $j) {
+                if (!preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $j)) continue;
+                $jStatus = runRootHelper('f2b-status', [$j])['out'];
+                preg_match('/Currently banned:\s*(\d+)/', $jStatus, $bm);
+                $totalBanned += (int)($bm[1] ?? 0);
             }
         }
 
@@ -70,7 +64,7 @@ function handleDashboardAPI(string $action): bool {
         $fwRules = trim(shell_exec('grep -c "^IN " /etc/pve/firewall/cluster.fw 2>/dev/null') ?? '0');
 
         // ZFS datasets
-        $zfsRaw = shell_exec('sudo /usr/sbin/zfs list -Hp -o name,used,avail,refer,mountpoint 2>/dev/null') ?? '';
+        $zfsRaw = runRootHelper('zfs-list', ['dashboard'])['out'];
         $zfsDatasets = [];
         foreach (array_filter(explode("\n", trim($zfsRaw))) as $line) {
             $cols = preg_split('/\t/', $line);

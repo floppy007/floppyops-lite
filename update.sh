@@ -61,6 +61,7 @@ NGINX_BIN="${FLOPPYOPS_LITE_NGINX_BIN:-nginx}"
 NGINX_SNIPPETS="$NGINX_DIR/snippets"
 DENY_SNIPPET="$NGINX_SNIPPETS/floppyops-lite-deny.conf"
 REDIRECT_SNIPPET="$NGINX_SNIPPETS/floppyops-lite-https-redirect.conf"
+LIBEXEC_DIR="${FLOPPYOPS_LITE_LIBEXEC:-/usr/local/libexec/floppyops-lite}"
 MAX_CANDIDATES=10
 
 # ── Output ────────────────────────────────────────────────
@@ -327,6 +328,7 @@ validate_tree() {
         && require_file "$tree/setup.sh" && require_file "$tree/update.sh" \
         && require_dir "$tree/api" && require_dir "$tree/helpers" && require_dir "$tree/js" \
         && require_file "$tree/helpers/pam_auth.py" && require_file "$tree/helpers/sudoers-rules.sh" \
+        && require_file "$tree/helpers/root-helper.py" \
         || return 1
     if command -v php >/dev/null 2>&1; then
         local f
@@ -426,6 +428,44 @@ PY
 PAMEOF
     chmod 644 /etc/pam.d/floppyops-lite
     ok "PAM-Helper aktualisiert"
+}
+
+# Root helper: the only thing besides the updater and PAM that the panel may
+# start through sudo. Installed from the verified release tree, owned by root.
+# With --no-system only when the test sets FLOPPYOPS_LITE_LIBEXEC.
+install_root_helper() {
+    local tree="$1" source="$1/helpers/root-helper.py"
+    [[ "$NO_SYSTEM" == "1" && -z "${FLOPPYOPS_LITE_LIBEXEC:-}" ]] && return 0
+    [[ -f "$source" && ! -L "$source" ]] || { warn "helpers/root-helper.py fehlt im Release"; return 0; }
+    command -v python3 >/dev/null 2>&1 || warn "python3 fehlt, der Root-Helper läuft so nicht"
+    mkdir -p "$LIBEXEC_DIR"
+    chown root:root "$LIBEXEC_DIR"
+    chmod 0755 "$LIBEXEC_DIR"
+    install -o root -g root -m 0755 "$source" "$LIBEXEC_DIR/root-helper"
+    ok "Root-Helper installiert ($LIBEXEC_DIR/root-helper)"
+}
+
+# Up to v1.5.x the nginx site directories were root:www-data 0775, so the web
+# server user could write vhosts (log paths, includes) that the nginx master
+# loads as root. Sites are written by the root helper now.
+# With --no-system only when the test sets FLOPPYOPS_LITE_NGINX_DIR.
+fix_nginx_site_perms() {
+    [[ "$NO_SYSTEM" == "1" && -z "${FLOPPYOPS_LITE_NGINX_DIR:-}" ]] && return 0
+    local d changed=0
+    for d in "$NGINX_DIR/sites-available" "$NGINX_DIR/sites-enabled"; do
+        [[ -d "$d" && ! -L "$d" ]] || continue
+        if [[ "$(stat -c '%u:%g %a' "$d")" != "0:0 755" ]]; then
+            chown root:root "$d"
+            chmod 0755 "$d"
+            changed=1
+        fi
+        if [[ -n "$(find "$d" -mindepth 1 -maxdepth 1 \( ! -user root -o ! -group root \) -print -quit)" ]]; then
+            find "$d" -mindepth 1 -maxdepth 1 -exec chown -h root:root {} +
+            changed=1
+        fi
+    done
+    [[ "$changed" == "1" ]] && ok "nginx-Site-Verzeichnisse gehören wieder root (0755)"
+    return 0
 }
 
 install_security_headers() {
@@ -677,6 +717,8 @@ post_install() {
     local tree="$1" defer="$2"
     install_self "$tree/update.sh"
     update_signers_from_tree "$tree"
+    install_root_helper "$tree"
+    fix_nginx_site_perms
     [[ "$NO_SYSTEM" == "1" ]] && return 0
     install_pam_helper
     install_sudoers "$tree" || warn "Sudoers unverändert"
@@ -777,8 +819,10 @@ if [[ "$MIGRATING" == "1" ]]; then
     ok "Code-Verzeichnis gehört jetzt root (nur data/ gehört www-data)"
     if [[ "$NO_SYSTEM" != "1" ]]; then
         migrate_cron
-        # Rules from the updater's own tree, not from the install dir that
-        # www-data could write until now.
+        # Rules and helper from the updater's own tree, not from the install
+        # dir that www-data could write until now.
+        install_root_helper "$SCRIPT_DIR"
+        fix_nginx_site_perms
         install_sudoers "$SCRIPT_DIR" || true
     fi
 fi

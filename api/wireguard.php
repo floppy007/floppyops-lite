@@ -10,7 +10,7 @@
  */
 
 /**
- * Helper: WireGuard Config-Datei schreiben (direkt oder via sudo).
+ * Helper: WireGuard Config-Datei schreiben (über den root-Helper).
  *
  * @param string $path Pfad zur Config-Datei
  * @param string $content Neuer Config-Inhalt
@@ -44,44 +44,20 @@ function wgPubkeyFromPrivate(string $privateKey): string {
     return $out;
 }
 
-function wgWriteConf(string $path, string $content): array {
-    $written = @file_put_contents($path, $content);
-    if ($written !== false) {
-        return ['ok' => true, 'output' => ''];
-    }
-
-    $tmp = tempnam('/tmp', 'wgconf_');
-    if ($tmp === false || @file_put_contents($tmp, $content) === false) {
-        return ['ok' => false, 'error' => 'Temporäre WireGuard-Datei konnte nicht erstellt werden', 'output' => ''];
-    }
-
-    $output = '';
-    $copyCmd = buildSudoCommand(['/usr/bin/cp', $tmp, $path], '2>&1');
-    $chmodCmd = buildSudoCommand(['/bin/chmod', '0640', $path], '2>&1');
-    $chownCmd = buildSudoCommand(['/usr/bin/chown', 'root:www-data', $path], '2>&1');
-
-    if ($copyCmd === null || $chmodCmd === null || $chownCmd === null) {
-        @unlink($tmp);
-        return ['ok' => false, 'error' => 'sudo ist für WireGuard-Schreibzugriff nicht verfügbar', 'output' => ''];
-    }
-
-    $output .= trim((string)(shell_exec($copyCmd) ?? ''));
-    $chmodOut = trim((string)(shell_exec($chmodCmd) ?? ''));
-    $chownOut = trim((string)(shell_exec($chownCmd) ?? ''));
-    @unlink($tmp);
-
-    $combinedOutput = trim(implode("\n", array_filter([$output, $chmodOut, $chownOut], static fn($v) => $v !== '')));
-    $ok = is_file($path) && ((string)@file_get_contents($path) === $content);
-
-    if (!$ok) {
+// Configs are written by the root helper (root:www-data 0640). It checks the
+// hook lines against the same allowlist as wgSanitizePostHooksInConfig().
+// $newOnly: refuse if the interface already exists (create/import).
+function wgWriteConf(string $path, string $content, bool $newOnly = false): array {
+    $iface = basename($path, '.conf');
+    $r = runRootHelper('wg-write', $newOnly ? [$iface, 'new'] : [$iface], $content);
+    if (!$r['ok']) {
         return [
             'ok' => false,
             'error' => 'WireGuard-Konfiguration konnte nicht gespeichert werden',
-            'output' => $combinedOutput,
+            'output' => rootHelperText($r),
         ];
     }
-
-    return ['ok' => true, 'output' => $combinedOutput];
+    return ['ok' => true, 'output' => ''];
 }
 
 function wgBuildPeerMetaLines(array $meta): string {
@@ -105,15 +81,7 @@ function wgRemoveConf(string $path): void {
     if (!is_file($path)) {
         return;
     }
-
-    if (@unlink($path)) {
-        return;
-    }
-
-    $rmCmd = buildSudoCommand(['/usr/bin/rm', '-f', $path], '2>/dev/null');
-    if ($rmCmd !== null) {
-        shell_exec($rmCmd);
-    }
+    runRootHelper('wg-delete', [basename($path, '.conf')]);
 }
 
 // PostUp/PostDown lines run as ROOT via wg-quick. Without filtering, an authed
@@ -300,26 +268,9 @@ function wgHasCtrl(string $s): bool {
     return preg_match('/[\r\n]/', $s) === 1;
 }
 
-// `wg set …` ohne Shell ausführen (argv-basiert via sudo). Schließt die
-// Command-Injection in wg-add-peer / wg-remove-peer endgültig: selbst wenn
-// eine Validierung künftig gelockert wird, gibt es keinen Shell-Parser mehr.
-function wgRunWgSet(array $args): string {
-    $wg = findExecutable(['/usr/bin/wg', '/usr/local/bin/wg']);
-    $sudo = findExecutable(['/usr/bin/sudo', '/bin/sudo']);
-    if ($wg === null || $sudo === null) return '';
-    $proc = proc_open(
-        array_merge([$sudo, '-n', $wg, 'set'], $args),
-        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-        $pipes
-    );
-    if (!is_resource($proc)) return '';
-    fclose($pipes[0]);
-    $out = trim((string)stream_get_contents($pipes[1]));
-    $err = trim((string)stream_get_contents($pipes[2]));
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    proc_close($proc);
-    return trim($out . "\n" . $err);
+// systemctl for wg-quick@IFACE through the root helper; output like "2>&1".
+function wgService(string $action, string $iface): string {
+    return rootHelperText(runRootHelper('wg-service', [$action, $iface]));
 }
 
 function wgIsPrivateIpv4Cidr(string $cidr): bool
@@ -382,12 +333,14 @@ function wgChooseLxcRouteTarget(array $nets): ?array
 
 function wgInspectLxcReachability(int $vmid, array $routes): array
 {
-    $configRaw = shell_exec('sudo pct config ' . escapeshellarg((string)$vmid) . ' 2>/dev/null') ?? '';
+    // One helper call: pct config plus the three fixed read commands inside the CT.
+    $info = rootHelperJson(runRootHelper('lxc-net-inspect', [$vmid])) ?? [];
+    $configRaw = (string)($info['config'] ?? '');
     $nets = wgParsePctNetworks($configRaw);
     $target = wgChooseLxcRouteTarget($nets);
-    $routeRaw = shell_exec('sudo pct exec ' . escapeshellarg((string)$vmid) . ' -- ip -4 route show table main 2>/dev/null') ?? '';
-    $addrRaw = shell_exec('sudo pct exec ' . escapeshellarg((string)$vmid) . ' -- ip -4 -o addr show scope global 2>/dev/null') ?? '';
-    $hasInterfacesFile = trim(shell_exec('sudo pct exec ' . escapeshellarg((string)$vmid) . " -- sh -lc 'test -f /etc/network/interfaces && echo yes || echo no' 2>/dev/null") ?? '') === 'yes';
+    $routeRaw = (string)($info['routes'] ?? '');
+    $addrRaw = (string)($info['addrs'] ?? '');
+    $hasInterfacesFile = !empty($info['has_interfaces']);
 
     $defaultIface = '';
     if (preg_match('/^default\s+via\s+\S+\s+dev\s+(\S+)/m', $routeRaw, $m)) {
@@ -437,7 +390,7 @@ function wgInspectLxcReachability(int $vmid, array $routes): array
 function handleWireguardAPI(string $action): bool {
     // GET: WireGuard Status aller Interfaces + Peers
     if ($action === 'wg-status') {
-        $raw = shell_exec('sudo /usr/bin/wg show all dump 2>/dev/null') ?? '';
+        $raw = runRootHelper('wg-dump')['out'];
         $lines = array_filter(explode("\n", trim($raw)));
         $interfaces = [];
         $currentIf = null;
@@ -721,7 +674,7 @@ function handleWireguardAPI(string $action): bool {
         if ($peerAllowedIps) $conf .= "AllowedIPs = $peerAllowedIps\n";
         if ($keepalive > 0) $conf .= "PersistentKeepalive = $keepalive\n";
 
-        $write = wgWriteConf($path, $conf);
+        $write = wgWriteConf($path, $conf, true);
         if (!$write['ok']) {
             echo json_encode(['ok' => false, 'error' => $write['error'], 'output' => $write['output'] ?? '']);
             return true;
@@ -730,8 +683,8 @@ function handleWireguardAPI(string $action): bool {
         $started = false;
         $startOutput = '';
         if ($autoStart) {
-            $startOutput = trim((string)(shell_exec("sudo systemctl enable wg-quick@$iface 2>&1") ?? ''));
-            $startOut2 = trim((string)(shell_exec("sudo systemctl start wg-quick@$iface 2>&1") ?? ''));
+            $startOutput = wgService('enable', $iface);
+            $startOut2 = wgService('start', $iface);
             $startOutput = trim(implode("\n", array_filter([$startOutput, $startOut2], static fn($v) => $v !== '')));
             $started = trim(shell_exec("systemctl is-active wg-quick@$iface 2>/dev/null") ?? '') === 'active';
             if (!$started) {
@@ -751,10 +704,8 @@ function handleWireguardAPI(string $action): bool {
             $node = trim(shell_exec('hostname -s 2>/dev/null') ?? '');
             if ($node) {
                 $comment = "WireGuard $iface (auto-added by FloppyOps)";
-                shell_exec("sudo pvesh create /nodes/" . escapeshellarg($node) . "/firewall/rules"
-                    . " --action ACCEPT --type in --proto udp --dport " . escapeshellarg((string)$listenPort)
-                    . " --enable 1 --comment " . escapeshellarg($comment)
-                    . " 2>&1");
+                pveCreate("/nodes/$node/firewall/rules", ['action' => 'ACCEPT', 'type' => 'in', 'proto' => 'udp',
+                    'dport' => (string)$listenPort, 'enable' => 1, 'comment' => $comment]);
                 $fwAdded = true;
             }
         }
@@ -775,8 +726,8 @@ function handleWireguardAPI(string $action): bool {
         $iface = preg_replace('/[^a-zA-Z0-9]/', '', $_POST['iface'] ?? '');
         if (!$iface) { echo json_encode(['ok' => false, 'error' => 'Kein Interface']); return true; }
 
-        shell_exec("sudo systemctl stop wg-quick@$iface 2>&1");
-        shell_exec("sudo systemctl disable wg-quick@$iface 2>&1");
+        wgService('stop', $iface);
+        wgService('disable', $iface);
         $path = "/etc/wireguard/$iface.conf";
         wgRemoveConf($path);
         if (file_exists($path)) {
@@ -796,7 +747,7 @@ function handleWireguardAPI(string $action): bool {
             echo json_encode(['ok' => false, 'error' => 'Ungültige Parameter']);
             return true;
         }
-        $out = shell_exec("sudo systemctl $cmd wg-quick@$iface 2>&1") ?? '';
+        $out = wgService($cmd, $iface);
         $active = trim(shell_exec("systemctl is-active wg-quick@$iface 2>/dev/null") ?? '');
         echo json_encode(['ok' => true, 'status' => $active, 'output' => trim($out)]);
         return true;
@@ -812,7 +763,7 @@ function handleWireguardAPI(string $action): bool {
             return true;
         }
         $cmd = $enabled ? 'enable' : 'disable';
-        $out = shell_exec("sudo systemctl $cmd wg-quick@$iface 2>&1") ?? '';
+        $out = wgService($cmd, $iface);
         $bootStatus = trim(shell_exec("systemctl is-enabled wg-quick@$iface 2>/dev/null") ?? '');
         echo json_encode([
             'ok' => true,
@@ -851,7 +802,7 @@ function handleWireguardAPI(string $action): bool {
         }
 
         $prepared = wgPrepareImportedConfig($content, $peerName);
-        $write = wgWriteConf($path, $prepared['content']);
+        $write = wgWriteConf($path, $prepared['content'], true);
         if (!$write['ok']) {
             echo json_encode(['ok' => false, 'error' => $write['error'], 'output' => $write['output'] ?? '']);
             return true;
@@ -860,8 +811,8 @@ function handleWireguardAPI(string $action): bool {
         $started = false;
         $startOutput = '';
         if ($autoStart) {
-            $startOutput = trim((string)(shell_exec("sudo systemctl enable wg-quick@$iface 2>&1") ?? ''));
-            $startOut2 = trim((string)(shell_exec("sudo systemctl start wg-quick@$iface 2>&1") ?? ''));
+            $startOutput = wgService('enable', $iface);
+            $startOut2 = wgService('start', $iface);
             $startOutput = trim(implode("\n", array_filter([$startOutput, $startOut2], static fn($v) => $v !== '')));
             $started = trim(shell_exec("systemctl is-active wg-quick@$iface 2>/dev/null") ?? '') === 'active';
             if (!$started) {
@@ -882,10 +833,8 @@ function handleWireguardAPI(string $action): bool {
                 $node = trim(shell_exec('hostname -s 2>/dev/null') ?? '');
                 if ($node) {
                     $comment = "WireGuard $iface (imported by FloppyOps)";
-                    shell_exec("sudo pvesh create /nodes/" . escapeshellarg($node) . "/firewall/rules"
-                        . " --action ACCEPT --type in --proto udp --dport " . escapeshellarg((string)$port)
-                        . " --enable 1 --comment " . escapeshellarg($comment)
-                        . " 2>&1");
+                    pveCreate("/nodes/$node/firewall/rules", ['action' => 'ACCEPT', 'type' => 'in', 'proto' => 'udp',
+                        'dport' => (string)$port, 'enable' => 1, 'comment' => $comment]);
                     $fwAdded = true;
                 }
             }
@@ -909,7 +858,7 @@ function handleWireguardAPI(string $action): bool {
         if ($lines < 10) $lines = 10;
         if ($lines > 500) $lines = 500;
         if (!$iface) { echo json_encode(['ok' => false, 'error' => 'Kein Interface']); return true; }
-        $log = shell_exec("sudo journalctl -u wg-quick@$iface --no-pager -n $lines 2>&1") ?? '';
+        $log = rootHelperText(runRootHelper('wg-log', [$iface, $lines]));
         $dmesg = trim(shell_exec("dmesg | grep -i wireguard 2>/dev/null") ?? '');
         echo json_encode(['ok' => true, 'log' => trim($log), 'dmesg' => $dmesg]);
         return true;
@@ -974,8 +923,7 @@ function handleWireguardAPI(string $action): bool {
         }
 
         $node = trim(shell_exec('hostname 2>/dev/null') ?? '');
-        $raw = shell_exec("sudo pvesh get /nodes/$node/lxc --output-format json 2>/dev/null") ?? '[]';
-        $cts = json_decode($raw, true) ?: [];
+        $cts = pveGet("/nodes/$node/lxc");
         $result = [];
 
         foreach ($cts as $ct) {
@@ -1022,25 +970,13 @@ function handleWireguardAPI(string $action): bool {
             return true;
         }
 
-        $script = "set -e\n";
-        foreach ($missingRoutes as $route) {
-            $script .= 'ip route replace ' . escapeshellarg($route)
-                . ' via ' . escapeshellarg($target['gateway'])
-                . ' dev ' . escapeshellarg($target['iface']) . "\n";
-        }
-        if ($persist) {
-            $script .= "test -f /etc/network/interfaces\n";
-            $script .= "cp /etc/network/interfaces /etc/network/interfaces.floppyops-lite.bak\n";
-            foreach ($missingRoutes as $route) {
-                $line = "post-up ip route replace $route via {$target['gateway']} dev {$target['iface']}";
-                $script .= "grep -qF " . escapeshellarg($line) . " /etc/network/interfaces || printf '\\n%s\\n' "
-                    . escapeshellarg($line) . " >> /etc/network/interfaces\n";
-            }
-        }
-        $script .= "ip -4 route show table main\n";
-
-        $cmd = 'sudo pct exec ' . escapeshellarg((string)$vmid) . ' -- sh -lc ' . escapeshellarg($script) . ' 2>&1';
-        $output = shell_exec($cmd) ?? '';
+        // The helper builds the same script (ip route replace …, optional
+        // post-up lines in /etc/network/interfaces) from checked values and
+        // runs it with pct exec.
+        $output = rootHelperText(runRootHelper('lxc-route-fix', array_merge(
+            [$vmid, $target['gateway'], $target['iface'], $persist ? 'persist' : 'runtime'],
+            $missingRoutes
+        )));
         $refreshed = wgInspectLxcReachability($vmid, $routes);
 
         echo json_encode([
@@ -1130,21 +1066,8 @@ function handleWireguardAPI(string $action): bool {
         // If interface is running, add peer live via wg set (shell-free argv).
         $isActive = trim(shell_exec("systemctl is-active wg-quick@$iface 2>/dev/null") ?? '') === 'active';
         if ($isActive) {
-            $args = [$iface, 'peer', $peerPubKey, 'allowed-ips', $peerAllowedIps];
-            $tmpPsk = null;
-            if ($peerPsk) {
-                // PSK must be passed via file
-                $tmpPsk = tempnam('/tmp', 'wgpsk_');
-                file_put_contents($tmpPsk, $peerPsk);
-                $args[] = 'preshared-key';
-                $args[] = $tmpPsk;
-            }
-            if ($keepalive > 0) {
-                $args[] = 'persistent-keepalive';
-                $args[] = (string)$keepalive;
-            }
-            wgRunWgSet($args);
-            if ($tmpPsk !== null) unlink($tmpPsk);
+            // PSK goes via stdin; the helper hands it to wg in a private temp file.
+            runRootHelper('wg-peer-add', [$iface, $peerPubKey, $peerAllowedIps, max(0, min(65535, $keepalive))], $peerPsk);
         }
 
         echo json_encode(['ok' => true, 'live' => $isActive]);
@@ -1300,7 +1223,7 @@ function handleWireguardAPI(string $action): bool {
         // Remove peer live if interface is running
         $isActive = trim(shell_exec("systemctl is-active wg-quick@$iface 2>/dev/null") ?? '') === 'active';
         if ($isActive) {
-            wgRunWgSet([$iface, 'peer', $peerPubKey, 'remove']);
+            runRootHelper('wg-peer-remove', [$iface, $peerPubKey]);
         }
 
         echo json_encode(['ok' => true, 'live' => $isActive]);

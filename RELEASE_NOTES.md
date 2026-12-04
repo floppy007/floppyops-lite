@@ -73,6 +73,36 @@ and validates `/etc/sudoers.d/server-admin`.
 
 ---
 
+## v1.6.0 (2026-12-04)
+
+### DE: Deutsch
+
+**Ein Root-Helper statt vieler sudo-Regeln.**
+
+**Geändert**
+- Alles, was das Panel als root ausführt, läuft über ein einziges Programm: `/usr/local/libexec/floppyops-lite/root-helper`. Es prüft jedes Argument, baut Dateipfade selbst und kontrolliert Inhalte wie nginx-vHosts und WireGuard-Configs ein zweites Mal.
+- Die sudoers-Datei enthält nur noch drei Regeln: den Root-Helper, den Updater und den PAM-Login.
+- Die nginx-Verzeichnisse `sites-available` und `sites-enabled` gehören wieder root.
+- Bedienung und Anzeige im Panel bleiben gleich. Einzelne Sonderfälle, die bisher durchgingen, lehnt das Panel jetzt mit einer Meldung ab, etwa das Klonen eines Gasts mit Hookscript.
+
+**Update**
+- Ab v1.5.1 genügt das normale Update. Der Helper wird dabei mit installiert.
+
+### EN: English
+
+**One root helper instead of many sudo rules.**
+
+**Changed**
+- Everything the panel runs as root goes through one program: `/usr/local/libexec/floppyops-lite/root-helper`. It checks every argument, builds file paths itself and checks content such as nginx vhosts and WireGuard configs a second time.
+- The sudoers file holds three rules: the root helper, the updater and the PAM login.
+- The nginx directories `sites-available` and `sites-enabled` belong to root again.
+- The panel looks and works the same. A few edge cases that used to go through are now refused with a message, for example cloning a guest that uses a hookscript.
+
+**Update**
+- From v1.5.1 the normal update is enough. It installs the helper as well.
+
+---
+
 ## v1.5.1 (2026-12-02)
 
 ### DE: Deutsch

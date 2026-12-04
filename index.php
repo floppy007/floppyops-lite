@@ -11,7 +11,7 @@
 // ║    5. JavaScript Module                      (js/*.js)         ║
 // ╚══════════════════════════════════════════════════════════════════╝
 
-define('APP_VERSION', '1.5.1');
+define('APP_VERSION', '1.6.0');
 require_once __DIR__ . '/config.php';
 // Harden session cookie before the session is started: HttpOnly blocks JS access,
 // Secure pins the cookie to TLS connections (the panel is reachable on :8443 with
@@ -123,6 +123,121 @@ function buildSudoCommand(array $argv, string $suffix = ''): ?string {
     }
 
     return buildShellCommand(array_merge([$sudo, '-n'], $argv), $suffix);
+}
+
+// Everything the panel does as root goes through this one root-owned helper
+// (helpers/root-helper.py, installed by update.sh/setup.sh). It checks every
+// argument itself and builds all paths; sudo allows nothing else.
+const ROOT_HELPER = '/usr/local/libexec/floppyops-lite/root-helper';
+
+function rootHelperArgv(string $verb, array $args = []): ?array {
+    $sudo = findExecutable(['/usr/bin/sudo', '/bin/sudo']);
+    if ($sudo === null) return null;
+    return array_merge([$sudo, '-n', ROOT_HELPER, $verb], array_map('strval', array_values($args)));
+}
+
+/**
+ * Run a root-helper verb without a shell. Content goes via stdin.
+ * Returns ['ok' => exit code 0, 'code' => int, 'out' => stdout, 'err' => stderr].
+ */
+function runRootHelper(string $verb, array $args = [], ?string $stdin = null): array {
+    $cmd = rootHelperArgv($verb, $args);
+    if ($cmd === null) {
+        return ['ok' => false, 'code' => 127, 'out' => '', 'err' => 'sudo fehlt'];
+    }
+    $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/');
+    if (!is_resource($proc)) {
+        return ['ok' => false, 'code' => 127, 'out' => '', 'err' => 'root-helper konnte nicht gestartet werden'];
+    }
+    $in = (string)$stdin;
+    if ($in === '') {
+        fclose($pipes[0]);
+        $pipes[0] = null;
+    } else {
+        stream_set_blocking($pipes[0], false);
+    }
+    stream_set_blocking($pipes[1], false);
+    stream_set_blocking($pipes[2], false);
+    $out = '';
+    $err = '';
+    $open = [1 => true, 2 => true];
+    while ($open || $pipes[0] !== null) {
+        $read = [];
+        foreach ($open as $i => $_) $read[] = $pipes[$i];
+        $write = $pipes[0] !== null ? [$pipes[0]] : [];
+        $except = null;
+        if (@stream_select($read, $write, $except, 5) === false) break;
+        if ($write) {
+            $n = @fwrite($pipes[0], $in);
+            if ($n === false) $n = strlen($in);
+            $in = (string)substr($in, $n);
+            if ($in === '') {
+                fclose($pipes[0]);
+                $pipes[0] = null;
+            }
+        }
+        foreach ($read as $r) {
+            $i = $r === $pipes[1] ? 1 : 2;
+            $chunk = fread($r, 65536);
+            if ($chunk !== false && $chunk !== '') {
+                if ($i === 1) $out .= $chunk; else $err .= $chunk;
+            } elseif (feof($r)) {
+                fclose($r);
+                unset($open[$i]);
+            }
+        }
+    }
+    if ($pipes[0] !== null) fclose($pipes[0]);
+    foreach ($open as $i => $_) fclose($pipes[$i]);
+    $code = proc_close($proc);
+    return ['ok' => $code === 0, 'code' => $code, 'out' => $out, 'err' => $err];
+}
+
+// Output like "2>&1": stdout and stderr together, trimmed.
+function rootHelperText(array $r): string {
+    return trim($r['out'] . ($r['err'] !== '' ? ($r['out'] !== '' ? "\n" : '') . $r['err'] : ''));
+}
+
+// JSON answer of a helper verb (writes print one JSON line), or null.
+function rootHelperJson(array $r): ?array {
+    $data = json_decode(trim($r['out']), true);
+    return is_array($data) ? $data : null;
+}
+
+// pvesh through the root helper. It allows only the API paths and options
+// the panel uses (firewall rules/options, guest list/config/status/clone,
+// snapshots, storage, nextid).
+function pveGet(string $path, array $default = []): array {
+    $data = json_decode(runRootHelper('pvesh-get', [$path])['out'] ?: 'null', true);
+    return is_array($data) ? $data : $default;
+}
+
+function pveArgs(string $path, array $opts): array {
+    $args = [$path];
+    foreach ($opts as $k => $v) {
+        foreach ((array)$v as $one) { $args[] = '--' . $k; $args[] = (string)$one; }
+    }
+    return $args;
+}
+
+// pvesh create; returns the output like "2>&1".
+function pveCreate(string $path, array $opts = []): string {
+    return rootHelperText(runRootHelper('pvesh-create', pveArgs($path, $opts)));
+}
+
+function pveSet(string $path, array $opts): string {
+    return rootHelperText(runRootHelper('pvesh-set', pveArgs($path, $opts)));
+}
+
+function pveDelete(string $path): string {
+    return rootHelperText(runRootHelper('pvesh-delete', [$path]));
+}
+
+// Shell command string for the few places that run in the background
+// (apt upgrade script, delayed snapshot cleanup). Arguments are fixed values.
+function rootHelperShellCommand(string $verb, array $args = []): ?string {
+    $cmd = rootHelperArgv($verb, $args);
+    return $cmd === null ? null : buildShellCommand($cmd);
 }
 
 // Build an HTTP stream context for talking to the local PVE API.

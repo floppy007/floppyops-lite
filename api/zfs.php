@@ -29,7 +29,7 @@ function handleZfsAPI(string $action): bool {
         }
 
         // Pools
-        $poolRaw = shell_exec('sudo /usr/sbin/zpool list -Hp -o name,size,alloc,free,health,frag,cap 2>/dev/null') ?? '';
+        $poolRaw = runRootHelper('zpool-list')['out'];
         $pools = [];
         foreach (array_filter(explode("\n", trim($poolRaw))) as $line) {
             $c = explode("\t", $line);
@@ -39,7 +39,7 @@ function handleZfsAPI(string $action): bool {
         }
 
         // Datasets
-        $dsRaw = shell_exec('sudo /usr/sbin/zfs list -Hp -o name,used,avail,refer,mountpoint,compression,compressratio 2>/dev/null') ?? '';
+        $dsRaw = runRootHelper('zfs-list', ['status'])['out'];
         $datasets = [];
         foreach (array_filter(explode("\n", trim($dsRaw))) as $line) {
             $c = explode("\t", $line);
@@ -50,7 +50,7 @@ function handleZfsAPI(string $action): bool {
         }
 
         // Snapshots (grouped by dataset)
-        $snapRaw = shell_exec('sudo /usr/sbin/zfs list -t snapshot -Hp -o name,used,creation,refer -s creation 2>/dev/null') ?? '';
+        $snapRaw = runRootHelper('zfs-list', ['snapshots'])['out'];
         $snapshots = [];
         foreach (array_filter(explode("\n", trim($snapRaw))) as $line) {
             $c = explode("\t", $line);
@@ -92,7 +92,7 @@ function handleZfsAPI(string $action): bool {
     // POST: zfs-auto-snapshot Paket installieren
     if ($action === 'zfs-install-auto' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        $out = shell_exec('sudo apt-get install -y zfs-auto-snapshot 2>&1') ?? '';
+        $out = rootHelperText(runRootHelper('apt-install', ['zfs-auto-snapshot']));
         $ok = str_contains($out, 'is already') || str_contains($out, 'newly installed') || str_contains($out, 'wird eingerichtet');
         echo json_encode(['ok' => $ok, 'output' => trim($out)]);
         return true;
@@ -108,8 +108,9 @@ function handleZfsAPI(string $action): bool {
             return true;
         }
         if (!$snapName) $snapName = 'manual-' . date('Y-m-d_His');
-        $out = shell_exec('sudo /usr/sbin/zfs snapshot ' . escapeshellarg($dataset . '@' . $snapName) . ' 2>&1') ?? '';
-        $ok = empty(trim($out));
+        $r = runRootHelper('zfs-snapshot', [$dataset, $snapName]);
+        $out = rootHelperText($r);
+        $ok = $r['ok'] && $out === '';
         echo json_encode(['ok' => $ok, 'output' => trim($out), 'snapshot' => $dataset . '@' . $snapName]);
         return true;
     }
@@ -122,8 +123,9 @@ function handleZfsAPI(string $action): bool {
             echo json_encode(['ok' => false, 'error' => 'Ungültiger Snapshot-Name']);
             return true;
         }
-        $out = shell_exec('sudo /usr/sbin/zfs destroy ' . escapeshellarg($snap) . ' 2>&1') ?? '';
-        echo json_encode(['ok' => empty(trim($out)), 'output' => trim($out)]);
+        $r = runRootHelper('zfs-destroy-snapshot', [$snap]);
+        $out = rootHelperText($r);
+        echo json_encode(['ok' => $r['ok'] && $out === '', 'output' => $out]);
         return true;
     }
 
@@ -136,8 +138,9 @@ function handleZfsAPI(string $action): bool {
             return true;
         }
         // -r flag to destroy newer snapshots
-        $out = shell_exec('sudo /usr/sbin/zfs rollback -r ' . escapeshellarg($snap) . ' 2>&1') ?? '';
-        echo json_encode(['ok' => empty(trim($out)), 'output' => trim($out)]);
+        $r = runRootHelper('zfs-rollback', [$snap]);
+        $out = rootHelperText($r);
+        echo json_encode(['ok' => $r['ok'] && $out === '', 'output' => $out]);
         return true;
     }
 
@@ -159,18 +162,20 @@ function handleZfsAPI(string $action): bool {
             echo json_encode(['ok' => false, 'error' => 'Ungültiger Dataset-Name']);
             return true;
         }
-        $out = shell_exec('sudo /usr/sbin/zfs clone ' . escapeshellarg($snap) . ' ' . escapeshellarg($target) . ' 2>&1') ?? '';
-        echo json_encode(['ok' => empty(trim($out)), 'output' => trim($out)]);
+        $r = runRootHelper('zfs-clone', [$snap, $target]);
+        $out = rootHelperText($r);
+        echo json_encode(['ok' => $r['ok'] && $out === '', 'output' => $out]);
         return true;
     }
 
     // GET: Auto-Snapshot Konfiguration pro Dataset
     if ($action === 'zfs-auto-config') {
-        $dsRaw = shell_exec('sudo /usr/sbin/zfs list -Hp -o name 2>/dev/null') ?? '';
+        $dsRaw = runRootHelper('zfs-list', ['names'])['out'];
         $datasets = array_filter(explode("\n", trim($dsRaw)));
         $config = [];
         foreach ($datasets as $ds) {
-            $val = trim(shell_exec('sudo /usr/sbin/zfs get -H -o value com.sun:auto-snapshot ' . escapeshellarg($ds) . ' 2>/dev/null') ?? '-');
+            $val = trim(runRootHelper('zfs-get-autosnap', [$ds])['out']);
+            if ($val === '') $val = '-';
             $config[] = ['dataset' => $ds, 'auto_snapshot' => $val !== 'false'];
         }
         echo json_encode(['ok' => true, 'config' => $config]);
@@ -186,9 +191,9 @@ function handleZfsAPI(string $action): bool {
             echo json_encode(['ok' => false, 'error' => 'Ungültiges Dataset']);
             return true;
         }
-        $val = $enabled ? 'true' : 'false';
-        $out = shell_exec('sudo /usr/sbin/zfs set com.sun:auto-snapshot=' . $val . ' ' . escapeshellarg($dataset) . ' 2>&1') ?? '';
-        echo json_encode(['ok' => empty(trim($out)), 'output' => trim($out)]);
+        $r = runRootHelper('zfs-set-autosnap', [$dataset, $enabled ? 'on' : 'off']);
+        $out = rootHelperText($r);
+        echo json_encode(['ok' => $r['ok'] && $out === '', 'output' => $out]);
         return true;
     }
 
@@ -208,12 +213,16 @@ function handleZfsAPI(string $action): bool {
             return true;
         }
         $content = file_get_contents($path);
-        $newContent = preg_replace('/--keep=\d+/', '--keep=' . $keep, $content);
-        if ($newContent === $content && !str_contains($content, '--keep=')) {
+        if (!str_contains((string)$content, '--keep=')) {
             echo json_encode(['ok' => false, 'error' => 'Kein --keep Parameter in Cron-Datei gefunden']);
             return true;
         }
-        file_put_contents($path, $newContent);
+        // The cron files belong to root; the helper rewrites --keep=N in place.
+        $r = runRootHelper('zfs-retention', [$label, $keep]);
+        if (!$r['ok']) {
+            echo json_encode(['ok' => false, 'error' => rootHelperText($r) ?: 'Cron-Datei konnte nicht geschrieben werden']);
+            return true;
+        }
         echo json_encode(['ok' => true, 'label' => $label, 'keep' => $keep]);
         return true;
     }

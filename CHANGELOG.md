@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.6.0 (2026-12-04): one root helper instead of sudo wildcards
+
+Everything the panel does as root now goes through one root-owned helper that checks every argument. The sudoers file shrinks from about 95 rules to three.
+
+### Security
+- **Root helper.** New `helpers/root-helper.py`, installed as `/usr/local/libexec/floppyops-lite/root-helper` (`root:root 0755`). It knows a fixed list of verbs (cron, apt and repositories, nginx sites, certbot, Cloudflare credentials, sysctl and NAT, WireGuard, PVE API, guest config clone, container routes, ZFS, fail2ban). It validates every argument, builds all file paths itself, runs tools without a shell and with a clean environment, and writes files atomically. File content (nginx vhosts, WireGuard configs, tokens, keys) is passed on stdin and checked again by the helper: nginx directives and log paths, WireGuard hook lines, and no `hookscript`/`lxc.hook.*` in cloned guest configs. The PVE API is limited to the paths and options the panel uses. See `docs/ROOT-HELPER.md`.
+- **sudoers.** www-data may run exactly the root helper, `floppyops-lite-update --panel` and the PAM helper. All per-tool rules (`certbot *`, `zfs *`, `pvesh *`, `tee …/*`, `cat …/*` and others) are gone.
+- **nginx site directories** (`sites-available`, `sites-enabled`) belong to `root:root 0755` again. Before, they were `root:www-data 0775`. `setup.sh` and `update.sh` set this, and existing vhost files are handed to root.
+- Root writes no longer go through staging files in `/tmp`. WireGuard preshared keys reach `wg` through a 0600 temporary file the helper creates and removes, instead of a file www-data left in `/tmp`.
+
+### Changed
+- PHP calls the helper through one function, `runRootHelper()`, with an argument array (no shell). JSON responses of the API are unchanged.
+- Requests the helper refuses return an error instead of reaching the tool. This affects edge cases that were accepted before: nginx files or fail2ban jails whose name starts with `-`, rolling back a vhost that contains directives the editor does not allow, saving a WireGuard config with a changed hook line outside the allowlist, and cloning a guest whose config uses a hookscript or `lxc.hook.*`. Firewall rule comments and clone descriptions are sent as one line.
+- Read-only `systemctl is-active` checks run without sudo.
+- New tests: `tests/root-helper.test.py` (every verb, valid calls and refusals, against a fake root) and more checks in `tests/update-signing.test.sh` (helper install, nginx directory permissions, sudoers rules).
+
+### Upgrade
+- From v1.5.1 the normal signed update is enough. The old updater installs the helper while it rewrites sudoers, so the panel keeps working right after the update.
+- `f2b-save` (editing `jail.local` and filters in the panel) still writes as www-data and does not go through the helper.
+
 ## v1.5.1 (2026-12-02): signed updates
 
 Updates are only installed from signed releases. The updater moved out of the web server's reach, and the panel redirects plain HTTP to HTTPS.

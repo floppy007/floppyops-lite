@@ -24,9 +24,10 @@ function nginxSystemReadFile(string $path): array {
         return ['ok' => true, 'content' => $content];
     }
 
-    $content = shell_exec('sudo cat ' . escapeshellarg($path) . ' 2>/dev/null');
-    if ($content !== null && $content !== '') {
-        return ['ok' => true, 'content' => $content];
+    $key = ['/etc/sysctl.conf' => 'sysctl', '/etc/network/interfaces' => 'interfaces'][$path] ?? null;
+    $r = $key !== null ? runRootHelper('sysconf-read', [$key]) : ['ok' => false, 'out' => ''];
+    if ($r['ok'] && $r['out'] !== '') {
+        return ['ok' => true, 'content' => $r['out']];
     }
 
     return ['ok' => false, 'error' => "Konnte Datei nicht lesen: {$path}"];
@@ -49,7 +50,10 @@ function nginxSystemDiff(string $oldContent, string $newContent, string $label =
     return trim($diff);
 }
 
-function nginxSystemWriteFile(string $path, string $newContent, bool $dryRun = false): array {
+// Shows the diff of a system file change; the root helper does the actual
+// write (same edit, timestamped backup next to the file). $newContent is the
+// result computed here for the preview and the dry run.
+function nginxSystemWriteFile(string $path, string $newContent, bool $dryRun, string $verb, array $args): array {
     $read = nginxSystemReadFile($path);
     if (!$read['ok']) return $read;
 
@@ -65,48 +69,55 @@ function nginxSystemWriteFile(string $path, string $newContent, bool $dryRun = f
         return ['ok' => true, 'changed' => true, 'dry_run' => true, 'backup' => null, 'diff' => $diff];
     }
 
-    $tmpFile = tempnam(sys_get_temp_dir(), 'ngx_write_');
-    if (!$tmpFile) {
-        return ['ok' => false, 'error' => "Konnte Temp-Datei fuer {$path} nicht anlegen"];
+    $r = runRootHelper($verb, $args);
+    $res = rootHelperJson($r);
+    if (!$r['ok'] || !$res) {
+        return ['ok' => false, 'error' => "Datei {$path} konnte nicht geschrieben werden", 'details' => rootHelperText($r)];
     }
-
-    file_put_contents($tmpFile, $newContent);
-    $backupPath = $path . '.bak-' . date('Ymd-His');
-    $cmd = 'sudo cp ' . escapeshellarg($path) . ' ' . escapeshellarg($backupPath) .
-        ' && sudo cp ' . escapeshellarg($tmpFile) . ' ' . escapeshellarg($path);
-    $output = shell_exec($cmd . ' 2>&1') ?? '';
-    @unlink($tmpFile);
-
-    if (!file_exists($backupPath)) {
-        return ['ok' => false, 'error' => "Backup fuer {$path} konnte nicht erstellt werden", 'details' => trim($output)];
-    }
+    $backupPath = $res['backup'] ?? null;
 
     $verify = nginxSystemReadFile($path);
     if (!$verify['ok']) return $verify;
-    if ($verify['content'] !== $newContent) {
-        return ['ok' => false, 'error' => "Datei {$path} wurde nicht korrekt geschrieben", 'details' => trim($output), 'backup' => $backupPath, 'diff' => $diff];
-    }
+    $diff = nginxSystemDiff($oldContent, $verify['content'], $path);
 
-    return ['ok' => true, 'changed' => true, 'dry_run' => false, 'backup' => $backupPath, 'diff' => $diff, 'details' => trim($output)];
+    return ['ok' => true, 'changed' => true, 'dry_run' => false, 'backup' => $backupPath, 'diff' => $diff, 'details' => ''];
 }
 
-function nginxSystemRun(?string $cmd, string $label): array {
-    if ($cmd === null || $cmd === '') {
-        return [
-            'ok' => false,
-            'label' => $label,
-            'command' => '',
-            'output' => 'Befehl nicht verfuegbar',
-        ];
-    }
-
-    $output = shell_exec($cmd . ' 2>&1');
+// Runtime step of a fix through the root helper (same result shape as before).
+function nginxSystemRun(string $verb, array $args, string $label): array {
+    $r = runRootHelper($verb, $args);
     return [
-        'ok' => is_string($output),
+        'ok' => $r['code'] !== 127,
         'label' => $label,
-        'command' => $cmd,
-        'output' => trim((string)$output),
+        'command' => $verb . ($args ? ' ' . implode(' ', $args) : ''),
+        'output' => rootHelperText($r),
     ];
+}
+
+// nginx -t and, if it passes, reload. Returns [ok, out] like the old closures.
+function nginxTestReload(): array {
+    $test = rootHelperText(runRootHelper('nginx-test'));
+    $ok = strpos($test, 'successful') !== false;
+    if ($ok) runRootHelper('nginx-reload');
+    return ['ok' => $ok, 'out' => $test];
+}
+
+// Write a site file through the root helper (it refuses the panel vhost and
+// checks the directives like nginxValidateSiteConfig()).
+function nginxWriteSite(string $file, string $content): array {
+    $r = runRootHelper('nginx-site-write', [$file], $content);
+    return ['ok' => $r['ok'], 'out' => rootHelperText($r)];
+}
+
+function nginxReadSite(string $file, string $path): string {
+    $content = @file_get_contents($path);
+    if ($content !== false && $content !== '') return $content;
+    $r = runRootHelper('nginx-site-read', [$file]);
+    return $r['ok'] ? $r['out'] : '';
+}
+
+function nginxSaveCfToken(string $mainDomain, string $token): void {
+    runRootHelper('cf-cred-write', [$mainDomain], $token . "\n");
 }
 
 function nginxUpsertSetting(string $content, string $key, string $value): string {
@@ -426,7 +437,7 @@ function nginxBuildSiteConfig(array $o): string {
  */
 /** Liest die SAN-Liste einer Lineage via `certbot certificates` (www-data-tauglich). */
 function nginxCertSans(string $mainDomain): array {
-    $cl = []; exec('LC_ALL=C sudo /usr/bin/certbot certificates --cert-name ' . escapeshellarg($mainDomain) . ' 2>/dev/null', $cl);
+    $cl = explode("\n", runRootHelper('certbot-certificates', [$mainDomain])['out']);
     foreach ($cl as $line) {
         if (preg_match('/^\s*Domains:\s*(.+)$/', $line, $m)) return preg_split('/\s+/', trim($m[1]));
     }
@@ -456,37 +467,30 @@ function nginxCertCovers(array $sans, array $need): bool {
 }
 
 function nginxAcquireCert(string $mainDomain, array $certDomains, string $method, string $credFile = '', bool $force = false): array {
-    $dArgs = implode(' ', array_map(fn($d) => '-d ' . escapeshellarg($d), $certDomains));
-    $name  = escapeshellarg($mainDomain);
     // --force-renewal erzwingt Neuausstellung (und schreibt dabei den aktuellen
     // Credentials-Pfad in die Renewal-Config — wichtig beim Token-Wechsel). Sonst
     // --keep-until-expiring: kein unnötiges Reissue, wenn das Zert schon passt.
-    $renewFlag = $force ? ' --force-renewal' : ' --keep-until-expiring';
+    // Der root-Helper baut den certbot-Aufruf selbst (feste Optionen, Domains
+    // geprüft, Credentials-Datei aus der Hauptdomain), mit 180 s Timeout.
     if ($method === 'dns') {
         // DNS-Plugin sicherstellen (auf frischen Hosts nicht vorinstalliert).
-        $pl = shell_exec('LC_ALL=C sudo /usr/bin/certbot plugins 2>&1') ?? '';
+        $pl = rootHelperText(runRootHelper('certbot-plugins'));
         if (strpos($pl, 'dns-cloudflare') === false) {
-            shell_exec('sudo /usr/bin/apt-get install -y python3-certbot-dns-cloudflare 2>&1');
-            $pl = shell_exec('LC_ALL=C sudo /usr/bin/certbot plugins 2>&1') ?? '';
+            runRootHelper('apt-install', ['certbot-dns-cloudflare']);
+            $pl = rootHelperText(runRootHelper('certbot-plugins'));
             if (strpos($pl, 'dns-cloudflare') === false) {
                 return ['ok' => false, 'output' => "Cloudflare-DNS-Plugin (python3-certbot-dns-cloudflare) ist nicht installiert und konnte nicht installiert werden.\n" . trim($pl)];
             }
         }
-        $cmd = "timeout 180 sudo /usr/bin/certbot certonly --dns-cloudflare"
-             . " --dns-cloudflare-credentials " . escapeshellarg($credFile)
-             . " --dns-cloudflare-propagation-seconds 30"
-             . " --cert-name $name $dArgs --non-interactive --agree-tos"
-             . " --register-unsafely-without-email" . $renewFlag;
-    } else {
-        $cmd = "timeout 180 sudo /usr/bin/certbot certonly --nginx"
-             . " --cert-name $name $dArgs --non-interactive --agree-tos"
-             . " --register-unsafely-without-email" . $renewFlag;
     }
-    // LC_ALL=C → stabile, locale-unabhängige certbot-Ausgabe (sonst greift die
-    // Phrasen-Erkennung auf nicht-englischen Hosts nicht).
-    $lines = []; $rc = 1;
-    exec("LC_ALL=C " . $cmd . " 2>&1", $lines, $rc);
-    $out = implode("\n", $lines);
+    $certonly = function (bool $forceIt) use ($method, $mainDomain, $certDomains): array {
+        $r = runRootHelper('certbot-certonly', array_merge(
+            [$method === 'dns' ? 'dns' : 'nginx', $mainDomain, $forceIt ? 'force' : 'keep'],
+            $certDomains
+        ));
+        return [$r['code'], rootHelperText($r)];
+    };
+    [$rc, $out] = $certonly($force);
 
     // Erfolg primär über Exit-Code UND tatsächliche Abdeckung des Zerts (Wahrheit),
     // nicht über (locale-/versionsabhängige) Ausgabe-Phrasen. Fängt auch den
@@ -502,10 +506,7 @@ function nginxAcquireCert(string $mainDomain, array $certDomains, string $method
     // rc=0 aber Abdeckung unvollständig (z.B. neuer Alias auf bestehende Lineage,
     // certbot machte nur einen No-Op) → einmalig per Force neu ausstellen.
     if (!$ok && $rc === 0 && !$force) {
-        $cmd2 = str_replace(' --keep-until-expiring', ' --force-renewal', $cmd);
-        $lines = []; $rc = 1;
-        exec("LC_ALL=C " . $cmd2 . " 2>&1", $lines, $rc);
-        $out = implode("\n", $lines);
+        [$rc, $out] = $certonly(true);
         $ok = $evalOk($rc, $mainDomain, $certDomains);
     }
     return ['ok' => $ok, 'output' => $out];
@@ -556,8 +557,7 @@ function handleNginxAPI(string $action): bool {
         // NAT/Masquerading
         $natRules = '';
         if ($iptables !== null) {
-            $natListCmd = buildSudoCommand([$iptables, '-t', 'nat', '-L', 'POSTROUTING', '-n'], '2>/dev/null');
-            $natRules = $natListCmd !== null ? (shell_exec($natListCmd) ?? '') : '';
+            $natRules = runRootHelper('nat-list')['out'];
         }
         $hasMasq = str_contains($natRules, 'MASQUERADE');
         $pubIface = trim(shell_exec("ip -4 route show default 2>/dev/null | grep -oP 'dev \\K\\S+'") ?? 'vmbr0');
@@ -601,12 +601,12 @@ function handleNginxAPI(string $action): bool {
                     return true;
                 }
                 $newContent = nginxUpsertSetting($sysctl['content'], 'net.ipv4.ip_forward', '1');
-                $write = nginxSystemWriteFile('/etc/sysctl.conf', $newContent, $dryRun);
+                $write = nginxSystemWriteFile('/etc/sysctl.conf', $newContent, $dryRun, 'sysctl-conf', ['ipv4_fwd']);
                 if (!$write['ok']) {
                     echo json_encode(['ok' => false, 'error' => $write['error'], 'details' => $write['details'] ?? '']);
                     return true;
                 }
-                $runtime = $dryRun ? null : nginxSystemRun('sudo sysctl -w net.ipv4.ip_forward=1', 'runtime');
+                $runtime = $dryRun ? null : nginxSystemRun('sysctl-runtime', ['ipv4_fwd'], 'runtime');
                 if ($runtime && !$runtime['ok']) {
                     echo json_encode(['ok' => false, 'error' => 'IPv4 Forwarding konnte nicht aktiviert werden', 'details' => $runtime['output'], 'backup' => $write['backup'] ?? null, 'diff' => $write['diff'] ?? '']);
                     return true;
@@ -627,12 +627,12 @@ function handleNginxAPI(string $action): bool {
                     return true;
                 }
                 $newContent = nginxUpsertSetting($sysctl['content'], 'net.ipv6.conf.all.forwarding', '1');
-                $write = nginxSystemWriteFile('/etc/sysctl.conf', $newContent, $dryRun);
+                $write = nginxSystemWriteFile('/etc/sysctl.conf', $newContent, $dryRun, 'sysctl-conf', ['ipv6_fwd']);
                 if (!$write['ok']) {
                     echo json_encode(['ok' => false, 'error' => $write['error'], 'details' => $write['details'] ?? '']);
                     return true;
                 }
-                $runtime = $dryRun ? null : nginxSystemRun('sudo sysctl -w net.ipv6.conf.all.forwarding=1', 'runtime');
+                $runtime = $dryRun ? null : nginxSystemRun('sysctl-runtime', ['ipv6_fwd'], 'runtime');
                 if ($runtime && !$runtime['ok']) {
                     echo json_encode(['ok' => false, 'error' => 'IPv6 Forwarding konnte nicht aktiviert werden', 'details' => $runtime['output'], 'backup' => $write['backup'] ?? null, 'diff' => $write['diff'] ?? '']);
                     return true;
@@ -653,12 +653,12 @@ function handleNginxAPI(string $action): bool {
                     return true;
                 }
                 $newContent = nginxUpsertSetting($sysctl['content'], 'net.ipv6.conf.all.proxy_ndp', '1');
-                $write = nginxSystemWriteFile('/etc/sysctl.conf', $newContent, $dryRun);
+                $write = nginxSystemWriteFile('/etc/sysctl.conf', $newContent, $dryRun, 'sysctl-conf', ['ndp_proxy']);
                 if (!$write['ok']) {
                     echo json_encode(['ok' => false, 'error' => $write['error'], 'details' => $write['details'] ?? '']);
                     return true;
                 }
-                $runtime = $dryRun ? null : nginxSystemRun('sudo sysctl -w net.ipv6.conf.all.proxy_ndp=1', 'runtime');
+                $runtime = $dryRun ? null : nginxSystemRun('sysctl-runtime', ['ndp_proxy'], 'runtime');
                 if ($runtime && !$runtime['ok']) {
                     echo json_encode(['ok' => false, 'error' => 'IPv6 NDP Proxy konnte nicht aktiviert werden', 'details' => $runtime['output'], 'backup' => $write['backup'] ?? null, 'diff' => $write['diff'] ?? '']);
                     return true;
@@ -673,10 +673,10 @@ function handleNginxAPI(string $action): bool {
                 ]);
                 return true;
             case 'nginx':
-                $out = shell_exec('sudo systemctl start nginx 2>&1') ?? '';
+                $out = rootHelperText(runRootHelper('nginx-start'));
                 break;
             case 'certbot':
-                $out = shell_exec('sudo apt-get install -y certbot python3-certbot-nginx 2>&1') ?? '';
+                $out = rootHelperText(runRootHelper('apt-install', ['certbot-nginx']));
                 break;
             case 'nat':
                 $subnet = trim($_POST['subnet'] ?? '');
@@ -701,19 +701,12 @@ function handleNginxAPI(string $action): bool {
                     echo json_encode(['ok' => false, 'error' => $prepared['error']]);
                     return true;
                 }
-                $write = nginxSystemWriteFile($ifacesFile, $prepared['content'], $dryRun);
+                $write = nginxSystemWriteFile($ifacesFile, $prepared['content'], $dryRun, 'interfaces-nat', [$intBridge, $subnet, $iface]);
                 if (!$write['ok']) {
                     echo json_encode(['ok' => false, 'error' => $write['error'], 'details' => $write['details'] ?? '']);
                     return true;
                 }
-                $runtime = $dryRun ? null : nginxSystemRun(
-                    $iptables === null
-                        ? null
-                        : buildSudoCommand([$iptables, '-t', 'nat', '-C', 'POSTROUTING', '-s', $subnet, '-o', $iface, '-j', 'MASQUERADE'], '2>/dev/null')
-                            . ' || ' .
-                            buildSudoCommand([$iptables, '-t', 'nat', '-A', 'POSTROUTING', '-s', $subnet, '-o', $iface, '-j', 'MASQUERADE'], '2>&1'),
-                    'iptables-masquerade'
-                );
+                $runtime = $dryRun ? null : nginxSystemRun('nat-masq', [$subnet, $iface], 'iptables-masquerade');
                 if ($runtime && !$runtime['ok']) {
                     echo json_encode(['ok' => false, 'error' => 'NAT-Regel konnte nicht gesetzt werden', 'details' => $runtime['output'], 'backup' => $write['backup'] ?? null, 'diff' => $write['diff'] ?? '']);
                     return true;
@@ -908,27 +901,12 @@ function handleNginxAPI(string $action): bool {
         $availPath  = NGINX_SITES_AVAILABLE . "/$safeFile";
         $enablePath = NGINX_SITES_DIR . "/$safeFile";
 
-        $writeConf = function (string $conf) use ($availPath, $enablePath): bool {
-            if (!@file_put_contents($availPath, $conf)) {
-                $tmpFile = tempnam('/tmp', 'nginx_');
-                file_put_contents($tmpFile, $conf);
-                shell_exec('sudo cp ' . escapeshellarg($tmpFile) . ' ' . escapeshellarg($availPath) . ' && sudo chmod 644 ' . escapeshellarg($availPath) . ' 2>&1');
-                @unlink($tmpFile);
-                if (!file_exists($availPath)) return false;
-            }
-            if (!file_exists($enablePath)) {
-                if (!@symlink($availPath, $enablePath)) {
-                    shell_exec('sudo ln -sf ' . escapeshellarg($availPath) . ' ' . escapeshellarg($enablePath) . ' 2>&1');
-                }
-            }
+        $writeConf = function (string $conf) use ($safeFile): bool {
+            if (!nginxWriteSite($safeFile, $conf)['ok']) return false;
+            runRootHelper('nginx-site-enable', [$safeFile]);
             return true;
         };
-        $testReload = function (): array {
-            $test = shell_exec('sudo nginx -t 2>&1') ?? '';
-            $ok = strpos($test, 'successful') !== false;
-            if ($ok) shell_exec('sudo systemctl reload nginx 2>&1');
-            return ['ok' => $ok, 'out' => trim($test)];
-        };
+        $testReload = 'nginxTestReload';
 
         $steps = [];
 
@@ -944,12 +922,7 @@ function handleNginxAPI(string $action): bool {
                     echo json_encode(['ok' => false, 'error' => 'Ungültiges Token-Format']);
                     return true;
                 }
-                $tmp = tempnam('/tmp', 'cf_cred_');
-                file_put_contents($tmp, "dns_cloudflare_api_token = " . $cfToken . "\n");
-                shell_exec('sudo cp ' . escapeshellarg($tmp) . ' ' . escapeshellarg($credFile)
-                    . ' && sudo chmod 600 ' . escapeshellarg($credFile)
-                    . ' && sudo chown root:root ' . escapeshellarg($credFile) . ' 2>&1');
-                @unlink($tmp);
+                nginxSaveCfToken($mainDomain, $cfToken);
                 $steps[] = ['id' => 'cf-token', 'label' => 'Cloudflare-Token gespeichert', 'ok' => is_file($credFile), 'output' => $credFile . ' (root:root, 0600)'];
             }
         }
@@ -966,8 +939,7 @@ function handleNginxAPI(string $action): bool {
         $tr = $testReload();
         $steps[] = ['id' => 'nginx-test', 'label' => 'nginx -t (Syntax-Check)', 'ok' => $tr['ok'], 'output' => $tr['out']];
         if (!$tr['ok']) {
-            @unlink($enablePath); @unlink($availPath);
-            shell_exec('sudo rm -f ' . escapeshellarg($enablePath) . ' ' . escapeshellarg($availPath) . ' 2>&1');
+            runRootHelper('nginx-site-delete', [$safeFile]);
             echo json_encode(['ok' => false, 'error' => 'Nginx-Config ungültig', 'steps' => $steps]);
             return true;
         }
@@ -1023,8 +995,7 @@ function handleNginxAPI(string $action): bool {
                 $writeConf(nginxBuildSiteConfig($confOpts + ['ssl' => false]));
                 $fr = $testReload();
                 if (!$fr['ok']) {
-                    @unlink($enablePath); @unlink($availPath);
-                    shell_exec('sudo rm -f ' . escapeshellarg($enablePath) . ' ' . escapeshellarg($availPath) . ' 2>&1');
+                    runRootHelper('nginx-site-delete', [$safeFile]);
                 }
                 // Wenn die Site auf HTTP läuft, ist das eine Warnung (Site online, nur kein
                 // Zert) — kein harter Gesamtfehler. Nur wenn auch HTTP scheitert: Fehler.
@@ -1115,23 +1086,13 @@ function handleNginxAPI(string $action): bool {
         $enablePath = NGINX_SITES_DIR . "/$file";
         $targetPath = file_exists($availPath) ? $availPath : (file_exists($enablePath) ? $enablePath : $availPath);
 
-        $prevConf = @file_get_contents($targetPath);
-        if ($prevConf === false || $prevConf === '') $prevConf = @shell_exec('sudo cat ' . escapeshellarg($targetPath) . ' 2>/dev/null') ?: '';
+        $prevConf = nginxReadSite($file, $targetPath);
 
-        $writeConf = function (string $conf) use ($targetPath): void {
-            if (!@file_put_contents($targetPath, $conf)) {
-                $tmpFile = tempnam('/tmp', 'nginx_');
-                file_put_contents($tmpFile, $conf);
-                shell_exec('sudo cp ' . escapeshellarg($tmpFile) . ' ' . escapeshellarg($targetPath) . ' && sudo chmod 644 ' . escapeshellarg($targetPath) . ' 2>&1');
-                @unlink($tmpFile);
-            }
+        // The helper picks the same target (sites-available, else a plain file in sites-enabled).
+        $writeConf = function (string $conf) use ($file): void {
+            nginxWriteSite($file, $conf);
         };
-        $testReload = function (): array {
-            $test = shell_exec('sudo nginx -t 2>&1') ?? '';
-            $ok = strpos($test, 'successful') !== false;
-            if ($ok) shell_exec('sudo systemctl reload nginx 2>&1');
-            return ['ok' => $ok, 'out' => trim($test)];
-        };
+        $testReload = 'nginxTestReload';
 
         if ($withSsl) {
             // CF-Token (DNS-01) sicherstellen.
@@ -1145,12 +1106,7 @@ function handleNginxAPI(string $action): bool {
                         echo json_encode(['ok' => false, 'error' => 'Ungültiges Token-Format']);
                         return true;
                     }
-                    $tmp = tempnam('/tmp', 'cf_cred_');
-                    file_put_contents($tmp, "dns_cloudflare_api_token = " . $cfToken . "\n");
-                    shell_exec('sudo cp ' . escapeshellarg($tmp) . ' ' . escapeshellarg($credFile)
-                        . ' && sudo chmod 600 ' . escapeshellarg($credFile)
-                        . ' && sudo chown root:root ' . escapeshellarg($credFile) . ' 2>&1');
-                    @unlink($tmp);
+                    nginxSaveCfToken($mainDomain, $cfToken);
                 }
             }
 
@@ -1160,7 +1116,7 @@ function handleNginxAPI(string $action): bool {
             // Renewal-Config geschrieben wird, z.B. weg vom toten /tmp-Pfad).
             // Zert-Status via `certbot certificates` lesen — www-data kann
             // /etc/letsencrypt/live/ (0700 root) NICHT direkt einsehen.
-            $cl = []; exec('LC_ALL=C sudo /usr/bin/certbot certificates --cert-name ' . escapeshellarg($mainDomain) . ' 2>/dev/null', $cl);
+            $cl = explode("\n", runRootHelper('certbot-certificates', [$mainDomain])['out']);
             $certExists = false; $sans = []; $certExpired = false;
             foreach ($cl as $line) {
                 if (preg_match('/Certificate Name:\s*(\S+)/', $line, $cm) && $cm[1] === $mainDomain) $certExists = true;
@@ -1231,7 +1187,7 @@ function handleNginxAPI(string $action): bool {
         if ($withSsl && preg_match('#ssl_certificate\s+/etc/letsencrypt/live/([^/]+)/fullchain\.pem#', $prevConf, $om)) {
             $oldMain = $om[1];
             if ($oldMain !== '' && $oldMain !== $mainDomain) {
-                shell_exec('sudo /usr/bin/certbot delete --cert-name ' . escapeshellarg($oldMain) . ' --non-interactive 2>&1');
+                runRootHelper('certbot-delete', [$oldMain]);
             }
         }
         echo json_encode(['ok' => true]);
@@ -1269,18 +1225,18 @@ function handleNginxAPI(string $action): bool {
             return true;
         }
 
-        if (!@file_put_contents($targetPath, $content)) {
-            $tmpFile = tempnam('/tmp', 'nginx_');
-            file_put_contents($tmpFile, $content);
-            shell_exec('sudo cp ' . escapeshellarg($tmpFile) . ' ' . escapeshellarg($targetPath) . ' && sudo chmod 644 ' . escapeshellarg($targetPath) . ' 2>&1');
-            @unlink($tmpFile);
+        // The root helper checks the directives again and refuses the panel vhost.
+        $write = nginxWriteSite($file, $content);
+        if (!$write['ok']) {
+            echo json_encode(['ok' => false, 'error' => 'Config konnte nicht gespeichert werden: ' . $write['out']]);
+            return true;
         }
-        $test = (string)(shell_exec('sudo nginx -t 2>&1') ?? '');
+        $test = rootHelperText(runRootHelper('nginx-test'));
         if (strpos($test, 'successful') === false) {
             echo json_encode(['ok' => false, 'error' => 'Nginx-Config ungueltig: ' . nginxFilterTestOutput($test)]);
             return true;
         }
-        shell_exec('sudo systemctl reload nginx 2>&1');
+        runRootHelper('nginx-reload');
         echo json_encode(['ok' => true]);
         return true;
     }
@@ -1293,28 +1249,21 @@ function handleNginxAPI(string $action): bool {
             echo json_encode(['ok' => false, 'error' => 'Keine Datei angegeben']);
             return true;
         }
-        $enablePath = NGINX_SITES_DIR . "/$file";
-        $availPath = NGINX_SITES_AVAILABLE . "/$file";
         $errors = [];
-        if (file_exists($enablePath)) {
-            if (!@unlink($enablePath)) {
-                shell_exec('sudo rm -f ' . escapeshellarg($enablePath) . ' 2>&1');
-                if (file_exists($enablePath)) $errors[] = "sites-enabled/$file";
-            }
-        }
-        if (file_exists($availPath)) {
-            if (!@unlink($availPath)) {
-                shell_exec('sudo rm -f ' . escapeshellarg($availPath) . ' 2>&1');
-                if (file_exists($availPath)) $errors[] = "sites-available/$file";
-            }
+        $del = runRootHelper('nginx-site-delete', [$file]);
+        $delRes = rootHelperJson($del);
+        if ($delRes !== null) {
+            $errors = array_values(array_map('strval', (array)($delRes['remaining'] ?? [])));
+        } elseif (!$del['ok']) {
+            $errors[] = rootHelperText($del) ?: $file;
         }
         // Verwaiste Cloudflare-Token-Datei dieser Site mit aufräumen (Dateiname =
         // sanitisierte Hauptdomain = Config-Dateiname).
         $credFile = '/etc/letsencrypt/cloudflare-' . $file . '.ini';
         if (is_file($credFile)) {
-            shell_exec('sudo rm -f ' . escapeshellarg($credFile) . ' 2>&1');
+            runRootHelper('cf-cred-delete', [$file]);
         }
-        shell_exec('sudo systemctl reload nginx 2>&1');
+        runRootHelper('nginx-reload');
         if ($errors) {
             echo json_encode(['ok' => false, 'error' => 'Konnte nicht löschen: ' . implode(', ', $errors)]);
         } else {
@@ -1335,15 +1284,14 @@ function handleNginxAPI(string $action): bool {
         // fälligkeitsbasiertes Renew, damit wiederholte Klicks nicht das Let's-Encrypt-
         // Limit (5 identische Zertifikate/Woche) verbrennen.
         $force      = ($_POST['force'] ?? '') === '1';
-        $forceArg   = $force ? ' --force-renewal' : '';
         $isWildcard = str_starts_with($domain, '*.');
 
         // Externe Aufrufe zeitlich begrenzen, sonst hängt der PHP-FPM-Worker bei
         // ACME-/Netzwerkproblemen unbegrenzt. exit 124 = Timeout.
-        $run = function (string $cmd): array {
-            $lines = []; $rc = 1;
-            exec("timeout 180 " . $cmd . " 2>&1", $lines, $rc);
-            return [implode("\n", $lines), $rc];
+        // The helper runs certbot with a 180 s limit (exit 124 = timeout).
+        $run = function (string $verb, array $args): array {
+            $r = runRootHelper($verb, $args);
+            return [rootHelperText($r), $r['code']];
         };
         // certbot liefert bei echtem Fehler einen Exit-Code != 0. "not yet due"
         // beendet sich mit 0 ohne Neuausstellung. Reines String-Matching auf
@@ -1356,7 +1304,7 @@ function handleNginxAPI(string $action): bool {
 
         // Primär: bestehende Lineage erneuern — nutzt den gespeicherten Authenticator
         // (z.B. dns-cloudflare) korrekt weiter.
-        [$out, $rc] = $run("sudo /usr/bin/certbot renew --cert-name " . escapeshellarg($domain) . $forceArg . " --no-random-sleep-on-renew");
+        [$out, $rc] = $run('certbot-renew', $force ? [$domain, 'force'] : [$domain]);
         $notDue  = str_contains($out, 'not yet due') || str_contains($out, 'No renewals were attempted');
         $success = $notDue || $evalSuccess($rc, $out);
 
@@ -1370,7 +1318,7 @@ function handleNginxAPI(string $action): bool {
             if ($isNginxAuth) {
                 // --cert-name bindet an die bestehende Lineage, sonst kann certbot eine
                 // neue/parallele Lineage (domain-0001) anlegen statt die vorhandene zu erneuern.
-                [$out, $rc] = $run("sudo /usr/bin/certbot --nginx --cert-name " . escapeshellarg($domain) . " -d " . escapeshellarg($domain) . " --non-interactive --agree-tos --register-unsafely-without-email" . $forceArg);
+                [$out, $rc] = $run('certbot-nginx', $force ? [$domain, 'force'] : [$domain]);
                 $success = $evalSuccess($rc, $out);
             }
         }
@@ -1378,7 +1326,7 @@ function handleNginxAPI(string $action): bool {
         // Frisch erneuertes Zertifikat auch ausliefern: certbot lädt nginx nur bei
         // installer=nginx neu, nicht bei dns-cloudflare-Zertifikaten.
         if ($success && !$notDue) {
-            shell_exec("sudo /usr/bin/systemctl reload nginx 2>&1");
+            runRootHelper('nginx-reload');
         }
 
         // Kurzer, lesbarer Hinweis für häufige Fehler (volle Ausgabe bleibt in 'output').
@@ -1552,8 +1500,7 @@ function handleNginxAPI(string $action): bool {
         $availDir = defined('NGINX_SITES_AVAILABLE') ? NGINX_SITES_AVAILABLE : '/etc/nginx/sites-available';
         $path = "$availDir/$file";
         if (!file_exists($path)) { echo json_encode(['error' => 'File not found']); return true; }
-        $prev = @file_get_contents($path);
-        if ($prev === false || $prev === '') $prev = @shell_exec('sudo cat ' . escapeshellarg($path) . ' 2>/dev/null') ?: '';
+        $prev = nginxReadSite($file, $path);
         $content = str_replace('ipv6only=on', '', $prev);
         // Whitespace auf ALLEN listen-Zeilen säubern (auch 'ssl http2', IPv4 + IPv6),
         // nicht nur die enge IPv6-ssl-Variante.
@@ -1562,30 +1509,17 @@ function handleNginxAPI(string $action): bool {
             return preg_replace('/\s+;/', ';', $l);        // Leerzeichen vor ;
         }, $content);
 
-        // Schreiben: bei root-eigener Datei via sudo cp; Erfolg prüfen statt blind reloaden.
-        $written = @file_put_contents($path, $content) !== false;
-        if (!$written) {
-            $tmpFile = tempnam('/tmp', 'nginx_');
-            file_put_contents($tmpFile, $content);
-            shell_exec('sudo cp ' . escapeshellarg($tmpFile) . ' ' . escapeshellarg($path) . ' && sudo chmod 644 ' . escapeshellarg($path) . ' 2>&1');
-            @unlink($tmpFile);
-            $check = @shell_exec('sudo cat ' . escapeshellarg($path) . ' 2>/dev/null') ?: '';
-            $written = ($check === $content);
-        }
+        // Schreiben über den root-Helper; Erfolg prüfen statt blind reloaden.
+        $written = nginxWriteSite($file, $content)['ok'];
         if (!$written) { echo json_encode(['error' => 'Konnte Config nicht schreiben (Berechtigungen)']); return true; }
 
-        $test = shell_exec('sudo nginx -t 2>&1');
+        $test = rootHelperText(runRootHelper('nginx-test'));
         if (str_contains($test, 'successful')) {
-            shell_exec('sudo systemctl reload nginx 2>&1');
+            runRootHelper('nginx-reload');
             echo json_encode(['ok' => true]);
         } else {
             // Rollback auf den vorherigen Stand, damit nginx lauffähig bleibt.
-            if (@file_put_contents($path, $prev) === false) {
-                $tmpFile = tempnam('/tmp', 'nginx_');
-                file_put_contents($tmpFile, $prev);
-                shell_exec('sudo cp ' . escapeshellarg($tmpFile) . ' ' . escapeshellarg($path) . ' && sudo chmod 644 ' . escapeshellarg($path) . ' 2>&1');
-                @unlink($tmpFile);
-            }
+            nginxWriteSite($file, $prev);
             echo json_encode(['error' => 'Nginx config test failed: ' . $test]);
         }
         return true;
@@ -1594,12 +1528,12 @@ function handleNginxAPI(string $action): bool {
     // POST: Nginx Config testen und neu laden
     if ($action === 'nginx-reload' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        $test = shell_exec('sudo nginx -t 2>&1');
+        $test = rootHelperText(runRootHelper('nginx-test'));
         if (strpos($test, 'successful') === false) {
             echo json_encode(['ok' => false, 'error' => $test]);
             return true;
         }
-        shell_exec('sudo systemctl reload nginx 2>&1');
+        runRootHelper('nginx-reload');
         echo json_encode(['ok' => true]);
         return true;
     }

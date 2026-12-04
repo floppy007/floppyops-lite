@@ -90,6 +90,32 @@ cmp -s "$FLOPPYOPS_LITE_SBIN" "$T/r151/update.sh" && pass "Updater aus dem gepr�
 grep -q '"result":"ok"' "$T/state/update-status.json" && pass "Status für das Panel geschrieben" || failt "Status" "$(cat "$T/state/update-status.json" 2>&1)"
 [[ "$(stat -c %a "$FLOPPYOPS_LITE_SBIN")" == 755 && "$(stat -c %U "$FLOPPYOPS_LITE_SBIN")" == root ]] && pass "Updater root 755" || failt "Updater-Rechte"
 
+echo "Root-Helper und nginx-Verzeichnisse"
+# Old layout: site directories writable by www-data (root:www-data 0775).
+make_install "$T/inst4" 1.5.0
+LX="$T/libexec"; NX="$T/nginx-perm"
+mkdir -p "$NX/sites-available" "$NX/sites-enabled"
+echo 'server {}' > "$NX/sites-available/customer"; ln -s ../sites-available/customer "$NX/sites-enabled/customer"
+chown -h www-data:www-data "$NX/sites-available/customer" "$NX/sites-enabled/customer"
+chown root:www-data "$NX/sites-available" "$NX/sites-enabled"; chmod 0775 "$NX/sites-available" "$NX/sites-enabled"
+out="$(FLOPPYOPS_LITE_LIBEXEC="$LX" FLOPPYOPS_LITE_NGINX_DIR="$NX" upd --from "$T/r151" --dir "$T/inst4" --no-system)"; rc=$?
+[[ $rc -eq 0 && -f "$LX/root-helper" ]] && cmp -s "$LX/root-helper" "$T/r151/helpers/root-helper.py" && pass "Root-Helper aus dem geprüften Release installiert" || failt "Root-Helper fehlt" "$out"
+[[ "$(stat -c '%U:%G %a' "$LX/root-helper" 2>/dev/null)" == "root:root 755" && "$(stat -c '%U:%G %a' "$LX")" == "root:root 755" ]] && pass "Root-Helper root:root 755" || failt "Root-Helper-Rechte" "$(stat -c '%U:%G %a %n' "$LX" "$LX/root-helper" 2>&1)"
+[[ "$(stat -c '%U:%G %a' "$NX/sites-available")" == "root:root 755" && "$(stat -c '%U:%G %a' "$NX/sites-enabled")" == "root:root 755" ]] && pass "nginx-Site-Verzeichnisse root:root 755" || failt "nginx-Verzeichnisse" "$(stat -c '%U:%G %a %n' "$NX"/sites-*)"
+[[ "$(stat -c %U "$NX/sites-available/customer")" == root && "$(stat -c %U "$NX/sites-enabled/customer")" == root && -L "$NX/sites-enabled/customer" ]] && pass "vorhandene vHosts gehören root, Symlink bleibt Symlink" || failt "vHost-Besitzer" "$(stat -c '%U %n' "$NX"/sites-*/customer)"
+[[ "$(cat "$NX/sites-available/customer")" == "server {}" ]] && pass "vHost-Inhalt unverändert" || failt "vHost-Inhalt"
+out="$(SUDO_USER=www-data FLOPPYOPS_ROOT_HELPER_TEST_ROOT="$T" python3 -I "$LX/root-helper" nginx-test 2>&1)"
+[[ "$out" != *"$T"* ]] && pass "Test-Root des Helpers wird unter sudo ignoriert" || failt "Helper-Test-Root unter sudo" "$out"
+# sudoers rules: valid, and the only wildcard rules are the helper and PAM.
+SUD="$(bash -c 'source "$1/helpers/sudoers-rules.sh"; emit_sudoers_rules' _ "$REPO")"
+echo "$SUD" > "$T/sudoers.check"
+if command -v visudo >/dev/null 2>&1; then
+    visudo -cf "$T/sudoers.check" >/dev/null 2>&1 && pass "sudoers-Regeln bestehen visudo -c" || failt "visudo" "$(visudo -cf "$T/sudoers.check" 2>&1)"
+fi
+star="$(grep -v '^#' "$T/sudoers.check" | grep -F '*' | grep -vxF 'www-data ALL=(root) NOPASSWD: /usr/local/libexec/floppyops-lite/root-helper *' | grep -vxF 'www-data ALL=(root) NOPASSWD: /usr/local/libexec/floppyops-lite/pam_auth.py --user *')"
+[[ -z "$star" ]] && pass "keine weiteren *-Regeln" || failt "weitere *-Regeln" "$star"
+[[ "$(grep -c '^www-data ' "$T/sudoers.check")" == 3 ]] && pass "genau drei Regeln für www-data" || failt "Regelanzahl" "$(grep '^www-data ' "$T/sudoers.check")"
+
 make_tree "$T/r150" 1.5.0; sign_tree "$T/r150"
 out="$(upd --from "$T/r150" --dir "$T/inst" --no-system)" && failt "Downgrade wurde angenommen" "$out" || { [[ "$out" == *"kein Downgrade"* ]] && pass "Downgrade wird abgelehnt" || failt "Downgrade-Grund" "$out"; }
 out="$(upd --from "$T/r151" --dir "$T/inst" --no-system)" && failt "gleiche Version ohne --reinstall angenommen" "$out" || pass "gleiche Version nur mit --reinstall"
