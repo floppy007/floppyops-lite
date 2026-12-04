@@ -34,6 +34,29 @@ function secDeleteFirewallRule(string $path): void {
     pveDelete($path);
 }
 
+// Create a PVE firewall rule and report the real result (exit code of
+// pvesh via the root helper). PVE refuses a dport without proto.
+function secCreateRule(string $path, array $opts): array {
+    if (isset($opts['dport']) && empty($opts['proto']) && empty($opts['macro'])) {
+        $opts['proto'] = 'tcp';
+    }
+    $r = runRootHelper('pvesh-create', pveArgs($path, $opts));
+    return ['ok' => $r['ok'], 'output' => rootHelperText($r)];
+}
+
+// Is there an enabled ACCEPT rule for incoming TCP traffic to $port?
+// (dport exactly the port, or the SSH macro for 22).
+function secHasAcceptRule(array $rules, string $port): bool {
+    foreach ($rules as $r) {
+        if (($r['action'] ?? '') !== 'ACCEPT' || ($r['type'] ?? '') !== 'in') continue;
+        if (empty($r['enable'])) continue;
+        $proto = strtolower((string)($r['proto'] ?? ''));
+        if ((string)($r['dport'] ?? '') === $port && in_array($proto, ['tcp', ''], true)) return true;
+        if ($port === '22' && strcasecmp((string)($r['macro'] ?? ''), 'SSH') === 0 && empty($r['dport'])) return true;
+    }
+    return false;
+}
+
 
 function secFindLitePublicSitePath(): ?string {
     foreach (glob('/etc/nginx/sites-enabled/*') as $path) {
@@ -253,29 +276,55 @@ function handleSecurityAPI(string $action): bool {
     }
 
     // POST: PVE Firewall aktivieren (mit SSH/WebUI Safety)
+    // The firewall is only switched on after ACCEPT rules for SSH (22) and the
+    // PVE web UI (8006) exist and were read back from PVE. Node level checks
+    // the node rules, DC level the cluster rules.
     if ($action === 'sec-fw-enable' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
         $node = trim(shell_exec('hostname -s 2>/dev/null') ?? '');
-        $level = $_POST['level'] ?? 'node';
-
-        if ($level === 'node') {
-            // Safety: ensure SSH + PVE WebUI ACCEPT rules exist
-            $rules = pveGet("/nodes/$node/firewall/rules");
-            $has22 = false; $has8006 = false;
-            foreach ($rules as $r) {
-                if (($r['action'] ?? '') === 'ACCEPT' && ($r['type'] ?? '') === 'in') {
-                    $dp = $r['dport'] ?? '';
-                    if ($dp == '22') $has22 = true;
-                    if ($dp == '8006') $has8006 = true;
-                }
-            }
-            if (!$has22) pveCreate("/nodes/$node/firewall/rules", ['action' => 'ACCEPT', 'type' => 'in', 'dport' => '22', 'enable' => 1, 'comment' => 'SSH (auto-added)']);
-            if (!$has8006) pveCreate("/nodes/$node/firewall/rules", ['action' => 'ACCEPT', 'type' => 'in', 'dport' => '8006', 'enable' => 1, 'comment' => 'PVE WebUI (auto-added)']);
-            pveSet("/nodes/$node/firewall/options", ['enable' => 1]);
-        } else {
-            pveSet('/cluster/firewall/options', ['enable' => 1]);
+        $level = ($_POST['level'] ?? 'node') === 'dc' ? 'dc' : 'node';
+        if ($level === 'node' && $node === '') {
+            echo json_encode(['ok' => false, 'error' => 'Node-Name nicht ermittelbar']);
+            return true;
         }
-        echo json_encode(['ok' => true]);
+        $rulesPath = $level === 'node' ? "/nodes/$node/firewall/rules" : '/cluster/firewall/rules';
+        $optionsPath = $level === 'node' ? "/nodes/$node/firewall/options" : '/cluster/firewall/options';
+
+        $listing = runRootHelper('pvesh-get', [$rulesPath]);
+        $rules = json_decode($listing['out'] ?: 'null', true);
+        if (!$listing['ok'] || !is_array($rules)) {
+            echo json_encode(['ok' => false, 'error' => 'Firewall-Regeln konnten nicht gelesen werden — Firewall NICHT aktiviert', 'output' => rootHelperText($listing)]);
+            return true;
+        }
+        $safety = [
+            '22' => 'SSH (auto-added)',
+            '8006' => 'PVE WebUI (auto-added)',
+        ];
+        $created = [];
+        foreach ($safety as $port => $comment) {
+            if (secHasAcceptRule($rules, (string)$port)) continue;
+            $res = secCreateRule($rulesPath, ['action' => 'ACCEPT', 'type' => 'in', 'proto' => 'tcp',
+                'dport' => (string)$port, 'enable' => 1, 'comment' => $comment]);
+            if (!$res['ok']) {
+                echo json_encode(['ok' => false, 'error' => "ACCEPT-Regel für Port $port konnte nicht angelegt werden — Firewall NICHT aktiviert", 'output' => $res['output'], 'created' => $created]);
+                return true;
+            }
+            $created[] = (int)$port;
+        }
+        // Read back: both rules must really be there before switching on.
+        $after = pveGet($rulesPath, []);
+        foreach (array_keys($safety) as $port) {
+            if (!secHasAcceptRule($after, (string)$port)) {
+                echo json_encode(['ok' => false, 'error' => "ACCEPT-Regel für Port $port nicht vorhanden — Firewall NICHT aktiviert", 'created' => $created]);
+                return true;
+            }
+        }
+        $r = runRootHelper('pvesh-set', pveArgs($optionsPath, ['enable' => 1]));
+        if (!$r['ok']) {
+            echo json_encode(['ok' => false, 'error' => 'Firewall konnte nicht aktiviert werden', 'output' => rootHelperText($r), 'created' => $created]);
+            return true;
+        }
+        echo json_encode(['ok' => true, 'created' => $created]);
         return true;
     }
 
@@ -285,9 +334,11 @@ function handleSecurityAPI(string $action): bool {
         $node = trim(shell_exec('hostname -s 2>/dev/null') ?? '');
         $port = (int)($_POST['port'] ?? 0);
         if ($port < 1 || $port > 65535) { echo json_encode(['error' => 'Invalid port']); return true; }
-        $out = pveCreate("/nodes/$node/firewall/rules", ['action' => 'DROP', 'type' => 'in', 'dport' => (string)$port,
-            'enable' => 1, 'comment' => "Blocked by FloppyOps (port $port)"]);
-        echo json_encode(['ok' => true, 'output' => $out]);
+        // The scan lists TCP listeners (ss -tln), so the rule is TCP.
+        $res = secCreateRule("/nodes/$node/firewall/rules", ['action' => 'DROP', 'type' => 'in', 'proto' => 'tcp',
+            'dport' => (string)$port, 'enable' => 1, 'comment' => "Blocked by FloppyOps (port $port)"]);
+        echo json_encode($res['ok'] ? ['ok' => true, 'output' => $res['output']]
+            : ['ok' => false, 'error' => 'Regel konnte nicht angelegt werden', 'output' => $res['output']]);
         return true;
     }
 
@@ -303,19 +354,25 @@ function handleSecurityAPI(string $action): bool {
         // One line, no leading '-' (the root helper refuses option-like values).
         $comment = trim(ltrim(trim((string)preg_replace('/\s+/', ' ', $comment)), '-'));
         $level = $_POST['level'] ?? 'node';
+        $proto = strtolower(trim((string)($_POST['proto'] ?? '')));
 
         if (!in_array($ruleAction, ['ACCEPT', 'DROP', 'REJECT'])) { echo json_encode(['error' => 'Invalid action']); return true; }
+        if (!in_array($proto, ['', 'tcp', 'udp'], true)) { echo json_encode(['ok' => false, 'error' => 'Ungültiges Protokoll (tcp oder udp)']); return true; }
         if (!in_array($type, ['in', 'out'])) { echo json_encode(['error' => 'Invalid type']); return true; }
         if ($dport !== '' && !preg_match('/^\d+([:\-]\d+)?$/', $dport)) { echo json_encode(['error' => 'Invalid port']); return true; }
         if ($source !== '' && !preg_match('/^[\d\.\/]+$/', $source)) { echo json_encode(['error' => 'Invalid source']); return true; }
 
         $path = $level === 'dc' ? "/cluster/firewall/rules" : "/nodes/$node/firewall/rules";
         $opts = ['action' => $ruleAction, 'type' => $type, 'enable' => 1];
+        // A port needs a protocol in PVE (default TCP); without a port the
+        // rule covers all protocols as before.
+        if ($dport !== '') $opts['proto'] = $proto !== '' ? $proto : 'tcp';
         if ($dport !== '') $opts['dport'] = $dport;
         if ($source !== '') $opts['source'] = $source;
         if ($comment !== '') $opts['comment'] = $comment;
-        $out = pveCreate($path, $opts);
-        echo json_encode(['ok' => true, 'output' => $out]);
+        $res = secCreateRule($path, $opts);
+        echo json_encode($res['ok'] ? ['ok' => true, 'output' => $res['output']]
+            : ['ok' => false, 'error' => 'Regel konnte nicht angelegt werden: ' . $res['output'], 'output' => $res['output']]);
         return true;
     }
 
@@ -358,12 +415,22 @@ function handleSecurityAPI(string $action): bool {
         }
 
         $added = 0;
+        $failed = [];
         foreach ($defaults as $rule) {
             $key = $rule['action'] . ':' . $rule['dport'];
             if (isset($existingPorts[$key])) continue;
-            pveCreate($basePath, ['action' => $rule['action'], 'type' => 'in', 'enable' => 1,
+            $res = secCreateRule($basePath, ['action' => $rule['action'], 'type' => 'in', 'proto' => 'tcp', 'enable' => 1,
                 'dport' => $rule['dport'], 'comment' => $rule['comment']]);
-            $added++;
+            if ($res['ok']) {
+                $added++;
+            } else {
+                $failed[] = $rule['dport'] . ': ' . $res['output'];
+            }
+        }
+        if ($failed) {
+            echo json_encode(['ok' => false, 'added' => $added, 'error' => count($failed) . ' Regel(n) konnten nicht angelegt werden',
+                'output' => implode("\n", $failed)]);
+            return true;
         }
         echo json_encode(['ok' => true, 'added' => $added]);
         return true;
@@ -377,8 +444,9 @@ function handleSecurityAPI(string $action): bool {
         $level = $_POST['level'] ?? 'node';
         if ($pos < 0) { echo json_encode(['error' => 'Invalid position']); return true; }
         $path = $level === 'dc' ? "/cluster/firewall/rules/$pos" : "/nodes/$node/firewall/rules/$pos";
-        $out = pveDelete($path);
-        echo json_encode(['ok' => true, 'output' => $out]);
+        $r = runRootHelper('pvesh-delete', [$path]);
+        echo json_encode($r['ok'] ? ['ok' => true, 'output' => rootHelperText($r)]
+            : ['ok' => false, 'error' => 'Regel konnte nicht gelöscht werden', 'output' => rootHelperText($r)]);
         return true;
     }
 

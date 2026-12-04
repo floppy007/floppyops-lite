@@ -3042,9 +3042,15 @@ foreach ($defaultRules as $i => $r):
                     <input class="form-input" id="sarSource" placeholder="10.0.0.0/8">
                 </div>
             </div>
-            <div class="form-group" style="margin-bottom:10px">
-                <label class="form-label"><?= __('sec_rule_comment') ?></label>
-                <input class="form-input" id="sarComment" placeholder="Optional">
+            <div style="display:grid;grid-template-columns:1fr 2fr;gap:10px;margin-bottom:10px">
+                <div class="form-group" style="margin:0">
+                    <label class="form-label">Protocol</label>
+                    <select class="form-input" id="sarProto"><option value="tcp">TCP</option><option value="udp">UDP</option></select>
+                </div>
+                <div class="form-group" style="margin:0">
+                    <label class="form-label"><?= __('sec_rule_comment') ?></label>
+                    <input class="form-input" id="sarComment" placeholder="Optional">
+                </div>
             </div>
             <div class="form-group" style="margin:0">
                 <label class="form-label">Level</label>

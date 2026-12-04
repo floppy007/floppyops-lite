@@ -174,9 +174,15 @@ function handleVmsAPI(string $action): bool {
 
         // Cleanup temp snapshot after clone started (background)
         if ($snapName && $ok) {
-            // Delete after 60s to let clone finish reading
+            // Delete in the background once the clone no longer needs it:
+            // first try after 60 s, then every 60 s (the snapshot can't be
+            // deleted while the clone still reads it), at most 30 tries. All
+            // output and stdin are redirected so exec() returns at once and
+            // the PHP worker is not held for the sleep.
             $later = rootHelperShellCommand('pvesh-delete', ["/nodes/$node/lxc/$vmid/snapshot/$snapName"]);
-            if ($later !== null) exec("sleep 60 && $later > /dev/null 2>&1 &");
+            if ($later !== null) {
+                exec('(i=0; while [ $i -lt 30 ]; do sleep 60; ' . $later . ' && break; i=$((i+1)); done) > /dev/null 2>&1 < /dev/null &');
+            }
         } elseif ($snapName && !$ok) {
             // Clone failed — delete snapshot immediately
             pveDelete("/nodes/$node/lxc/$vmid/snapshot/$snapName");

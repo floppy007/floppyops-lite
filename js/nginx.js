@@ -48,6 +48,7 @@ async function nginxApplyFix(fixId, extra) {
         const res = await api('nginx-fix', 'POST', data);
         if (res.ok) {
             toast(res.output || 'Fix angewendet');
+            if (res.warning) toast(res.warning, 'warning');
             loadNginxChecks();
         } else toast(res.error || 'Fehler', 'error');
     } catch (e) { toast('Fehler: ' + e.message, 'error'); }

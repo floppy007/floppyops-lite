@@ -268,6 +268,122 @@ function wgHasCtrl(string $s): bool {
     return preg_match('/[\r\n]/', $s) === 1;
 }
 
+// Interface name from a request. Same rule as the root helper (WG_IFACE_RE):
+// letter or digit first, then letters, digits, '_', '.', '-', at most 15
+// characters (Linux limit). Anything else is refused instead of being
+// rewritten, so "wg-test0" stays "wg-test0". Returns null if invalid.
+function wgIfaceParam(string $raw): ?string {
+    return preg_match('/\A[A-Za-z0-9][A-Za-z0-9_.-]{0,14}\z/', $raw) ? $raw : null;
+}
+
+function wgIfaceError(string $raw): string {
+    return trim($raw) === ''
+        ? 'Kein Interface angegeben'
+        : 'Ungültiger Interface-Name (erlaubt: Buchstaben, Ziffern, _ . -, max. 15 Zeichen, erstes Zeichen Buchstabe/Ziffer)';
+}
+
+// Remove every [Peer] block whose PublicKey equals $pubKey from a config.
+// A block runs from its [Peer] line up to the next section header; all other
+// lines (other peers, [Interface], comments) are kept unchanged and in order.
+// Keys and section names match case-insensitively like wg-quick, '#' starts a
+// comment. Returns ['content' => new config, 'removed' => count,
+// 'blocks' => removed block texts].
+function wgRemovePeerBlock(string $conf, string $pubKey): array {
+    $out = [];
+    $block = null;
+    $match = false;
+    $removed = [];
+    $flush = static function () use (&$out, &$block, &$match, &$removed): void {
+        if ($block === null) return;
+        if ($match) {
+            $removed[] = implode("\n", $block);
+        } else {
+            foreach ($block as $l) $out[] = $l;
+        }
+        $block = null;
+        $match = false;
+    };
+    foreach (explode("\n", $conf) as $line) {
+        $hash = strpos($line, '#');
+        $code = trim($hash === false ? $line : substr($line, 0, $hash));
+        if (preg_match('/\A\[[^\]]*\]\z/', $code)) {
+            $flush();
+            if (strcasecmp($code, '[Peer]') === 0) {
+                $block = [$line];
+                continue;
+            }
+            $out[] = $line;
+            continue;
+        }
+        if ($block !== null) {
+            $block[] = $line;
+            if (preg_match('/\APublicKey\s*=\s*(\S+)\z/i', $code, $m) && $m[1] === $pubKey) {
+                $match = true;
+            }
+            continue;
+        }
+        $out[] = $line;
+    }
+    $flush();
+    return ['content' => implode("\n", $out), 'removed' => count($removed), 'blocks' => $removed];
+}
+
+// Public IPv4 of the host for client configs (cached 5 min). Only a valid IP
+// is returned or cached; an HTML error page or empty answer gives ''.
+function wgDetectPublicIp(): string {
+    $cache = '/tmp/floppyops-lite-pubip.cache';
+    if (is_file($cache) && (time() - (int)filemtime($cache)) < 300) {
+        $cached = trim((string)@file_get_contents($cache));
+        if (filter_var($cached, FILTER_VALIDATE_IP) !== false) return $cached;
+        @unlink($cache);
+    }
+    $curl = findExecutable(['/usr/bin/curl', '/bin/curl']);
+    if ($curl === null) return '';
+    foreach (['https://api.ipify.org', 'https://ifconfig.me/ip'] as $url) {
+        $ip = trim((string)shell_exec(buildShellCommand([$curl, '-s', '-4', '--max-time', '3', $url], '2>/dev/null')));
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+            @file_put_contents($cache, $ip);
+            return $ip;
+        }
+    }
+    return '';
+}
+
+// Comments the panel puts on the PVE firewall rule it adds for a tunnel port
+// (wg-create / wg-import). wg-delete removes only rules with exactly these.
+function wgFirewallComments(string $iface): array {
+    return ["WireGuard $iface (auto-added by FloppyOps)", "WireGuard $iface (imported by FloppyOps)"];
+}
+
+// Add the ACCEPT rule for the tunnel port on this node. Returns true on success.
+function wgAddFirewallRule(string $node, string $iface, int $port, string $comment): bool {
+    $r = runRootHelper('pvesh-create', pveArgs("/nodes/$node/firewall/rules", ['action' => 'ACCEPT', 'type' => 'in',
+        'proto' => 'udp', 'dport' => (string)$port, 'enable' => 1, 'comment' => $comment]));
+    return $r['ok'];
+}
+
+// Delete the node firewall rules the panel created for $iface (matched by
+// comment). Highest position first, so the remaining positions stay valid.
+function wgRemoveFirewallRules(string $iface): array {
+    $node = trim(shell_exec('hostname -s 2>/dev/null') ?? '');
+    if ($node === '') return ['removed' => 0, 'errors' => []];
+    $comments = wgFirewallComments($iface);
+    $positions = [];
+    foreach (pveGet("/nodes/$node/firewall/rules") as $rule) {
+        if (isset($rule['pos']) && in_array((string)($rule['comment'] ?? ''), $comments, true)) {
+            $positions[] = (int)$rule['pos'];
+        }
+    }
+    rsort($positions);
+    $removed = 0;
+    $errors = [];
+    foreach ($positions as $pos) {
+        $r = runRootHelper('pvesh-delete', ["/nodes/$node/firewall/rules/$pos"]);
+        if ($r['ok']) $removed++; else $errors[] = rootHelperText($r);
+    }
+    return ['removed' => $removed, 'errors' => $errors];
+}
+
 // systemctl for wg-quick@IFACE through the root helper; output like "2>&1".
 function wgService(string $action, string $iface): string {
     return rootHelperText(runRootHelper('wg-service', [$action, $iface]));
@@ -534,7 +650,9 @@ function handleWireguardAPI(string $action): bool {
 
     // GET: WireGuard Interface-Config lesen
     if ($action === 'wg-config') {
-        $iface = preg_replace('/[^a-zA-Z0-9]/', '', $_GET['iface'] ?? 'wg0');
+        $ifaceRaw = (string)($_GET['iface'] ?? 'wg0');
+        $iface = wgIfaceParam($ifaceRaw);
+        if ($iface === null) { echo json_encode(['ok' => false, 'error' => wgIfaceError($ifaceRaw)]); return true; }
         $path = "/etc/wireguard/$iface.conf";
         if (!file_exists($path)) {
             echo json_encode(['ok' => false, 'error' => 'Config nicht gefunden']);
@@ -548,7 +666,9 @@ function handleWireguardAPI(string $action): bool {
     // POST: WireGuard Config speichern
     if ($action === 'wg-save' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        $iface = preg_replace('/[^a-zA-Z0-9]/', '', $_POST['iface'] ?? '');
+        $ifaceRaw = (string)($_POST['iface'] ?? '');
+        $iface = wgIfaceParam($ifaceRaw);
+        if ($iface === null) { echo json_encode(['ok' => false, 'error' => wgIfaceError($ifaceRaw)]); return true; }
         $content = $_POST['content'] ?? '';
         if (!$iface) {
             echo json_encode(['ok' => false, 'error' => 'Kein Interface angegeben']);
@@ -609,7 +729,9 @@ function handleWireguardAPI(string $action): bool {
     // POST: Neuen WireGuard Tunnel erstellen und optional starten
     if ($action === 'wg-create' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        $iface = preg_replace('/[^a-zA-Z0-9]/', '', $_POST['iface'] ?? '');
+        $ifaceRaw = (string)($_POST['iface'] ?? '');
+        $iface = wgIfaceParam($ifaceRaw);
+        if ($iface === null) { echo json_encode(['ok' => false, 'error' => wgIfaceError($ifaceRaw)]); return true; }
         $listenPort = (int)($_POST['listen_port'] ?? 0);
         $address = trim($_POST['address'] ?? '');
         $privateKey = trim($_POST['private_key'] ?? '');
@@ -703,10 +825,7 @@ function handleWireguardAPI(string $action): bool {
         if ($addFw && $listenPort > 0) {
             $node = trim(shell_exec('hostname -s 2>/dev/null') ?? '');
             if ($node) {
-                $comment = "WireGuard $iface (auto-added by FloppyOps)";
-                pveCreate("/nodes/$node/firewall/rules", ['action' => 'ACCEPT', 'type' => 'in', 'proto' => 'udp',
-                    'dport' => (string)$listenPort, 'enable' => 1, 'comment' => $comment]);
-                $fwAdded = true;
+                $fwAdded = wgAddFirewallRule($node, $iface, $listenPort, wgFirewallComments($iface)[0]);
             }
         }
 
@@ -723,7 +842,9 @@ function handleWireguardAPI(string $action): bool {
     // POST: WireGuard Tunnel stoppen und Config loeschen
     if ($action === 'wg-delete' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        $iface = preg_replace('/[^a-zA-Z0-9]/', '', $_POST['iface'] ?? '');
+        $ifaceRaw = (string)($_POST['iface'] ?? '');
+        $iface = wgIfaceParam($ifaceRaw);
+        if ($iface === null) { echo json_encode(['ok' => false, 'error' => wgIfaceError($ifaceRaw)]); return true; }
         if (!$iface) { echo json_encode(['ok' => false, 'error' => 'Kein Interface']); return true; }
 
         wgService('stop', $iface);
@@ -734,14 +855,23 @@ function handleWireguardAPI(string $action): bool {
             echo json_encode(['ok' => false, 'error' => "Config $iface.conf konnte nicht gelöscht werden"]);
             return true;
         }
-        echo json_encode(['ok' => true]);
+        // Firewall rule for the tunnel port that wg-create/wg-import added.
+        $fw = wgRemoveFirewallRules($iface);
+        if ($fw['errors']) {
+            echo json_encode(['ok' => false, 'error' => "Tunnel $iface gelöscht, aber die Firewall-Regel für den Port konnte nicht entfernt werden",
+                'output' => implode("\n", $fw['errors']), 'fw_removed' => $fw['removed']]);
+            return true;
+        }
+        echo json_encode(['ok' => true, 'fw_removed' => $fw['removed']]);
         return true;
     }
 
     // POST: WireGuard Interface starten/stoppen/neustarten
     if ($action === 'wg-control' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        $iface = preg_replace('/[^a-zA-Z0-9]/', '', $_POST['iface'] ?? '');
+        $ifaceRaw = (string)($_POST['iface'] ?? '');
+        $iface = wgIfaceParam($ifaceRaw);
+        if ($iface === null) { echo json_encode(['ok' => false, 'error' => wgIfaceError($ifaceRaw)]); return true; }
         $cmd = $_POST['cmd'] ?? '';
         if (!$iface || !in_array($cmd, ['start', 'stop', 'restart'])) {
             echo json_encode(['ok' => false, 'error' => 'Ungültige Parameter']);
@@ -756,7 +886,9 @@ function handleWireguardAPI(string $action): bool {
     // POST: WireGuard Autostart ein-/ausschalten
     if ($action === 'wg-autostart' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        $iface = preg_replace('/[^a-zA-Z0-9]/', '', $_POST['iface'] ?? '');
+        $ifaceRaw = (string)($_POST['iface'] ?? '');
+        $iface = wgIfaceParam($ifaceRaw);
+        if ($iface === null) { echo json_encode(['ok' => false, 'error' => wgIfaceError($ifaceRaw)]); return true; }
         $enabled = ($_POST['enabled'] ?? '') === '1';
         if (!$iface) {
             echo json_encode(['ok' => false, 'error' => 'Ungültiges Interface']);
@@ -777,7 +909,9 @@ function handleWireguardAPI(string $action): bool {
     // POST: WireGuard Config importieren (von anderem VPN-Server)
     if ($action === 'wg-import' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        $iface = preg_replace('/[^a-zA-Z0-9]/', '', $_POST['iface'] ?? '');
+        $ifaceRaw = (string)($_POST['iface'] ?? '');
+        $iface = wgIfaceParam($ifaceRaw);
+        if ($iface === null) { echo json_encode(['ok' => false, 'error' => wgIfaceError($ifaceRaw)]); return true; }
         $content = trim($_POST['content'] ?? '');
         // \s in der Klasse [^\w\s…] würde Newlines durchlassen → explizit entfernen.
         $peerName = trim(preg_replace('/[\r\n]+/', ' ', preg_replace('/[^\w\s\-\.\(\)]/', '', $_POST['peer_name'] ?? '')));
@@ -832,10 +966,7 @@ function handleWireguardAPI(string $action): bool {
             if ($port > 0) {
                 $node = trim(shell_exec('hostname -s 2>/dev/null') ?? '');
                 if ($node) {
-                    $comment = "WireGuard $iface (imported by FloppyOps)";
-                    pveCreate("/nodes/$node/firewall/rules", ['action' => 'ACCEPT', 'type' => 'in', 'proto' => 'udp',
-                        'dport' => (string)$port, 'enable' => 1, 'comment' => $comment]);
-                    $fwAdded = true;
+                    $fwAdded = wgAddFirewallRule($node, $iface, $port, wgFirewallComments($iface)[1]);
                 }
             }
         }
@@ -853,7 +984,9 @@ function handleWireguardAPI(string $action): bool {
 
     // GET: WireGuard Logs (journalctl)
     if ($action === 'wg-logs') {
-        $iface = preg_replace('/[^a-zA-Z0-9]/', '', $_GET['iface'] ?? '');
+        $ifaceRaw = (string)($_GET['iface'] ?? '');
+        $iface = wgIfaceParam($ifaceRaw);
+        if ($iface === null) { echo json_encode(['ok' => false, 'error' => wgIfaceError($ifaceRaw)]); return true; }
         $lines = (int)($_GET['lines'] ?? 50);
         if ($lines < 10) $lines = 10;
         if ($lines > 500) $lines = 500;
@@ -866,7 +999,9 @@ function handleWireguardAPI(string $action): bool {
 
     // GET: Server-Info fuer ein Interface (Public Key, Listen Port, Public IP)
     if ($action === 'wg-server-info') {
-        $iface = preg_replace('/[^a-zA-Z0-9]/', '', $_GET['iface'] ?? '');
+        $ifaceRaw = (string)($_GET['iface'] ?? '');
+        $iface = wgIfaceParam($ifaceRaw);
+        if ($iface === null) { echo json_encode(['ok' => false, 'error' => wgIfaceError($ifaceRaw)]); return true; }
         if (!$iface) { echo json_encode(['ok' => false, 'error' => 'Kein Interface']); return true; }
 
         $path = "/etc/wireguard/$iface.conf";
@@ -885,13 +1020,7 @@ function handleWireguardAPI(string $action): bool {
         if (preg_match('/Address\s*=\s*(\S+)/', $conf, $m)) $address = $m[1];
 
         // Detect public IP (cached 5min)
-        $pubIpCache = '/tmp/floppyops-lite-pubip.cache';
-        if (file_exists($pubIpCache) && (time() - filemtime($pubIpCache)) < 300) {
-            $publicIp = trim(file_get_contents($pubIpCache));
-        } else {
-            $publicIp = trim(shell_exec("curl -4 -s --max-time 3 ifconfig.me 2>/dev/null") ?? '');
-            if ($publicIp) @file_put_contents($pubIpCache, $publicIp);
-        }
+        $publicIp = wgDetectPublicIp();
 
         // Count existing peers to suggest next IP
         $peerCount = preg_match_all('/\[Peer\]/', $conf);
@@ -991,7 +1120,9 @@ function handleWireguardAPI(string $action): bool {
     // POST: Peer zu bestehendem Interface hinzufuegen
     if ($action === 'wg-add-peer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        $iface = preg_replace('/[^a-zA-Z0-9]/', '', $_POST['iface'] ?? '');
+        $ifaceRaw = (string)($_POST['iface'] ?? '');
+        $iface = wgIfaceParam($ifaceRaw);
+        if ($iface === null) { echo json_encode(['ok' => false, 'error' => wgIfaceError($ifaceRaw)]); return true; }
         $peerPubKey = trim($_POST['peer_public_key'] ?? '');
         $peerAllowedIps = trim($_POST['allowed_ips'] ?? '');
         $peerPsk = trim($_POST['psk'] ?? '');
@@ -1077,7 +1208,9 @@ function handleWireguardAPI(string $action): bool {
     // POST: Peer in Config aktualisieren
     if ($action === 'wg-update-peer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        $iface = preg_replace('/[^a-zA-Z0-9]/', '', $_POST['iface'] ?? '');
+        $ifaceRaw = (string)($_POST['iface'] ?? '');
+        $iface = wgIfaceParam($ifaceRaw);
+        if ($iface === null) { echo json_encode(['ok' => false, 'error' => wgIfaceError($ifaceRaw)]); return true; }
         $pubKey = trim($_POST['public_key'] ?? '');
         $name = trim(preg_replace('/[\r\n]+/', ' ', preg_replace('/[^\w\s\-\.\(\)]/', '', $_POST['name'] ?? '')));
         $endpoint = trim($_POST['endpoint'] ?? '');
@@ -1111,20 +1244,14 @@ function handleWireguardAPI(string $action): bool {
         }
 
         $conf = file_get_contents($path);
-        $oldBlock = '';
-        if (preg_match('/\[Peer\][^[]*PublicKey\s*=\s*' . preg_quote($pubKey, '/') . '[^[]*/s', $conf, $m)) {
-            $oldBlock = $m[0];
+        if ($conf === false) {
+            echo json_encode(['ok' => false, 'error' => 'Config konnte nicht gelesen werden']);
+            return true;
         }
-
-        // Remove old [Peer] block for this public key
-        $parts = preg_split('/(?=\[Peer\])/i', $conf);
-        $newConf = '';
-        foreach ($parts as $part) {
-            if (strpos($part, $pubKey) !== false && preg_match('/\[Peer\]/i', $part)) {
-                continue; // skip old peer block
-            }
-            $newConf .= $part;
-        }
+        // Remove the old [Peer] block(s) for this public key; keep all others.
+        $cut = wgRemovePeerBlock($conf, $pubKey);
+        $oldBlock = implode("\n", $cut['blocks']);
+        $newConf = $cut['content'];
 
         // Append updated peer
         $newConf = rtrim($newConf) . "\n\n[Peer]\n";
@@ -1155,7 +1282,9 @@ function handleWireguardAPI(string $action): bool {
     // POST: Peer von Interface entfernen
     if ($action === 'wg-remove-peer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        $iface = preg_replace('/[^a-zA-Z0-9]/', '', $_POST['iface'] ?? '');
+        $ifaceRaw = (string)($_POST['iface'] ?? '');
+        $iface = wgIfaceParam($ifaceRaw);
+        if ($iface === null) { echo json_encode(['ok' => false, 'error' => wgIfaceError($ifaceRaw)]); return true; }
         $peerPubKey = trim($_POST['public_key'] ?? '');
 
         if (!$iface || !$peerPubKey) {
@@ -1173,52 +1302,20 @@ function handleWireguardAPI(string $action): bool {
             return true;
         }
 
-        // Parse config and remove the matching [Peer] block
+        // Remove the matching [Peer] block; all other peers stay.
         $conf = file_get_contents($path);
-        $lines = explode("\n", $conf);
-        $newLines = [];
-        $inPeer = false;
-        $skipPeer = false;
-
-        foreach ($lines as $line) {
-            $trimmed = trim($line);
-            if ($trimmed === '[Peer]') {
-                $inPeer = true;
-                $skipPeer = false;
-                $peerBuffer = [$line];
-                continue;
-            }
-            if ($inPeer) {
-                if ($trimmed === '[Interface]' || $trimmed === '[Peer]') {
-                    // New section — flush buffered peer if not skipped
-                    if (!$skipPeer) {
-                        $newLines = array_merge($newLines, $peerBuffer);
-                    }
-                    if ($trimmed === '[Peer]') {
-                        $peerBuffer = [$line];
-                        $skipPeer = false;
-                        continue;
-                    } else {
-                        $inPeer = false;
-                        $newLines[] = $line;
-                        continue;
-                    }
-                }
-                $peerBuffer[] = $line;
-                if (preg_match('/PublicKey\s*=\s*(\S+)/', $trimmed, $m) && $m[1] === $peerPubKey) {
-                    $skipPeer = true;
-                }
-                continue;
-            }
-            $newLines[] = $line;
+        if ($conf === false) {
+            echo json_encode(['ok' => false, 'error' => 'Config konnte nicht gelesen werden']);
+            return true;
         }
-
-        // Flush last peer buffer
-        if ($inPeer && !$skipPeer) {
-            $newLines = array_merge($newLines, $peerBuffer);
+        $cut = wgRemovePeerBlock($conf, $peerPubKey);
+        if ($cut['removed'] > 0) {
+            $write = wgWriteConf($path, $cut['content']);
+            if (!$write['ok']) {
+                echo json_encode(['ok' => false, 'error' => $write['error'], 'output' => $write['output'] ?? '']);
+                return true;
+            }
         }
-
-        wgWriteConf($path, implode("\n", $newLines));
 
         // Remove peer live if interface is running
         $isActive = trim(shell_exec("systemctl is-active wg-quick@$iface 2>/dev/null") ?? '') === 'active';
@@ -1226,7 +1323,7 @@ function handleWireguardAPI(string $action): bool {
             runRootHelper('wg-peer-remove', [$iface, $peerPubKey]);
         }
 
-        echo json_encode(['ok' => true, 'live' => $isActive]);
+        echo json_encode(['ok' => true, 'live' => $isActive, 'removed' => $cut['removed']]);
         return true;
     }
 

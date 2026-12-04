@@ -86,6 +86,10 @@ In sudo, `*` matches every character including `/` and spaces, so rules like
   `/tmp/x` and runs tools from `/tmp/x/bin`. It is ignored as soon as
   `SUDO_USER`, `SUDO_UID`, `SUDO_GID` or `SUDO_COMMAND` is set, and sudo resets
   the environment anyway (`env_reset`).
+  PHP-side checks without a helper: `php tests/wireguard-peers.test.php`
+  (peer block removal, interface names) and `php tests/security-fw.test.php`
+  (firewall rules with protocol, error reporting, `sec-fw-enable` safety, with a
+  stubbed `runRootHelper`).
 
 ## Verbs
 
@@ -115,8 +119,8 @@ same test, `PVE` = needs a real Proxmox host to confirm behaviour.
 | `certbot-delete`, `certbot-certificates`, `certbot-plugins` | `NAME` / `[NAME]` / none | as above | nginx.php | T: `/`, `--config-dir` |
 | `cf-cred-write` | `MAINDOMAIN` + stdin token | domain; token `[A-Za-z0-9_-]{20,200}`; file `/etc/letsencrypt/cloudflare-DOMAIN.ini` 0600 | nginx.php `nginxSaveCfToken` | T: newline in token, short token |
 | `cf-cred-delete` | `SITENAME` | site name pattern | nginx.php delete | T: `../` |
-| `sysconf-read` | `sysctl\|interfaces` | fixed files | nginx.php checks | T: other path refused |
-| `sysctl-conf` | `ipv4_fwd\|ipv6_fwd\|ndp_proxy` | key fixed, value always 1, backup `.bak-YmdHis`; JSON `changed`, `backup` | nginx.php fixes | T |
+| `sysconf-read` | `sysctl\|interfaces` | fixed files (`sysctl` = `/etc/sysctl.d/99-floppyops-lite.conf`, empty if missing; symlink refused) | nginx.php checks | T: other path refused, missing drop-in, symlink |
+| `sysctl-conf` | `ipv4_fwd\|ipv6_fwd\|ndp_proxy` | key fixed, value always 1; writes the drop-in `/etc/sysctl.d/99-floppyops-lite.conf` (created 0644 if missing, else backup `.bak-YmdHis`; Debian 13 has no `/etc/sysctl.conf`), then `sysctl -p` on it; JSON `changed`, `backup`, `applied`, `warning` if an existing `/etc/sysctl.conf` sets the key to another value (it is loaded later and is not changed) | nginx.php fixes | T: new drop-in without sysctl.conf, append + backup, warning, symlink |
 | `sysctl-runtime` | same | fixed `sysctl -w` | nginx.php fixes | T |
 | `interfaces-nat` | `BRIDGE SUBNET IFACE` | interface names `[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,14}` (no leading `-`), IPv4 CIDR; bridge must exist; backup | nginx.php NAT fix | T: newline, `;`, extra words, leading `-`, missing bridge |
 | `nat-masq`, `nat-list` | `SUBNET IFACE` / none | as above; `-C` before `-A` | nginx.php | T: `--modprobe` |
@@ -129,7 +133,7 @@ same test, `PVE` = needs a real Proxmox host to confirm behaviour.
 | `pvesh-create` | `PATH --opt val…` | path list (firewall rules, CT snapshot, clone, status start/stop/reboot/shutdown); options per path, each value validated, no value with leading `-` | firewall.php, security.php, vms.php, wireguard.php | T: `/access/users`, `/nodes/x/execute`, new CT, option in value; X; PVE |
 | `pvesh-set` | `PATH --opt val…` | firewall options (`enable`, `policy_in`), guest config (`cores`, `memory`, `swap`, `onboot`, `delete net0..99`, only `delete` repeats) | firewall.php, security.php, vms.php | T: `hookscript`, `mp0`, `onboot 2`, duplicate option; X; PVE |
 | `pvesh-delete` | `PATH` | firewall rule position, CT snapshot | firewall.php, security.php, vms.php | T, X |
-| `guest-conf-clone` | `lxc\|qemu SRC NEW NAME [opts]` | VMIDs, hostname, `--ip/--gw/--ip6/--gw6/--bridge/--dns` validated; same transform as before in vms.php; result without `hookscript`/`lxc.hook.*`; new id must be free | vms.php `snap-clone` | T: newline in name, `,mp0=` in IP, bridge, DNS, unknown option, `../`, hook in source; PVE |
+| `guest-conf-clone` | `lxc\|qemu SRC NEW NAME [opts]` | VMIDs, hostname, `--ip/--gw/--ip6/--gw6/--bridge/--dns` validated; same transform as before in vms.php; VMs get a new `smbios1` uuid and `vmgenid`; result without `hookscript`/`lxc.hook.*`; new id must be free | vms.php `snap-clone` | T: newline in name, `,mp0=` in IP, bridge, DNS, unknown option, `../`, hook in source; PVE |
 | `lxc-net-inspect` | `VMID` | fixed commands inside the CT; JSON | wireguard.php route audit | T: only fixed argv |
 | `lxc-route-fix` | `VMID GW IFACE persist\|runtime ROUTE…` | IPv4, iface name, IPv4 CIDR; script text built by the helper | wireguard.php route fix | T: `; id`, quote injection, bad gateway; PVE |
 | `zpool-list`, `zfs-list` | none / `dashboard\|status\|snapshots\|names` | fixed argv | zfs.php, dashboard.php | T |
@@ -141,6 +145,7 @@ same test, `PVE` = needs a real Proxmox host to confirm behaviour.
 | `zfs-set-autosnap` | `DATASET on\|off` | property fixed | zfs.php | T: other property |
 | `zfs-retention` | `LABEL KEEP` | label from a fixed set, keep 1-999; edits only `--keep=` in `/etc/cron.<label>/zfs-auto-snapshot`, mode kept | zfs.php | T |
 | `f2b-status`, `f2b-unban`, `f2b-restart`, `f2b-log` | `[JAIL]` / `JAIL IP` / none / none | jail `[A-Za-z0-9_][A-Za-z0-9_-]{0,63}`, IP without zone id; log = last 80 lines of `/var/log/fail2ban.log` | fail2ban.php, dashboard.php | T: space, extra words, leading `-` |
+| `f2b-write` | stdin | only `/etc/fail2ban/jail.local` (0644 root, backup `.bak-YmdHis`, symlink refused). Every line: comment, `[section]` (`[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}`, not `INCLUDES/Definition/Init`) or `key = value` with key from `enabled port protocol filter logpath backend maxretry findtime bantime bantime.increment bantime.factor bantime.maxtime ignoreip banaction chain mode`; `action*`, `*exec*`, `*command*` refused; each value has its own pattern (no quotes, brackets except `filter = name[mode=x]`, `%`, `$`, `;`); `%(…)s` only `*_log`/`syslog_*` in `logpath` and `*_backend` in `backend`; `logpath` resolved (realpath) under `/var/log/`; `banaction` = name of a file in `action.d`; continuation lines only for `logpath`/`ignoreip`. Then `fail2ban-client -t` and, if the service runs, `reload`; on failure the old file is restored (removed if new) | fail2ban.php `f2b-save` | T: valid file, backup, restore after failed test/reload, 28 refused contents |
 
 ## Static cross-check of PHP call sites
 
@@ -171,9 +176,5 @@ Checked by reading the code (PHP validation vs. helper validation):
 
 ## Not routed through the helper
 
-- `api/fail2ban.php` `f2b-save` writes `jail.local` and `filter.d/*.conf`
-  directly as www-data, as before. With default permissions this fails, and
-  a root write path would be root-equivalent (fail2ban actions run
-  commands), so it was left out.
 - Read-only status checks without root (`systemctl is-active`, `ip`, `hostname`)
   run without sudo.

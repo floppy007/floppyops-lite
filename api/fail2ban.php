@@ -83,6 +83,11 @@ function handleFail2banAPI(string $action): bool {
         }
         $path = "/etc/fail2ban/$file";
         if (!file_exists($path)) {
+            // jail.local does not exist on a fresh install; open an empty editor.
+            if ($file === 'jail.local' && is_dir('/etc/fail2ban')) {
+                echo json_encode(['ok' => true, 'content' => '', 'file' => $file, 'exists' => false]);
+                return true;
+            }
             echo json_encode(['ok' => false, 'error' => 'Datei nicht gefunden']);
             return true;
         }
@@ -90,27 +95,41 @@ function handleFail2banAPI(string $action): bool {
         return true;
     }
 
-    // POST: Config speichern und Fail2ban neustarten
+    // POST: jail.local speichern und Fail2ban neu laden
+    // The root helper (f2b-write) checks every line against an allowlist of
+    // jail settings, keeps a backup, runs `fail2ban-client -t` and `reload`
+    // and restores the old file if either fails. Filter files are not
+    // written from the panel (the UI only edits jail.local).
     if ($action === 'f2b-save' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        if ($systemctl === null) {
-            echo json_encode(['ok' => false, 'error' => 'systemctl nicht gefunden']);
+        if ($fail2banClient === null) {
+            echo json_encode(['ok' => false, 'error' => 'Fail2ban ist nicht installiert']);
             return true;
         }
 
         $file = $_POST['file'] ?? '';
-        $content = $_POST['content'] ?? '';
-        if (!in_array($file, ['jail.local']) && !preg_match('/^filter\.d\/[\w-]+\.conf$/', $file)) {
-            echo json_encode(['ok' => false, 'error' => 'Datei nicht erlaubt']);
+        $content = (string)($_POST['content'] ?? '');
+        if ($file !== 'jail.local') {
+            echo json_encode(['ok' => false, 'error' => 'Nur jail.local kann im Panel gespeichert werden']);
             return true;
         }
-        $path = "/etc/fail2ban/$file";
-        file_put_contents($path, $content);
-        // Restart fail2ban
-        $out = rootHelperText(runRootHelper('f2b-restart'));
-        // is-active needs no root.
-        $active = trim(shell_exec(buildShellCommand([$systemctl, 'is-active', 'fail2ban'], '2>/dev/null')) ?? '');
-        echo json_encode(['ok' => $active === 'active', 'status' => $active, 'output' => trim($out)]);
+        $r = runRootHelper('f2b-write', [], $content === '' ? "\n" : $content);
+        $res = rootHelperJson($r);
+        if (!$r['ok'] || !$res || empty($res['ok'])) {
+            $error = $res['error'] ?? (preg_replace('/^root-helper:\s*/', '', trim($r['err'])) ?: 'jail.local konnte nicht gespeichert werden');
+            echo json_encode(['ok' => false, 'error' => $error, 'output' => (string)($res['output'] ?? rootHelperText($r))]);
+            return true;
+        }
+        $active = $systemctl !== null
+            ? trim(shell_exec(buildShellCommand([$systemctl, 'is-active', 'fail2ban'], '2>/dev/null')) ?? '')
+            : '';
+        echo json_encode([
+            'ok' => true,
+            'status' => $active,
+            'reloaded' => !empty($res['reloaded']),
+            'backup' => $res['backup'] ?? null,
+            'output' => (string)($res['output'] ?? ''),
+        ]);
         return true;
     }
 

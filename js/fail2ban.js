@@ -85,11 +85,11 @@ async function saveF2bConfig() {
     try {
         const res = await api('f2b-save', 'POST', { file, content });
         if (res.ok) {
-            toast('Config gespeichert, Fail2ban: ' + res.status);
+            toast(res.reloaded ? 'jail.local gespeichert, Fail2ban neu geladen' : ('jail.local gespeichert' + (res.output ? ': ' + res.output : '')));
             closeModal('f2bConfigModal');
             loadF2b();
         } else {
-            toast('Fail2ban Restart fehlgeschlagen: ' + (res.output || res.status), 'error');
+            toast((res.error || 'Speichern fehlgeschlagen') + (res.output ? ' — ' + res.output : ''), 'error');
         }
     } catch (e) { toast('Fehler: ' + e.message, 'error'); }
 }

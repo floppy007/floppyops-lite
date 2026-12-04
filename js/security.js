@@ -168,18 +168,21 @@ async function secBlockPort(port, service) {
     if (!await appConfirm(T.sec_block_port, msg)) return;
     const d = await api('sec-fw-block', 'POST', { port });
     if (d.ok) { loadSecScan(); loadSecFwRules(); }
+    else toast((d.error || 'Fehler') + (d.output ? ': ' + d.output : ''), 'error');
 }
 
 async function secEnableFw(level) {
     if (!await appConfirm(T.sec_fw_enable, T.sec_fw_enable_warn, 'warning')) return;
     const d = await api('sec-fw-enable', 'POST', { level });
     if (d.ok) { loadSecScan(); loadSecFwRules(); }
+    else { toast((d.error || 'Fehler') + (d.output ? ': ' + d.output : ''), 'error'); loadSecFwRules(); }
 }
 
 async function secDeleteRule(pos, level) {
     if (!await appConfirm(T.sec_delete_rule, T.sec_delete_rule_confirm)) return;
     const d = await api('sec-fw-delete-rule', 'POST', { pos, level });
     if (d.ok) loadSecFwRules();
+    else toast((d.error || 'Fehler') + (d.output ? ': ' + d.output : ''), 'error');
 }
 
 async function secTogglePvePublic(enable) {
@@ -206,6 +209,7 @@ async function secApplyDefaultsConfirm() {
     closeModal('secDefaultsModal');
     const d = await api('sec-fw-defaults', 'POST', { selected: JSON.stringify(selected) });
     if (d.ok) { loadSecScan(); loadSecFwRules(); }
+    else { toast((d.error || 'Fehler') + (d.output ? ': ' + d.output : ''), 'error'); loadSecFwRules(); }
 }
 
 function secAddRuleModal() { openModal('secRuleModal'); }
@@ -214,9 +218,11 @@ async function secSaveRule() {
         rule_action: document.getElementById('sarAction').value,
         type: document.getElementById('sarType').value,
         dport: document.getElementById('sarDport').value,
+        proto: document.getElementById('sarProto').value,
         source: document.getElementById('sarSource').value,
         comment: document.getElementById('sarComment').value,
         level: document.getElementById('sarLevel').value
     });
     if (d.ok) { closeModal('secRuleModal'); loadSecScan(); loadSecFwRules(); }
+    else toast(d.error || 'Fehler', 'error');
 }

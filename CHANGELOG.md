@@ -18,9 +18,22 @@ Everything the panel does as root now goes through one root-owned helper that ch
 - Read-only `systemctl is-active` checks run without sudo.
 - New tests: `tests/root-helper.test.py` (every verb, valid calls and refusals, against a fake root) and more checks in `tests/update-signing.test.sh` (helper install, nginx directory permissions, sudoers rules).
 
+### Fixed (end-to-end test before release)
+- **WireGuard: removing a peer no longer deletes the peers before it.** `wg-remove-peer` dropped every `[Peer]` block in front of the removed one. Peer blocks are now cut out by one function (`wgRemovePeerBlock`) that `wg-update-peer` uses as well; tests in `tests/wireguard-peers.test.php`. A failed write is reported.
+- **Host firewall:** rules with a port are created with `proto tcp` (PVE refuses a port without protocol; the rule dialog has a TCP/UDP choice). Failed `pvesh` calls return `ok:false` with the error. `sec-fw-enable` only switches the firewall on after the SSH (22) and 8006 ACCEPT rules were created and read back; on DC level these rules are checked in the cluster rules. Tests in `tests/security-fw.test.php`.
+- **fail2ban:** saving `jail.local` goes through the new helper verb `f2b-write` (allowlist of jail settings, `banaction` only from `action.d`, log paths only under `/var/log`, no `action*`/`*exec*`/`*command*` keys, backup, `fail2ban-client -t` and `reload`, old file restored on failure). Before, the panel wrote it as www-data, which failed and still reported success. Filter files are not saved from the panel. A missing `jail.local` opens as an empty file.
+- **nginx-save** restores the previous site file when `nginx -t` fails.
+- **System checks (sysctl) on PVE 9 / Debian 13**, which has no `/etc/sysctl.conf`: the fixes write `/etc/sysctl.d/99-floppyops-lite.conf` and load it. A conflicting value in an existing `/etc/sysctl.conf` is shown as a warning.
+- **Clone of a running container** no longer blocks the request for 60 seconds; the temporary snapshot is deleted in a detached background job (retried every minute while the clone still uses it).
+- **ZFS snapshot clone of a VM** gets a new SMBIOS UUID and VM generation ID instead of the source's.
+- **Deleting a WireGuard tunnel** also removes the PVE firewall rule the panel added for its port (matched by the panel's comment).
+- WireGuard interface names: `-` and `.` are accepted like in the helper (`wg-test0` stayed `wgtest0` before); other characters are refused with a message.
+- The public IP in the WireGuard client view is only used and cached if it is a valid IP (`curl -4` against a plain-text endpoint).
+- Update check: the tag cache in `data/release-tags.json` is refreshed after 10 minutes, error answers are not cached, tags are sorted by version.
+- Root helper backups (`.bak-YmdHis`) get a numeric suffix instead of overwriting a backup made in the same second.
+
 ### Upgrade
 - From v1.5.1 the normal signed update is enough. The old updater installs the helper while it rewrites sudoers, so the panel keeps working right after the update.
-- `f2b-save` (editing `jail.local` and filters in the panel) still writes as www-data and does not go through the helper.
 
 ## v1.5.1 (2026-12-02): signed updates
 

@@ -18,13 +18,20 @@
  * @param string $action Der API-Action-Name
  * @return bool true wenn behandelt
  */
+// sysctl settings of the panel. Debian 13 / PVE 9 ships no /etc/sysctl.conf,
+// so the fixes write their own drop-in (the root helper creates it).
+const NGINX_SYSCTL_DROPIN = '/etc/sysctl.d/99-floppyops-lite.conf';
+
 function nginxSystemReadFile(string $path): array {
+    if ($path === NGINX_SYSCTL_DROPIN && !file_exists($path) && !is_link($path)) {
+        return ['ok' => true, 'content' => ''];
+    }
     $content = @file_get_contents($path);
     if ($content !== false) {
         return ['ok' => true, 'content' => $content];
     }
 
-    $key = ['/etc/sysctl.conf' => 'sysctl', '/etc/network/interfaces' => 'interfaces'][$path] ?? null;
+    $key = [NGINX_SYSCTL_DROPIN => 'sysctl', '/etc/network/interfaces' => 'interfaces'][$path] ?? null;
     $r = $key !== null ? runRootHelper('sysconf-read', [$key]) : ['ok' => false, 'out' => ''];
     if ($r['ok'] && $r['out'] !== '') {
         return ['ok' => true, 'content' => $r['out']];
@@ -80,7 +87,16 @@ function nginxSystemWriteFile(string $path, string $newContent, bool $dryRun, st
     if (!$verify['ok']) return $verify;
     $diff = nginxSystemDiff($oldContent, $verify['content'], $path);
 
-    return ['ok' => true, 'changed' => true, 'dry_run' => false, 'backup' => $backupPath, 'diff' => $diff, 'details' => ''];
+    return ['ok' => true, 'changed' => true, 'dry_run' => false, 'backup' => $backupPath, 'diff' => $diff, 'details' => '',
+        'warning' => (string)($res['warning'] ?? '')];
+}
+
+// Same edit as the root helper's sysctl-conf (header line for a new drop-in).
+function nginxSysctlUpsert(string $content, string $key): string {
+    if (trim($content) === '') {
+        $content = "# Managed by FloppyOps Lite (System-Checks). Loaded by systemd-sysctl.\n";
+    }
+    return nginxUpsertSetting($content, $key, '1');
 }
 
 // Runtime step of a fix through the root helper (same result shape as before).
@@ -595,13 +611,13 @@ function handleNginxAPI(string $action): bool {
         $out = '';
         switch ($fixId) {
             case 'ipv4_fwd':
-                $sysctl = nginxSystemReadFile('/etc/sysctl.conf');
+                $sysctl = nginxSystemReadFile(NGINX_SYSCTL_DROPIN);
                 if (!$sysctl['ok']) {
                     echo json_encode(['ok' => false, 'error' => $sysctl['error']]);
                     return true;
                 }
-                $newContent = nginxUpsertSetting($sysctl['content'], 'net.ipv4.ip_forward', '1');
-                $write = nginxSystemWriteFile('/etc/sysctl.conf', $newContent, $dryRun, 'sysctl-conf', ['ipv4_fwd']);
+                $newContent = nginxSysctlUpsert($sysctl['content'], 'net.ipv4.ip_forward');
+                $write = nginxSystemWriteFile(NGINX_SYSCTL_DROPIN, $newContent, $dryRun, 'sysctl-conf', ['ipv4_fwd']);
                 if (!$write['ok']) {
                     echo json_encode(['ok' => false, 'error' => $write['error'], 'details' => $write['details'] ?? '']);
                     return true;
@@ -618,16 +634,17 @@ function handleNginxAPI(string $action): bool {
                     'diff' => $write['diff'] ?? '',
                     'dry_run' => $dryRun,
                     'runtime_output' => $runtime['output'] ?? '',
+                    'warning' => $write['warning'] ?? '',
                 ]);
                 return true;
             case 'ipv6_fwd':
-                $sysctl = nginxSystemReadFile('/etc/sysctl.conf');
+                $sysctl = nginxSystemReadFile(NGINX_SYSCTL_DROPIN);
                 if (!$sysctl['ok']) {
                     echo json_encode(['ok' => false, 'error' => $sysctl['error']]);
                     return true;
                 }
-                $newContent = nginxUpsertSetting($sysctl['content'], 'net.ipv6.conf.all.forwarding', '1');
-                $write = nginxSystemWriteFile('/etc/sysctl.conf', $newContent, $dryRun, 'sysctl-conf', ['ipv6_fwd']);
+                $newContent = nginxSysctlUpsert($sysctl['content'], 'net.ipv6.conf.all.forwarding');
+                $write = nginxSystemWriteFile(NGINX_SYSCTL_DROPIN, $newContent, $dryRun, 'sysctl-conf', ['ipv6_fwd']);
                 if (!$write['ok']) {
                     echo json_encode(['ok' => false, 'error' => $write['error'], 'details' => $write['details'] ?? '']);
                     return true;
@@ -644,16 +661,17 @@ function handleNginxAPI(string $action): bool {
                     'diff' => $write['diff'] ?? '',
                     'dry_run' => $dryRun,
                     'runtime_output' => $runtime['output'] ?? '',
+                    'warning' => $write['warning'] ?? '',
                 ]);
                 return true;
             case 'ndp_proxy':
-                $sysctl = nginxSystemReadFile('/etc/sysctl.conf');
+                $sysctl = nginxSystemReadFile(NGINX_SYSCTL_DROPIN);
                 if (!$sysctl['ok']) {
                     echo json_encode(['ok' => false, 'error' => $sysctl['error']]);
                     return true;
                 }
-                $newContent = nginxUpsertSetting($sysctl['content'], 'net.ipv6.conf.all.proxy_ndp', '1');
-                $write = nginxSystemWriteFile('/etc/sysctl.conf', $newContent, $dryRun, 'sysctl-conf', ['ndp_proxy']);
+                $newContent = nginxSysctlUpsert($sysctl['content'], 'net.ipv6.conf.all.proxy_ndp');
+                $write = nginxSystemWriteFile(NGINX_SYSCTL_DROPIN, $newContent, $dryRun, 'sysctl-conf', ['ndp_proxy']);
                 if (!$write['ok']) {
                     echo json_encode(['ok' => false, 'error' => $write['error'], 'details' => $write['details'] ?? '']);
                     return true;
@@ -670,6 +688,7 @@ function handleNginxAPI(string $action): bool {
                     'diff' => $write['diff'] ?? '',
                     'dry_run' => $dryRun,
                     'runtime_output' => $runtime['output'] ?? '',
+                    'warning' => $write['warning'] ?? '',
                 ]);
                 return true;
             case 'nginx':
@@ -718,6 +737,7 @@ function handleNginxAPI(string $action): bool {
                     'diff' => $write['diff'] ?? '',
                     'dry_run' => $dryRun,
                     'runtime_output' => $runtime['output'] ?? '',
+                    'warning' => $write['warning'] ?? '',
                 ]);
                 return true;
             default:
@@ -1225,6 +1245,10 @@ function handleNginxAPI(string $action): bool {
             return true;
         }
 
+        // Keep the current content so a config that fails `nginx -t` does not
+        // stay on disk (same rollback as nginx-update).
+        $prevConf = nginxReadSite($file, $targetPath);
+
         // The root helper checks the directives again and refuses the panel vhost.
         $write = nginxWriteSite($file, $content);
         if (!$write['ok']) {
@@ -1233,7 +1257,13 @@ function handleNginxAPI(string $action): bool {
         }
         $test = rootHelperText(runRootHelper('nginx-test'));
         if (strpos($test, 'successful') === false) {
-            echo json_encode(['ok' => false, 'error' => 'Nginx-Config ungueltig: ' . nginxFilterTestOutput($test)]);
+            $restored = $prevConf !== '' && nginxWriteSite($file, $prevConf)['ok'];
+            echo json_encode([
+                'ok' => false,
+                'error' => 'Nginx-Config ungueltig: ' . nginxFilterTestOutput($test)
+                    . ($restored ? ' (vorherige Config wiederhergestellt)' : ' (vorherige Config konnte NICHT wiederhergestellt werden)'),
+                'restored' => $restored,
+            ]);
             return true;
         }
         runRootHelper('nginx-reload');

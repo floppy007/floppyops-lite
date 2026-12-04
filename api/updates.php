@@ -68,31 +68,53 @@ function readUpdaterStatus(): ?array {
     ];
 }
 
+// vX.Y.Z tags sorted by version, highest first (like `sort -V -r`), so
+// v1.10.0 > v1.9.0 and v1.2.20 > v1.2.9 regardless of the API order.
+function sortReleaseTags(array $names): array {
+    $versions = [];
+    foreach ($names as $name) {
+        if (preg_match('/\Av(\d{1,4}\.\d{1,4}\.\d{1,4})\z/', (string)$name, $m)) $versions[$m[1]] = true;
+    }
+    $versions = array_keys($versions);
+    usort($versions, static fn($a, $b) => version_compare($b, $a));
+    return $versions;
+}
+
 // Highest vX.Y.Z tag on GitHub, cached for 10 minutes in data/. Whether that
-// tag is properly signed is decided by the updater, not here.
+// tag is properly signed is decided by the updater, not here. A cache entry
+// older than 10 minutes (or dated in the future) is fetched again; a failed
+// or invalid answer (rate limit, error object) is never cached.
 function latestReleaseTag(): ?string {
     $cache = dirname(__DIR__) . '/data/release-tags.json';
+    $now = time();
     $cached = @json_decode((string)@file_get_contents($cache), true);
-    if (is_array($cached) && ($cached['time'] ?? 0) > time() - 600 && isset($cached['latest'])) {
-        return $cached['latest'] ?: null;
+    $cachedTime = is_array($cached) ? (int)($cached['time'] ?? 0) : 0;
+    $cachedTags = is_array($cached) && is_array($cached['tags'] ?? null) ? sortReleaseTags(array_map(static fn($v) => 'v' . $v, $cached['tags'])) : [];
+    if ($cachedTags && $cachedTime > $now - 600 && $cachedTime <= $now + 60) {
+        return $cachedTags[0];
     }
     $ctx = stream_context_create(['http' => [
         'timeout' => 5,
         'header' => "User-Agent: FloppyOps-Lite\r\nAccept: application/vnd.github+json\r\n",
     ]]);
     $raw = @file_get_contents('https://api.github.com/repos/floppy007/floppyops-lite/tags?per_page=100', false, $ctx);
-    $tags = $raw ? json_decode($raw, true) : null;
-    if (!is_array($tags)) return null;
-    $latest = null;
-    foreach ($tags as $tag) {
-        $name = is_array($tag) ? (string)($tag['name'] ?? '') : '';
-        if (preg_match('/\Av(\d{1,4}\.\d{1,4}\.\d{1,4})\z/', $name, $m)
-            && ($latest === null || version_compare($m[1], $latest, '>'))) {
-            $latest = $m[1];
+    $list = $raw ? json_decode($raw, true) : null;
+    $names = [];
+    if (is_array($list) && array_is_list($list)) {
+        foreach ($list as $tag) {
+            if (is_array($tag) && isset($tag['name'])) $names[] = (string)$tag['name'];
         }
     }
-    @file_put_contents($cache, json_encode(['time' => time(), 'latest' => $latest]));
-    return $latest;
+    $tags = sortReleaseTags($names);
+    if (!$tags) {
+        // Network error or API error object: keep the old cache, don't refresh its time.
+        return $cachedTags[0] ?? null;
+    }
+    $tmp = $cache . '.tmp';
+    if (@file_put_contents($tmp, json_encode(['time' => $now, 'latest' => $tags[0], 'tags' => array_slice($tags, 0, 20)])) !== false) {
+        @rename($tmp, $cache);
+    }
+    return $tags[0];
 }
 
 function getAptCodename(): string {

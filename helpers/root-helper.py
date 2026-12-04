@@ -36,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 MAX_STDIN = 1024 * 1024
 MAX_ARG = 4096
@@ -236,6 +237,10 @@ def backup_and_write(path, new_content):
     if old == new_content:
         return None
     backup = path + '.bak-' + time.strftime('%Y%m%d-%H%M%S')
+    n = 1
+    while os.path.lexists(backup):  # never overwrite a backup from the same second
+        backup = '%s.bak-%s-%d' % (path, time.strftime('%Y%m%d-%H%M%S'), n)
+        n += 1
     atomic_write(backup, old, mode=stat.S_IMODE(st.st_mode))
     atomic_write(path, new_content, mode=stat.S_IMODE(st.st_mode))
     return backup
@@ -1115,7 +1120,11 @@ SYSCTL_KEYS = {
     'ipv6_fwd': 'net.ipv6.conf.all.forwarding',
     'ndp_proxy': 'net.ipv6.conf.all.proxy_ndp',
 }
-SYSCONF_FILES = {'sysctl': '/etc/sysctl.conf', 'interfaces': '/etc/network/interfaces'}
+# Debian 13 (PVE 9) has no /etc/sysctl.conf any more; the panel keeps its
+# settings in its own drop-in, which systemd-sysctl and `sysctl --system` read.
+SYSCTL_DROPIN = '/etc/sysctl.d/99-floppyops-lite.conf'
+SYSCTL_LEGACY = '/etc/sysctl.conf'
+SYSCONF_FILES = {'sysctl': SYSCTL_DROPIN, 'interfaces': '/etc/network/interfaces'}
 
 
 def upsert_setting(content, key, value):
@@ -1144,24 +1153,64 @@ def ensure_nat_rules(content, bridge, subnet, iface):
 def v_sysconf_read(args):
     nargs(args, 1)
     key = choice(args[0], sorted(SYSCONF_FILES), 'Datei')
+    path = P(SYSCONF_FILES[key])
+    if key == 'sysctl' and not os.path.lexists(path):
+        sys.exit(0)  # drop-in not written yet: empty
+    if os.path.islink(path):
+        sys.stderr.write('Datei ist ein Symlink\n')
+        sys.exit(1)
     try:
-        sys.stdout.write(read_text(P(SYSCONF_FILES[key])))
+        sys.stdout.write(read_text(path))
     except OSError:
         sys.stderr.write('Datei nicht lesbar\n')
         sys.exit(1)
     sys.exit(0)
 
 
+def sysctl_legacy_value(key):
+    """Active value of KEY in /etc/sysctl.conf, or None (file missing or key unset)."""
+    try:
+        content = read_text(P(SYSCTL_LEGACY))
+    except OSError:
+        return None
+    value = None
+    for line in content.splitlines():
+        m = re.fullmatch(r'\s*' + re.escape(key) + r'\s*=\s*(\S*)\s*', line)
+        if m:
+            value = m.group(1)
+    return value
+
+
 def v_sysctl_conf(args):
     nargs(args, 1)
     key = choice(args[0], sorted(SYSCTL_KEYS), 'Einstellung')
-    path = P(SYSCONF_FILES['sysctl'])
-    try:
-        old = read_text(path)
-    except OSError:
-        reject('Konnte /etc/sysctl.conf nicht lesen')
-    backup = backup_and_write(path, upsert_setting(old, SYSCTL_KEYS[key], '1'))
-    emit_json({'ok': True, 'changed': backup is not None, 'backup': strip_root(backup)})
+    name = SYSCTL_KEYS[key]
+    path = P(SYSCTL_DROPIN)
+    if os.path.islink(path):
+        reject('Ziel ist ein Symlink: %s' % SYSCTL_DROPIN)
+    directory = os.path.dirname(path)
+    if not os.path.isdir(directory):
+        os.makedirs(directory, mode=0o755, exist_ok=True)
+    if os.path.exists(path):
+        try:
+            old = read_text(path)
+        except OSError:
+            reject('Konnte %s nicht lesen' % SYSCTL_DROPIN)
+        backup = backup_and_write(path, upsert_setting(old, name, '1'))
+        changed = backup is not None
+    else:
+        header = '# Managed by FloppyOps Lite (System-Checks). Loaded by systemd-sysctl.\n'
+        atomic_write(path, upsert_setting(header, name, '1'), 0o644)
+        backup = None
+        changed = True
+    # Load the drop-in now (the runtime step sets the single key as well).
+    rc, out, _ = run([binary('sysctl'), '-p', path], timeout=30)
+    res = {'ok': True, 'changed': changed, 'backup': strip_root(backup), 'path': SYSCTL_DROPIN,
+           'applied': rc == 0, 'apply_output': out.strip()}
+    legacy = sysctl_legacy_value(name)
+    if legacy is not None and legacy != '1':
+        res['warning'] = '%s setzt %s=%s und wird nach dem Drop-in geladen' % (SYSCTL_LEGACY, name, legacy)
+    emit_json(res)
 
 
 def v_sysctl_runtime(args):
@@ -1582,6 +1631,13 @@ def clone_guest_config(conf, is_lxc, src, new, name, o):
     conf = re.sub(r'hwaddr=[0-9A-Fa-f:]{17}', lambda m: 'hwaddr=' + mac, conf, flags=re.I)
     conf = re.sub(r'(virtio|e1000)=[0-9A-Fa-f:]{17}', lambda m: m.group(1) + '=' + mac, conf, flags=re.I)
     conf = re.sub(r'^\[.*\]\n(?:(?!\[).*\n)*', '', conf, flags=re.M)
+    if not is_lxc:
+        # New VM identity like `qm clone`: the guest must not see the source's
+        # SMBIOS UUID or VM generation ID (Windows activation, cloud-init,
+        # duplicate machine IDs). A literal `vmgenid: 1` only works through
+        # the API, so a real UUID is written.
+        conf = re.sub(r'^(smbios1:.*?\buuid=)[0-9A-Fa-f-]{36}', lambda m: m.group(1) + str(uuid.uuid4()), conf, flags=re.M)
+        conf = re.sub(r'^vmgenid:[ \t]*\S+[ \t]*$', lambda m: 'vmgenid: ' + str(uuid.uuid4()), conf, flags=re.M)
 
     def append_net0(text, suffix):
         return re.sub(r'(^net0:.*)$', lambda m: m.group(1) + suffix, text, flags=re.M)
@@ -1899,6 +1955,163 @@ def v_f2b_restart(args):
     finish(rc, out)
 
 
+# jail.local from the panel editor. fail2ban actions run commands as root,
+# so only jail settings that select existing, root-owned filters/actions are
+# allowed: no action/actionban/... keys, no *exec*/*command* keys, no
+# %(...)s references except the log/backend names from paths-*.conf, and
+# no characters that could break out of the action parameters that
+# jail.conf builds from port/protocol/chain ("%(banaction)s[port="%(port)s"…]").
+F2B_DIR = '/etc/fail2ban'
+F2B_JAIL_LOCAL = F2B_DIR + '/jail.local'
+F2B_SECTION_RE = r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}'
+F2B_NAME_RE = r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}'
+F2B_BOOL_RE = r'(?i:true|false|yes|no|on|off|1|0)'
+F2B_TIME_RE = r'-1|[0-9]+(?:\.[0-9]+)?[ ]*[a-z]*(?:[ ]+[0-9]+(?:\.[0-9]+)?[ ]*[a-z]*)*'
+F2B_LOG_REF_RE = r'%\((?:[a-z][a-z0-9_]*_log|syslog_[a-z0-9_]+)\)s'
+F2B_MULTILINE = ('logpath', 'ignoreip')
+
+
+def f2b_logpath_ok(value):
+    for token in value.split():
+        if token in ('tail', 'head'):
+            continue
+        if re.fullmatch(F2B_LOG_REF_RE, token):
+            continue
+        if not re.fullmatch(r'/[A-Za-z0-9_./*?+-]{1,255}', token) or '/../' in token + '/':
+            return False
+        real = os.path.realpath(P(token))
+        if not real.startswith(P('/var/log') + '/'):
+            return False
+    return True
+
+
+def f2b_banaction_ok(value):
+    if not re.fullmatch(F2B_NAME_RE, value):
+        return False
+    base = P(F2B_DIR + '/action.d/' + value)
+    return any(os.path.isfile(base + ext) and not os.path.islink(base + ext) for ext in ('.conf', '.local'))
+
+
+F2B_KEYS = {
+    'enabled': lambda v: bool(re.fullmatch(F2B_BOOL_RE, v)),
+    'port': lambda v: bool(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9,: -]{0,199}', v)),
+    'protocol': lambda v: v in ('tcp', 'udp', 'icmp', 'all'),
+    'filter': lambda v: bool(re.fullmatch(F2B_NAME_RE + r'(?:\[mode=[a-z]{1,20}\])?', v)),
+    'logpath': f2b_logpath_ok,
+    'backend': lambda v: bool(re.fullmatch(r'auto|pyinotify|gamin|polling|systemd|%\([a-z][a-z0-9_]*_backend\)s', v)),
+    'maxretry': lambda v: bool(re.fullmatch(r'[0-9]{1,6}', v)),
+    'findtime': lambda v: bool(re.fullmatch(F2B_TIME_RE, v)),
+    'bantime': lambda v: bool(re.fullmatch(F2B_TIME_RE, v)),
+    'bantime.increment': lambda v: bool(re.fullmatch(F2B_BOOL_RE, v)),
+    'bantime.factor': lambda v: bool(re.fullmatch(r'[0-9]{1,6}(?:\.[0-9]{1,6})?', v)),
+    'bantime.maxtime': lambda v: bool(re.fullmatch(F2B_TIME_RE, v)),
+    'ignoreip': lambda v: all(re.fullmatch(r'[A-Za-z0-9:][A-Za-z0-9.:/_-]{0,252}', t) for t in re.split(r'[\s,]+', v.strip()) if t),
+    'banaction': f2b_banaction_ok,
+    'chain': lambda v: bool(re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,29}', v)),
+    'mode': lambda v: bool(re.fullmatch(r'[a-z]{1,20}', v)),
+}
+
+
+def validate_jail_local(content):
+    """Return None if CONTENT is an allowed jail.local, else the reason."""
+    if '\x00' in content or re.search(r'[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]', content):
+        return 'Steuerzeichen im Inhalt'
+    section = None
+    last_key = None
+    for no, raw in enumerate(content.split('\n'), 1):
+        line = raw.rstrip('\r')
+        where = 'Zeile %d' % no
+        stripped = line.strip()
+        if stripped == '' or stripped[0] in '#;':
+            last_key = None if stripped == '' else last_key
+            continue
+        # configparser: ';' after whitespace starts an inline comment.
+        value_part = re.split(r'\s;', line, maxsplit=1)[0]
+        if line[0] in ' \t':
+            if last_key not in F2B_MULTILINE:
+                return '%s: Fortsetzungszeile nur für logpath/ignoreip erlaubt' % where
+            if not F2B_KEYS[last_key](value_part.strip()):
+                return '%s: ungültiger Wert für %s' % (where, last_key)
+            continue
+        m = re.fullmatch(r'\[([^\]]*)\]', value_part.strip())
+        if m:
+            if not re.fullmatch(F2B_SECTION_RE, m.group(1)) or m.group(1).upper() in ('INCLUDES', 'DEFINITION', 'INIT'):
+                return '%s: Sektion [%s] nicht erlaubt' % (where, m.group(1)[:64])
+            section = m.group(1)
+            last_key = None
+            continue
+        m = re.fullmatch(r'([^=:\s][^=:]*?)\s*[=:]\s*(.*?)\s*', value_part)
+        if not m:
+            return '%s: erwartet "schlüssel = wert" oder [sektion]' % where
+        key, value = m.group(1), m.group(2)
+        low = key.lower()
+        if 'exec' in low or 'command' in low or low.startswith('action'):
+            return '%s: Schlüssel "%s" nicht erlaubt (führt Befehle aus)' % (where, key[:64])
+        if key not in F2B_KEYS:
+            return '%s: Schlüssel "%s" nicht erlaubt (erlaubt: %s)' % (where, key[:64], ', '.join(sorted(F2B_KEYS)))
+        if section is None:
+            return '%s: Schlüssel außerhalb einer Sektion' % where
+        if '%(' in value and key not in ('logpath', 'backend'):
+            return '%s: %%(...)s-Verweis in %s nicht erlaubt' % (where, key)
+        if value == '' and key in F2B_MULTILINE:
+            last_key = key
+            continue
+        if not F2B_KEYS[key](value):
+            return '%s: ungültiger Wert für %s' % (where, key)
+        last_key = key
+    return None
+
+
+def v_f2b_write(args):
+    nargs(args, 0)
+    content = read_stdin(256 * 1024)
+    if '\r' in content:
+        content = content.replace('\r\n', '\n')
+    err = validate_jail_local(content)
+    if err:
+        reject('jail.local abgelehnt: ' + err)
+    if content and not content.endswith('\n'):
+        content += '\n'
+    path = P(F2B_JAIL_LOCAL)
+    if os.path.islink(path):
+        reject('Ziel ist ein Symlink: %s' % F2B_JAIL_LOCAL)
+    if not os.path.isdir(P(F2B_DIR)):
+        reject('%s fehlt (fail2ban nicht installiert?)' % F2B_DIR)
+    existed = os.path.exists(path)
+    old = read_text(path) if existed else None
+    if existed:
+        backup = backup_and_write(path, content)
+    else:
+        atomic_write(path, content, 0o644)
+        backup = None
+
+    def restore():
+        if existed:
+            atomic_write(path, old, 0o644)
+            if backup:
+                remove_file(backup)  # same content as the restored file
+        else:
+            remove_file(path)
+
+    rc, out, _ = run([binary('fail2ban-client'), '-t'], timeout=120)
+    if rc != 0:
+        restore()
+        emit_json({'ok': False, 'error': 'fail2ban-Konfigurationstest fehlgeschlagen, vorherige jail.local wiederhergestellt',
+                   'output': out.strip()[-4000:], 'restored': True}, 1)
+    rc_active, _, _ = run([binary('systemctl'), 'is-active', '--quiet', 'fail2ban'], timeout=30)
+    if rc_active != 0:
+        emit_json({'ok': True, 'changed': backup is not None or not existed, 'backup': strip_root(backup),
+                   'reloaded': False, 'output': 'fail2ban läuft nicht, Konfiguration gespeichert und geprüft'})
+    rc, out, _ = run([binary('fail2ban-client'), 'reload'], timeout=120)
+    if rc != 0:
+        restore()
+        rc2, out2, _ = run([binary('fail2ban-client'), 'reload'], timeout=120)
+        emit_json({'ok': False, 'error': 'fail2ban reload fehlgeschlagen, vorherige jail.local wiederhergestellt',
+                   'output': (out.strip() + '\n' + out2.strip()).strip()[-4000:], 'restored': True}, 1)
+    emit_json({'ok': True, 'changed': backup is not None or not existed, 'backup': strip_root(backup),
+               'reloaded': True, 'output': out.strip()[-4000:]})
+
+
 def v_f2b_log(args):
     nargs(args, 0)
     try:
@@ -1973,6 +2186,7 @@ VERBS = {
     'f2b-unban': v_f2b_unban,
     'f2b-restart': v_f2b_restart,
     'f2b-log': v_f2b_log,
+    'f2b-write': v_f2b_write,
 }
 
 

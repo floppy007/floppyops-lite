@@ -86,7 +86,7 @@ class Root:
         for d in ['bin', 'stub-out', 'stub-rc', 'etc/cron.d', 'etc/cron.daily', 'etc/cron.hourly',
                   'etc/apt/sources.list.d', 'etc/nginx/sites-available', 'etc/nginx/sites-enabled',
                   'etc/letsencrypt', 'etc/wireguard', 'etc/pve/lxc', 'etc/pve/qemu-server', 'etc/network',
-                  'etc/floppyops-lite', 'usr/local/sbin', 'var/log', 'var/log/nginx']:
+                  'etc/floppyops-lite', 'etc/fail2ban/action.d', 'usr/local/sbin', 'var/log', 'var/log/nginx']:
             os.makedirs(self.p('/' + d), exist_ok=True)
         os.chmod(self.p('/var/log/nginx'), 0o755)
         for b in BINS:
@@ -491,15 +491,37 @@ def t_certbot():
 
 def t_sysconf():
     print('sysctl / interfaces / NAT')
-    R.write('/etc/sysctl.conf', '# comment\n#net.ipv4.ip_forward=0\n')
+    D = '/etc/sysctl.d/99-floppyops-lite.conf'
+    # PVE 9 / Debian 13: neither /etc/sysctl.conf nor the drop-in exist yet.
+    rc, out, err = h('sysconf-read', 'sysctl')
+    ok(rc == 0 and out == '', 'sysconf-read sysctl: fehlender Drop-in = leer', out + err)
+    R.calls()
     rc, out, err = h('sysctl-conf', 'ipv4_fwd')
     res = json.loads(out) if rc == 0 else {}
-    ok(rc == 0 and R.read('/etc/sysctl.conf') == '# comment\nnet.ipv4.ip_forward=1\n' and res.get('changed')
-       and res.get('backup', '').startswith('/etc/sysctl.conf.bak-') and R.exists(res['backup']), 'sysctl-conf mit Backup', out + err)
+    ok(rc == 0 and R.read(D).endswith('\nnet.ipv4.ip_forward=1\n') and res.get('changed') and res.get('backup') is None
+       and res.get('path') == D and mode_of(D) == 0o644 and not R.exists('/etc/sysctl.conf'),
+       'sysctl-conf legt Drop-in an (ohne /etc/sysctl.conf)', out + err)
+    ok(argv_of(R.calls()) == [['sysctl', '-p', R.p(D)]], 'sysctl-conf lädt den Drop-in (sysctl -p)')
     rc, out, _ = h('sysctl-conf', 'ipv4_fwd')
     ok(rc == 0 and json.loads(out)['changed'] is False, 'sysctl-conf unverändert')
-    h('sysctl-conf', 'ndp_proxy')
-    ok(R.read('/etc/sysctl.conf').endswith('net.ipv6.conf.all.proxy_ndp=1\n'), 'sysctl-conf hängt neue Zeile an')
+    rc, out, err = h('sysctl-conf', 'ndp_proxy')
+    res = json.loads(out) if rc == 0 else {}
+    ok(R.read(D).endswith('net.ipv4.ip_forward=1\nnet.ipv6.conf.all.proxy_ndp=1\n')
+       and res.get('backup', '').startswith(D + '.bak-') and R.exists(res['backup']), 'sysctl-conf hängt an, mit Backup', out + err)
+    # An old /etc/sysctl.conf that sets the key to 0 wins (loaded later): warn.
+    R.write('/etc/sysctl.conf', '# comment\nnet.ipv6.conf.all.forwarding = 0\n')
+    rc, out, err = h('sysctl-conf', 'ipv6_fwd')
+    res = json.loads(out) if rc == 0 else {}
+    ok(rc == 0 and '/etc/sysctl.conf' in res.get('warning', '') and R.read('/etc/sysctl.conf').endswith('= 0\n'),
+       'sysctl-conf: Warnung bei abweichender /etc/sysctl.conf, die nicht verändert wird', out + err)
+    os.unlink(R.p('/etc/sysctl.conf'))
+    os.rename(R.p(D), R.p(D + '.real'))
+    os.symlink('/etc/shadow', R.p(D))
+    rejected('sysctl-conf Drop-in als Symlink', 'sysctl-conf', 'ipv4_fwd')
+    rc, out, _ = h('sysconf-read', 'sysctl')
+    ok(rc != 0 and out == '', 'sysconf-read folgt keinem Symlink')
+    os.unlink(R.p(D))
+    os.rename(R.p(D + '.real'), R.p(D))
     R.calls()
     h('sysctl-runtime', 'ipv6_fwd')
     ok(argv_of(R.calls()) == [['sysctl', '-w', 'net.ipv6.conf.all.forwarding=1']], 'sysctl-runtime')
@@ -652,6 +674,17 @@ def t_pve():
     R.write('/etc/pve/qemu-server/300.conf', 'name: vm\nhookscript: local:snippets/x.pl\nscsi0: local-zfs:vm-300-disk-0\n')
     rejected('guest-conf-clone Quelle mit hookscript', 'guest-conf-clone', 'qemu', '300', '301', 'b')
     ok(not R.exists('/etc/pve/lxc/201.conf') and not R.exists('/etc/pve/qemu-server/301.conf'), 'guest-conf-clone: nichts geschrieben bei Ablehnung')
+    U1, U2 = '0a1b2c3d-1111-4222-8333-444455556666', '9f8e7d6c-aaaa-4bbb-8ccc-ddddeeeeffff'
+    R.write('/etc/pve/qemu-server/400.conf',
+            'boot: order=scsi0\nname: win\nnet0: virtio=BC:24:11:00:00:02,bridge=vmbr0\nscsi0: local-zfs:vm-400-disk-0,size=32G\n'
+            'smbios1: uuid=%s,manufacturer=QUNNRQ==,base64=1\nvmgenid: %s\n\n[snap]\nvmgenid: %s\n' % (U1, U2, U2))
+    rc, out, err = h('guest-conf-clone', 'qemu', '400', '401', 'win-clone')
+    new = R.read('/etc/pve/qemu-server/401.conf') if rc == 0 else ''
+    smb = re.search(r'^smbios1: uuid=([0-9a-f-]{36}),manufacturer=QUNNRQ==,base64=1$', new, re.M)
+    gen = re.search(r'^vmgenid: ([0-9a-f-]{36})$', new, re.M)
+    ok(rc == 0 and smb and gen and U1 not in new and U2 not in new and smb.group(1) != gen.group(1)
+       and 'vm-401-disk-0' in new and 'name: win-clone' in new,
+       'guest-conf-clone qemu: neue smbios1-UUID und vmgenid', new + err)
     # pct
     R.stub('pct_config', out='net0: name=eth1,bridge=vmbr1,ip=10.10.10.5/24,gw=10.10.10.1\n')
     rc, out, err = h('lxc-net-inspect', '100')
@@ -773,6 +806,90 @@ def t_f2b():
     rejected('f2b Jail mit Leerzeichen', 'f2b-unban', 'sshd banip', '1.2.3.4')
     rejected('f2b IP ungültig', 'f2b-unban', 'sshd', '1.2.3.4 --help')
     rejected('f2b Jail mit Option', 'f2b-status', '--dp')
+    # f2b-write: jail.local through an allowlist, test + reload, restore on failure
+    R.write('/etc/fail2ban/action.d/nftables.conf', '[Definition]\n')
+    R.write('/etc/fail2ban/action.d/iptables-multiport.conf', '[Definition]\n')
+    os.makedirs(R.p('/var/log/nginx'), exist_ok=True)
+    J = '/etc/fail2ban/jail.local'
+    good = ('# panel\n[DEFAULT]\nbanaction = nftables\nbantime = 1h\nfindtime = 10m ; comment\nmaxretry = 5\n'
+            'bantime.increment = true\nbantime.factor = 2\nbantime.maxtime = 1w\n'
+            'ignoreip = 127.0.0.1/8 ::1\n    10.0.0.0/8, fd00::/8\n\n'
+            '[sshd]\nenabled = true\nport = ssh,2222\nprotocol = tcp\nfilter = sshd[mode=aggressive]\n'
+            'logpath = %(sshd_log)s\nbackend = %(sshd_backend)s\nchain = INPUT\nmode = aggressive\n\n'
+            '[nginx-http-auth]\nenabled: false\nport = http,https\nlogpath = /var/log/nginx/*error.log\n'
+            '          /var/log/nginx/other.log\nbanaction = iptables-multiport\nbantime = -1\n')
+    R.calls()
+    rc, out, err = h('f2b-write', stdin=good)
+    res = json.loads(out) if out.strip() else {}
+    ok(rc == 0 and res.get('ok') and res.get('reloaded') and R.read(J) == good and mode_of(J) == 0o644
+       and argv_of(R.calls()) == [['fail2ban-client', '-t'], ['systemctl', 'is-active', '--quiet', 'fail2ban'],
+                                  ['fail2ban-client', 'reload']],
+       'f2b-write schreibt jail.local, testet und lädt neu', out + err)
+    if IS_ROOT:
+        ok(R.exists(J) and owner_of(J) == (0, 0), 'f2b-write: jail.local root:root')
+    good2 = good.replace('maxretry = 5', 'maxretry = 3')
+    rc, out, err = h('f2b-write', stdin=good2)
+    res = json.loads(out) if out.strip() else {}
+    ok(rc == 0 and res.get('backup', '').startswith(J + '.bak-') and R.read(res['backup']) == good and R.read(J) == good2,
+       'f2b-write mit Backup', out + err)
+    R.stub_argv(['fail2ban-client', 'reload'], rc=1, out='ERROR reload\n')
+    rc, out, err = h('f2b-write', stdin=good.replace('maxretry = 5', 'maxretry = 9'))
+    res = json.loads(out) if out.strip() else {}
+    baks = [f for f in os.listdir(R.p('/etc/fail2ban')) if f.startswith('jail.local.bak-')]
+    ok(rc == 1 and res.get('ok') is False and res.get('restored') and R.read(J) == good2 and len(baks) == 1,
+       'f2b-write: reload scheitert -> alte jail.local zurück (ohne neues Backup), ok:false', out + err)
+    R.clear_stubs()
+    R.stub_argv(['fail2ban-client', '-t'], rc=1, out='ERROR No section\n')
+    R.calls()
+    rc, out, err = h('f2b-write', stdin=good.replace('maxretry = 5', 'maxretry = 9'))
+    ok(rc == 1 and R.read(J) == good2 and ['fail2ban-client', 'reload'] not in argv_of(R.calls()),
+       'f2b-write: Konfigtest scheitert -> zurück, kein reload', out + err)
+    os.unlink(R.p(J))
+    rc, out, err = h('f2b-write', stdin=good)
+    ok(rc == 1 and not R.exists(J), 'f2b-write: Konfigtest scheitert bei neuer Datei -> Datei wieder entfernt', out + err)
+    R.clear_stubs()
+    R.stub_argv(['systemctl', 'is-active', '--quiet', 'fail2ban'], rc=3)
+    R.calls()
+    rc, out, err = h('f2b-write', stdin=good)
+    res = json.loads(out) if out.strip() else {}
+    ok(rc == 0 and res.get('ok') and res.get('reloaded') is False and ['fail2ban-client', 'reload'] not in argv_of(R.calls()),
+       'f2b-write: fail2ban gestoppt -> gespeichert und geprüft, kein reload', out + err)
+    R.clear_stubs()
+    os.symlink('/etc', R.p('/var/log/etc-link'))
+    current = R.read(J)
+    for name, text in {
+        'action': '[sshd]\naction = %(action_mwl)s\n',
+        'actionban': '[sshd]\nactionban = touch /tmp/pwn\n',
+        'actionstart': '[sshd]\nactionstart = id\n',
+        'ignorecommand': '[sshd]\nignorecommand = /bin/sh -c id\n',
+        'Schlüssel mit exec': '[sshd]\npreexec = id\n',
+        'Action groß': '[sshd]\nAction = iptables\n',
+        'unbekannter Schlüssel': '[sshd]\ndestemail = a@b\n',
+        'banaction mit Parametern': '[sshd]\nbanaction = nftables[actionban="id"]\n',
+        'banaction unbekannt': '[sshd]\nbanaction = sendmail-whois\n',
+        'banaction mit Pfad': '[sshd]\nbanaction = ../action.d/nftables\n',
+        'port mit Anführungszeichen': '[sshd]\nport = 22", actionban="id\n',
+        'port mit Klammer': '[sshd]\nport = 22]\n',
+        'port mit %(': '[sshd]\nport = %(action_)s\n',
+        'bantime mit %(': '[sshd]\nbantime = %(actionban)s\n',
+        'logpath /etc/shadow': '[sshd]\nlogpath = /etc/shadow\n',
+        'logpath mit ..': '[sshd]\nlogpath = /var/log/../etc/shadow\n',
+        'logpath über Symlink': '[sshd]\nlogpath = /var/log/etc-link/shadow\n',
+        'logpath relativ': '[sshd]\nlogpath = auth.log\n',
+        'logpath-Fortsetzung außerhalb': '[sshd]\nlogpath = /var/log/auth.log\n  /etc/shadow\n',
+        'logpath %(action)': '[sshd]\nlogpath = %(action_)s\n',
+        'Fortsetzung bei port': '[sshd]\nport = ssh\n  , actionban = id\n',
+        'filter mit Pfad': '[sshd]\nfilter = ../../tmp/x\n',
+        'filter mit Parametern': '[sshd]\nfilter = sshd[failregex=x]\n',
+        'Schlüssel vor Sektion': 'enabled = true\n',
+        '[INCLUDES]': '[INCLUDES]\nbefore = /tmp/x.conf\n',
+        'Sektion mit Leerzeichen': '[ss hd]\n',
+        'Steuerzeichen': '[sshd]\nenabled = true\x0b\n',
+        'Zeile ohne =': '[sshd]\nirgendwas\n',
+    }.items():
+        rejected('f2b-write ' + name, 'f2b-write', stdin=text)
+    ok(R.read(J) == current, 'f2b-write: abgelehnte Inhalte ändern jail.local nicht')
+    os.unlink(R.p('/var/log/etc-link'))
     R.write('/var/log/fail2ban.log', ''.join('line %d\n' % i for i in range(200)))
     rc, out, _ = h('f2b-log')
     ok(rc == 0 and out.splitlines()[0] == 'line 120' and len(out.splitlines()) == 80, 'f2b-log letzte 80 Zeilen')
