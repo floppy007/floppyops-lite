@@ -1,6 +1,8 @@
 # shellcheck shell=bash
 #
 # FloppyOps Lite — kanonisches sudoers-Regelwerk (gemeinsame Quelle)
+# und die gemeinsame Rechte-Korrektur der nginx-Site-Verzeichnisse
+# (floppyops_secure_nginx_sites, unten).
 #
 # Wird von setup.sh (Erstinstallation) UND update.sh (Update) eingebunden, damit
 # beide DASSELBE, gehärtete Regelwerk erzeugen und es keine Drift gibt. Frühere
@@ -55,12 +57,114 @@ _floppyops_legacy_install_root_helper() {
     [[ -f "$src" ]] || return 0
     mkdir -p /usr/local/libexec/floppyops-lite >&2
     install -o root -g root -m 0755 "$src" "$ROOT_HELPER_PATH" >&2 || return 0
-    local d
-    for d in /etc/nginx/sites-available /etc/nginx/sites-enabled; do
+    floppyops_secure_nginx_sites /etc/nginx /var/lib/floppyops-lite/nginx-quarantine nginx >&2 || true
+}
+
+# ── nginx site directories ───────────────────────────────
+# Shared by setup.sh, update.sh and the legacy path above (one function, no
+# drift). Up to v1.5.x www-data could write /etc/nginx/sites-*; the nginx
+# master loads these files as root, so after taking the directories back:
+#   * regular files      -> root:root 0644 (hard-linked files are moved aside)
+#   * symlinks           -> must resolve to a regular file directly inside
+#                           sites-available, otherwise moved aside
+#   * directories, other -> moved aside
+# "Moved aside" means into a root-only quarantine directory
+# (QUARANTINE_BASE/<timestamp>/sites-*/NAME), with a log line. If anything was
+# moved and `nginx -t` fails afterwards, the moved entries are put back.
+#
+#   floppyops_secure_nginx_sites NGINX_DIR QUARANTINE_BASE [NGINX_BIN]
+#
+# Safe under `set -euo pipefail`. Returns 0 unless the arguments are missing.
+floppyops_secure_nginx_sites() {
+    local ndir="${1:-}" qbase="${2:-}" nbin="${3:-nginx}"
+    [[ -n "$ndir" && -n "$qbase" ]] || return 1
+    local avail="$ndir/sites-available" en="$ndir/sites-enabled"
+    local qdir="" stamp d e name real real_avail="" changed=0
+    local -a moved=()
+    stamp="$(date +%Y%m%d-%H%M%S)-$$"
+
+    _fo_log() { echo "  nginx $*"; }
+    _fo_aside() {
+        local entry="$1" why="$2" sub dest
+        sub="$(basename "$(dirname "$entry")")"
+        if [[ -z "$qdir" ]]; then
+            if [[ -L "$qbase" ]] || ! mkdir -p -m 0700 "$qbase" || [[ "$(stat -c %u -- "$qbase")" != 0 ]] \
+                    || ! chmod 0700 "$qbase" || ! mkdir -m 0700 "$qbase/$stamp"; then
+                _fo_log "FEHLER: Quarantäne $qbase nicht nutzbar, $entry bleibt"
+                return 0
+            fi
+            qdir="$qbase/$stamp"
+        fi
+        mkdir -p "$qdir/$sub" || return 0
+        dest="$qdir/$sub/$(basename "$entry")"
+        if mv -T -- "$entry" "$dest"; then
+            moved+=("$entry|$dest")
+            _fo_log "beiseitegelegt ($why): $entry -> $dest"
+        else
+            _fo_log "FEHLER: $entry konnte nicht beiseitegelegt werden"
+        fi
+        return 0
+    }
+
+    for d in "$avail" "$en"; do
         [[ -d "$d" && ! -L "$d" ]] || continue
-        { chown root:root "$d" && chmod 0755 "$d"; } >&2 || true
-        find "$d" -mindepth 1 -maxdepth 1 -exec chown -h root:root {} + >&2 2>/dev/null || true
+        if [[ "$(stat -c '%u:%g %a' "$d")" != "0:0 755" ]]; then
+            chown root:root "$d" && chmod 0755 "$d" && changed=1
+        fi
     done
+    [[ -d "$avail" && ! -L "$avail" ]] && real_avail="$(realpath -e -- "$avail")"
+
+    # Pass 1: everything that is not a symlink.
+    for d in "$avail" "$en"; do
+        [[ -d "$d" && ! -L "$d" ]] || continue
+        while IFS= read -r -d '' e; do
+            [[ -L "$e" ]] && continue
+            if [[ -f "$e" ]]; then
+                if [[ "$(stat -c %h -- "$e")" != 1 ]]; then
+                    _fo_aside "$e" "Hardlink"
+                elif [[ "$(stat -c '%u:%g %a' -- "$e")" != "0:0 644" ]]; then
+                    chown root:root -- "$e" && chmod 0644 -- "$e" && changed=1
+                fi
+            elif [[ -d "$e" ]]; then
+                _fo_aside "$e" "Unterverzeichnis"
+            else
+                _fo_aside "$e" "keine normale Datei"
+            fi
+        done < <(find "$d" -mindepth 1 -maxdepth 1 -print0)
+    done
+
+    # Pass 2: symlinks must end at a root-owned regular file directly inside
+    # sites-available (checked after pass 1 took those files over).
+    for d in "$avail" "$en"; do
+        [[ -d "$d" && ! -L "$d" ]] || continue
+        while IFS= read -r -d '' e; do
+            [[ -L "$e" ]] || continue
+            real="$(realpath -e -- "$e" 2>/dev/null || true)"
+            if [[ -z "$real" || -z "$real_avail" || "$(dirname -- "$real")" != "$real_avail" \
+                  || ! -f "$real" || "$(stat -c %u -- "$real")" != 0 ]]; then
+                _fo_aside "$e" "Symlink zeigt nicht auf eine Datei in sites-available"
+                continue
+            fi
+            if [[ "$(stat -c '%u:%g' -- "$e")" != "0:0" ]]; then
+                chown -h root:root -- "$e" && changed=1
+            fi
+        done < <(find "$d" -mindepth 1 -maxdepth 1 -print0)
+    done
+
+    if [[ ${#moved[@]} -gt 0 ]]; then
+        if command -v "$nbin" >/dev/null 2>&1 && ! "$nbin" -t >/dev/null 2>&1; then
+            local m
+            for m in "${moved[@]}"; do
+                mv -T -- "${m#*|}" "${m%%|*}" && _fo_log "zurückgelegt (nginx -t schlug fehl): ${m%%|*}"
+            done
+            _fo_log "WARNUNG: nginx -t schlug ohne die beiseitegelegten Einträge fehl, alles zurückgelegt; bitte von Hand prüfen"
+        else
+            _fo_log "${#moved[@]} Eintrag/Einträge nach $qdir beiseitegelegt"
+        fi
+    fi
+    [[ "$changed" == "1" ]] && _fo_log "Site-Verzeichnisse und -Dateien gehören root (0755/0644)"
+    unset -f _fo_log _fo_aside
+    return 0
 }
 
 # Schreibt das Regelwerk atomar nach /etc/sudoers.d/server-admin, prüft es mit

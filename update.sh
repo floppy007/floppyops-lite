@@ -447,24 +447,17 @@ install_root_helper() {
 
 # Up to v1.5.x the nginx site directories were root:www-data 0775, so the web
 # server user could write vhosts (log paths, includes) that the nginx master
-# loads as root. Sites are written by the root helper now.
+# loads as root. Sites are written by the root helper now. The checks live in
+# helpers/sudoers-rules.sh (floppyops_secure_nginx_sites), shared with setup.sh;
+# taken from the verified tree ($1).
 # With --no-system only when the test sets FLOPPYOPS_LITE_NGINX_DIR.
 fix_nginx_site_perms() {
+    local tree="$1"
     [[ "$NO_SYSTEM" == "1" && -z "${FLOPPYOPS_LITE_NGINX_DIR:-}" ]] && return 0
-    local d changed=0
-    for d in "$NGINX_DIR/sites-available" "$NGINX_DIR/sites-enabled"; do
-        [[ -d "$d" && ! -L "$d" ]] || continue
-        if [[ "$(stat -c '%u:%g %a' "$d")" != "0:0 755" ]]; then
-            chown root:root "$d"
-            chmod 0755 "$d"
-            changed=1
-        fi
-        if [[ -n "$(find "$d" -mindepth 1 -maxdepth 1 \( ! -user root -o ! -group root \) -print -quit)" ]]; then
-            find "$d" -mindepth 1 -maxdepth 1 -exec chown -h root:root {} +
-            changed=1
-        fi
-    done
-    [[ "$changed" == "1" ]] && ok "nginx-Site-Verzeichnisse gehören wieder root (0755)"
+    [[ -f "$tree/helpers/sudoers-rules.sh" ]] || { warn "helpers/sudoers-rules.sh fehlt, nginx-Site-Rechte unverändert"; return 0; }
+    # shellcheck source=helpers/sudoers-rules.sh
+    source "$tree/helpers/sudoers-rules.sh"
+    floppyops_secure_nginx_sites "$NGINX_DIR" "$STATE_DIR/nginx-quarantine" "$NGINX_BIN"
     return 0
 }
 
@@ -718,7 +711,7 @@ post_install() {
     install_self "$tree/update.sh"
     update_signers_from_tree "$tree"
     install_root_helper "$tree"
-    fix_nginx_site_perms
+    fix_nginx_site_perms "$tree"
     [[ "$NO_SYSTEM" == "1" ]] && return 0
     install_pam_helper
     install_sudoers "$tree" || warn "Sudoers unverändert"
@@ -822,7 +815,7 @@ if [[ "$MIGRATING" == "1" ]]; then
         # Rules and helper from the updater's own tree, not from the install
         # dir that www-data could write until now.
         install_root_helper "$SCRIPT_DIR"
-        fix_nginx_site_perms
+        fix_nginx_site_perms "$SCRIPT_DIR"
         install_sudoers "$SCRIPT_DIR" || true
     fi
 fi

@@ -478,10 +478,11 @@ chmod 750 "$INSTALL_DIR/data"
 ok "$(L perms_set)"
 
 mkdir -p /usr/local/libexec/floppyops-lite
-install -o root -g www-data -m 0750 "$INSTALL_DIR/helpers/pam_auth.py" /usr/local/libexec/floppyops-lite/pam_auth.py
+install -o root -g www-data -m 0750 "$SCRIPT_DIR/helpers/pam_auth.py" /usr/local/libexec/floppyops-lite/pam_auth.py
 ok "PAM-Helper installiert"
 # Root helper: everything the panel does as root goes through it (see sudoers).
-install -o root -g root -m 0755 "$INSTALL_DIR/helpers/root-helper.py" /usr/local/libexec/floppyops-lite/root-helper
+# Installed from the source tree, not from the copy in INSTALL_DIR.
+install -o root -g root -m 0755 "$SCRIPT_DIR/helpers/root-helper.py" /usr/local/libexec/floppyops-lite/root-helper
 ok "Root-Helper installiert"
 
 cat > /etc/pam.d/floppyops-lite <<'PAMEOF'
@@ -727,8 +728,11 @@ RLEOF
     fi
 
     # Site files are written by the root helper; the directories stay root-only.
-    chown root:root /etc/nginx/sites-available /etc/nginx/sites-enabled
-    chmod 755 /etc/nginx/sites-available /etc/nginx/sites-enabled
+    # Same check as update.sh (helpers/sudoers-rules.sh): files root:root 0644,
+    # stray symlinks/subdirectories moved to a root-only quarantine.
+    # shellcheck source=helpers/sudoers-rules.sh
+    source "$SCRIPT_DIR/helpers/sudoers-rules.sh"
+    floppyops_secure_nginx_sites /etc/nginx /var/lib/floppyops-lite/nginx-quarantine nginx
     ok "$(L proxy_mgmt)"
 
     # Certbot timer

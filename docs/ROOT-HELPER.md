@@ -40,14 +40,48 @@ In sudo, `*` matches every character including `/` and spaces, so rules like
   files atomically (temp file in the same directory, fsync, rename; on
   `/etc/pve` without chown/chmod because pmxcfs does not support it). Targets
   that are symlinks are refused.
-- Content is checked again in the helper, not only in PHP: nginx vhosts
-  (directive list, log paths only under `/var/log/nginx`, includes only
-  `snippets/*.conf` and the certbot options, no `load_module`, no
-  `*_by_lua`, no `*_temp_path`), WireGuard hooks (same allowlist as
-  `wgValidatePostHook`; a hook line identical to the one already in the file
-  on disk is kept), PVE guest configs (no `hookscript:`, no `lxc.hook.*`).
+- Content is checked again in the helper, not only in PHP (the helper is
+  stricter than `nginxValidateSiteConfig`):
+  - nginx vhosts. Directive names are a denylist, because hand-edited sites
+    may use any proxy or static directive: no `load_module`, `*_by_lua`,
+    `lua_/perl_/js_/mruby_/wasm_/passenger_*`, `*_temp_path`, `*_cache_path`,
+    no module directives that load files when nginx starts (`xslt_stylesheet`,
+    `geoip_*`, `geoip2`, `modsecurity*`, `ip2location*`, `acme_*` and similar).
+    Everything that makes the root nginx master open a file or socket is
+    checked against an allowlist: `listen` only `[addr:]port` (IPv4, `[IPv6]`,
+    `*`) plus known flags, never `unix:`; includes only `snippets/*.conf`, the
+    `*_params` files and the certbot options; logs only under `/var/log/nginx`,
+    and only while that directory is root-owned and not group/other-writable;
+    TLS file directives (`ssl_certificate*`, `ssl_dhparam`, `ssl_password_file`,
+    `ssl_trusted_certificate`, `ssl_client_certificate`, `ssl_crl`,
+    `ssl_stapling_file`, `ssl_session_ticket_key`, also the `proxy_/grpc_/uwsgi_`
+    variants) only with a resolved path under `/etc/letsencrypt/`, `/etc/ssl/`,
+    `/etc/nginx/ssl/` or the PVE certificates (`/etc/pve/local/pve-ssl.*`,
+    `pveproxy-ssl.*`); `root`/`alias` must not point into the panel install
+    directory (a variable before that path counts as pointing into it).
+  - WireGuard: hook lines on the same allowlist as `wgValidatePostHook` (a
+    hook line identical to the one already in the file on disk is kept). Only
+    printable ASCII, tab and CR outside comments, no control characters at
+    all, because wg-quick trims with bash `[[:space:]]`. Comments may contain
+    non-ASCII text (peer names).
+  - PVE guest configs: no `hookscript:`, no `lxc.hook.*`.
+  - ZFS: rollback, clone and clone-destroy refuse datasets with a `ROOT`
+    component and datasets mounted on `/`, under `/etc`, `/usr`, `/var`,
+    `/boot`, `/root`, `/bin`, `/sbin`, `/lib*`, `/dev`, `/proc`, `/sys`, `/run`,
+    or with `mountpoint=legacy` (read with `zfs get mountpoint`). A clone must
+    land in the same parent dataset as its source, and the mountpoint it would
+    inherit is checked the same way. `zfs-destroy-clone` only accepts guest
+    disks (`vm|subvol|base-VMID-disk-N`). Rollback stays open for other data
+    datasets because the ZFS page offers it for every snapshot.
 - Exit codes: `2` = refused (`root-helper: reason` on stderr), `124` =
   timeout, otherwise the tool's own exit code.
+- nginx site directories: `floppyops_secure_nginx_sites` in
+  `helpers/sudoers-rules.sh` (used by `setup.sh`, `update.sh` and the legacy
+  path) makes the directories `root:root 0755` and regular files
+  `root:root 0644`. Symlinks that do not resolve to a root-owned file directly
+  in `sites-available`, subdirectories, hard-linked files and other entries are
+  moved to `/var/lib/floppyops-lite/nginx-quarantine/<timestamp>/` (root,
+  0700) and logged. If `nginx -t` fails afterwards, they are put back.
 - Tests: `FLOPPYOPS_ROOT_HELPER_TEST_ROOT=/tmp/x` puts every path under
   `/tmp/x` and runs tools from `/tmp/x/bin`. It is ignored as soon as
   `SUDO_USER`, `SUDO_UID`, `SUDO_GID` or `SUDO_COMMAND` is set, and sudo resets
@@ -66,11 +100,11 @@ same test, `PVE` = needs a real Proxmox host to confirm behaviour.
 | `apt-update` | `[quiet]` | only the word `quiet` (`-qq`) | updates.php `apt-refresh`, repo toggle | T: `-o` refused, clean env |
 | `apt-dist-upgrade`, `apt-autoremove` | none | fixed argv, `DEBIAN_FRONTEND=noninteractive` | updates.php `apt-upgrade` (background, via `rootHelperShellCommand`) | T: exit code passed through, options refused |
 | `apt-install` | `certbot-nginx\|certbot-dns-cloudflare\|zfs-auto-snapshot` | package set fixed | nginx.php (certbot, DNS plugin), zfs.php | T: other package refused |
-| `apt-repo-toggle` | `FILE on\|off` | file name `[A-Za-z0-9_.-]+\.(list\|sources)` in `/etc/apt/sources.list.d` (or `sources.list`), existing file only | updates.php `repo-toggle` | T: `.list`, `.sources`, `../`, `/`, wrong suffix |
+| `apt-repo-toggle` | `FILE on\|off` | file name `[A-Za-z0-9_.-]+\.(list\|sources)` in `/etc/apt/sources.list.d` (or `sources.list`), existing file only; `.sources` via `Enabled:`, `.list` on uncomments only `deb`/`deb-src` lines | updates.php `repo-toggle` | T: `.list`, `.sources`, other comments kept, `../`, `/`, wrong suffix |
 | `apt-repo-create` | `COMPONENT CODENAME` | component `pve-enterprise` or `pve-no-subscription`, codename `[a-z]{2,20}`; content built by the helper | updates.php | T: free component, codename with space |
 | `apt-repo-nosub` | `CODENAME` | as above | updates.php | T: newline refused |
 | `apt-repo-ceph-nosub` | `FILE CODENAME` | as toggle; only URI/component lines are rewritten | updates.php | T |
-| `nginx-site-write` | `NAME` + stdin | name `[A-Za-z0-9_][A-Za-z0-9._-]{0,199}`; content check (see above); panel vhost and symlink targets refused; 0644 root | nginx.php `nginxWriteSite` (add, update, save, SSL, fixes) | T: 12 forbidden contents, `../`, `/`, leading `-`, panel vhost (3 ways), symlink |
+| `nginx-site-write` | `NAME` + stdin | name `[A-Za-z0-9_][A-Za-z0-9._-]{0,199}`; content check (see above); panel vhost and symlink targets refused; 0644 root | nginx.php `nginxWriteSite` (add, update, save, SSL, fixes) | T: 36 forbidden contents (incl. `listen unix:`, TLS files outside the cert dirs, module directives, root/alias into the panel), allowed listen/TLS variants, log dir check, every `nginxBuildSiteConfig` variant, `../`, `/`, leading `-`, panel vhost (3 ways), symlink |
 | `nginx-site-enable` | `NAME` | as above; symlink to `sites-available/NAME` | nginx.php add | T |
 | `nginx-site-delete` | `NAME` | as above, panel vhost refused; returns `remaining` | nginx.php delete, rollback paths | T |
 | `nginx-site-read` | `NAME` | as above; reads only regular files inside `sites-available` | nginx.php, security.php `secReadRootFile` fallback | T: symlink not followed |
@@ -84,9 +118,9 @@ same test, `PVE` = needs a real Proxmox host to confirm behaviour.
 | `sysconf-read` | `sysctl\|interfaces` | fixed files | nginx.php checks | T: other path refused |
 | `sysctl-conf` | `ipv4_fwd\|ipv6_fwd\|ndp_proxy` | key fixed, value always 1, backup `.bak-YmdHis`; JSON `changed`, `backup` | nginx.php fixes | T |
 | `sysctl-runtime` | same | fixed `sysctl -w` | nginx.php fixes | T |
-| `interfaces-nat` | `BRIDGE SUBNET IFACE` | interface names `[a-zA-Z0-9_.-]{1,15}`, IPv4 CIDR; bridge must exist; backup | nginx.php NAT fix | T: newline, `;`, extra words, missing bridge |
+| `interfaces-nat` | `BRIDGE SUBNET IFACE` | interface names `[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,14}` (no leading `-`), IPv4 CIDR; bridge must exist; backup | nginx.php NAT fix | T: newline, `;`, extra words, leading `-`, missing bridge |
 | `nat-masq`, `nat-list` | `SUBNET IFACE` / none | as above; `-C` before `-A` | nginx.php | T: `--modprobe` |
-| `wg-write` | `IFACE [new]` + stdin | iface `[A-Za-z0-9][A-Za-z0-9_.-]{0,14}`; hook allowlist; `new` refuses existing file; `root:www-data 0640` | wireguard.php `wgWriteConf` (create, import, save, peers) | T: 5 forbidden hooks, kept hook from disk, changed hook, `../`, `/`, length |
+| `wg-write` | `IFACE [new]` + stdin | iface `[A-Za-z0-9][A-Za-z0-9_.-]{0,14}`; hook allowlist; `new` refuses existing file; `root:www-data 0640` | wireguard.php `wgWriteConf` (create, import, save, peers) | T: 5 forbidden hooks, non-ASCII space in key/value, invalid UTF-8, control characters, umlauts in comments allowed, kept hook from disk, changed hook, `../`, `/`, length |
 | `wg-delete` | `IFACE` | as above | wireguard.php | T |
 | `wg-service` | `start\|stop\|restart\|enable\|disable IFACE` | fixed actions, unit `wg-quick@IFACE` | wireguard.php `wgService` | T: `mask` refused |
 | `wg-peer-add` | `IFACE PUBKEY ALLOWED KEEPALIVE` + stdin PSK | key `[A-Za-z0-9+/]{43}=`, CIDR list, keepalive 0-65535; PSK in a private 0600 temp file, removed afterwards | wireguard.php peer add | T: option instead of key, extra words in AllowedIPs, bad PSK |
@@ -102,8 +136,8 @@ same test, `PVE` = needs a real Proxmox host to confirm behaviour.
 | `zfs-snapshots-of`, `zfs-get-autosnap` | `DATASET` | dataset name, no leading `-`, no `.`-components | vms.php, zfs.php | T |
 | `zfs-snapshot` | `DATASET NAME` | dataset + snapshot part | zfs.php | T: space in dataset |
 | `zfs-destroy-snapshot` | `SNAP` | must contain `@` (never a dataset) | zfs.php | T: dataset, `-r` |
-| `zfs-destroy-clone` | `DATASET` | only if `origin` is not `-` | vms.php cleanup | T |
-| `zfs-rollback`, `zfs-clone` | `SNAP` / `SNAP TARGET` | as above | zfs.php, vms.php | T: leading `-`, `..` |
+| `zfs-destroy-clone` | `DATASET` | guest disk name only, host/system guard (see above), only if `origin` is not `-` | vms.php cleanup | T: non-guest dataset, ROOT |
+| `zfs-rollback`, `zfs-clone` | `SNAP` / `SNAP TARGET` | as above; host/system guard; clone target in the source's parent dataset, inherited mountpoint checked | zfs.php, vms.php | T: leading `-`, `..`, ROOT, mountpoint `/` and `/var/...`, legacy, other parent, inherited `/etc` |
 | `zfs-set-autosnap` | `DATASET on\|off` | property fixed | zfs.php | T: other property |
 | `zfs-retention` | `LABEL KEEP` | label from a fixed set, keep 1-999; edits only `--keep=` in `/etc/cron.<label>/zfs-auto-snapshot`, mode kept | zfs.php | T |
 | `f2b-status`, `f2b-unban`, `f2b-restart`, `f2b-log` | `[JAIL]` / `JAIL IP` / none / none | jail `[A-Za-z0-9_][A-Za-z0-9_-]{0,63}`, IP without zone id; log = last 80 lines of `/var/log/fail2ban.log` | fail2ban.php, dashboard.php | T: space, extra words, leading `-` |

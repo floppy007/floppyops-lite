@@ -41,7 +41,7 @@ def ok(cond, name, detail=''):
 
 
 STUB = r'''#!/usr/bin/python3
-import json, os, sys
+import json, os, re, sys
 root = os.environ.get('FLOPPYOPS_ROOT_HELPER_TEST_ROOT', '')
 name = os.path.basename(sys.argv[0])
 data = ''
@@ -61,13 +61,14 @@ for i, a in enumerate(sys.argv):
 with open(os.path.join(root, 'calls.log'), 'a') as fh:
     fh.write(json.dumps({'argv': [name] + sys.argv[1:], 'env': {k: os.environ.get(k) for k in ('PATH', 'LC_ALL', 'DEBIAN_FRONTEND', 'SUDO_USER')}, **extra}) + '\n')
 key = name + ('_' + sys.argv[1] if len(sys.argv) > 1 else '')
-for cand in (key, name):
+full = re.sub(r'[^A-Za-z0-9]', '_', '_'.join([name] + sys.argv[1:]))[:200]
+for cand in (full, key, name):
     p = os.path.join(root, 'stub-out', cand)
     if os.path.exists(p):
         sys.stdout.write(open(p).read())
         break
 rc = 0
-for cand in (key, name):
+for cand in (full, key, name):
     p = os.path.join(root, 'stub-rc', cand)
     if os.path.exists(p):
         rc = int(open(p).read().strip() or 0)
@@ -85,8 +86,9 @@ class Root:
         for d in ['bin', 'stub-out', 'stub-rc', 'etc/cron.d', 'etc/cron.daily', 'etc/cron.hourly',
                   'etc/apt/sources.list.d', 'etc/nginx/sites-available', 'etc/nginx/sites-enabled',
                   'etc/letsencrypt', 'etc/wireguard', 'etc/pve/lxc', 'etc/pve/qemu-server', 'etc/network',
-                  'etc/floppyops-lite', 'usr/local/sbin', 'var/log']:
+                  'etc/floppyops-lite', 'usr/local/sbin', 'var/log', 'var/log/nginx']:
             os.makedirs(self.p('/' + d), exist_ok=True)
+        os.chmod(self.p('/var/log/nginx'), 0o755)
         for b in BINS:
             path = self.p('/bin/' + b)
             with open(path, 'w') as fh:
@@ -118,6 +120,13 @@ class Root:
             with open(self.p('/stub-rc/' + key), 'w') as fh:
                 fh.write(str(rc))
 
+    def stub_argv(self, argv, out=None, rc=None):
+        """Stub output for one exact call (tool name + arguments)."""
+        self.stub(re.sub(r'[^A-Za-z0-9]', '_', '_'.join(argv))[:200], out, rc)
+
+    def zfs_mp(self, ds, mp):
+        self.stub_argv(['zfs', 'get', '-H', '-o', 'value', 'mountpoint', ds], out=mp + '\n')
+
     def clear_stubs(self):
         for d in ('stub-out', 'stub-rc'):
             for f in os.listdir(self.p('/' + d)):
@@ -143,15 +152,16 @@ def h(*args, stdin=None, env=None):
     e = {'PATH': '/usr/bin:/bin', 'FLOPPYOPS_ROOT_HELPER_TEST_ROOT': R.dir}
     if env:
         e.update(env)
-    proc = subprocess.run([sys.executable, '-I', HELPER] + list(args), input=(stdin or '').encode(),
+    proc = subprocess.run([sys.executable, '-I', HELPER] + list(args), input=(stdin or '').encode('utf-8', 'surrogateescape'),
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=e)
     return proc.returncode, proc.stdout.decode(), proc.stderr.decode()
 
 
 def rejected(name, *args, stdin=None, expect=None):
+    """Refused with exit 2; at most read-only lookups (zfs get) ran before."""
     R.calls()
     rc, out, err = h(*args, stdin=stdin)
-    calls = R.calls()
+    calls = [c for c in R.calls() if c['argv'][:2] != ['zfs', 'get']]
     good = rc == 2 and 'root-helper:' in err and not calls
     if expect is not None:
         good = good and expect in err
@@ -259,6 +269,15 @@ def t_apt():
     ok(rc == 0 and R.read('/etc/apt/sources.list.d/pve-enterprise.list').startswith('# deb https://enterprise'), 'apt-repo-toggle .list off', err)
     h('apt-repo-toggle', 'pve-enterprise.list', 'on')
     ok(R.read('/etc/apt/sources.list.d/pve-enterprise.list').startswith('deb https://enterprise'), 'apt-repo-toggle .list on')
+    R.write('/etc/apt/sources.list.d/mixed.list', '# Proxmox enterprise\n#deb https://a.example/ x main\n# deb-src https://a.example/ x main\n'
+            '#  Hinweis: nicht aktivieren\n#Types: deb\n')
+    rc, _, err = h('apt-repo-toggle', 'mixed.list', 'on')
+    ok(rc == 0 and R.read('/etc/apt/sources.list.d/mixed.list') == '# Proxmox enterprise\ndeb https://a.example/ x main\n'
+       'deb-src https://a.example/ x main\n#  Hinweis: nicht aktivieren\n#Types: deb\n',
+       'apt-repo-toggle on: nur deb/deb-src-Zeilen, andere Kommentare bleiben', R.read('/etc/apt/sources.list.d/mixed.list') + err)
+    h('apt-repo-toggle', 'mixed.list', 'off')
+    h('apt-repo-toggle', 'mixed.list', 'on')
+    ok(R.read('/etc/apt/sources.list.d/mixed.list').count('\ndeb') == 2, 'apt-repo-toggle off/on wieder hergestellt')
     R.write('/etc/apt/sources.list.d/pve-enterprise.sources', 'Types: deb\nURIs: https://enterprise.proxmox.com/debian/pve\nSuites: trixie\nComponents: pve-enterprise\n')
     h('apt-repo-toggle', 'pve-enterprise.sources', 'off')
     ok(R.read('/etc/apt/sources.list.d/pve-enterprise.sources').startswith('Enabled: no\nTypes: deb\n'), 'apt-repo-toggle .sources off')
@@ -281,6 +300,7 @@ def t_apt():
 
 def t_nginx():
     print('nginx')
+    R.write('/etc/floppyops-lite/install-dir', '/opt/lite\n')
     site = 'server {\n    listen 80;\n    server_name example.com;\n    location / { proxy_pass http://10.0.0.5:80; }\n}\n'
     rc, out, err = h('nginx-site-write', 'example.com', stdin=site)
     ok(rc == 0 and R.read('/etc/nginx/sites-available/example.com') == site, 'nginx-site-write neue Site', err)
@@ -312,11 +332,69 @@ def t_nginx():
         'ssl_certificate engine:': 'server { ssl_certificate_key engine:pkcs11:x; }\n',
         'unbalancierte Quotes': 'server { return 200 "x; }\n',
         'NUL-Byte': 'server {}\0\n',
+        'listen unix:': 'server { listen unix:/etc/cron.d/x; }\n',
+        'listen unix: mit Flag': 'server { listen unix:/run/x.sock ssl; }\n',
+        'listen Hostname/Pfad': 'server { listen /tmp/x; }\n',
+        'listen fremdes Flag': 'server { listen 80 accept_filter=x; }\n',
+        'listen Port 70000': 'server { listen 70000; }\n',
+        'ssl_certificate /etc/shadow': 'server { ssl_certificate /etc/shadow; }\n',
+        'ssl_certificate_key mit ..': 'server { ssl_certificate_key /etc/letsencrypt/../shadow; }\n',
+        'ssl_dhparam fremd': 'server { ssl_dhparam /root/dh.pem; }\n',
+        'ssl_password_file fremd': 'server { ssl_password_file /etc/pve/priv/authkey.key; }\n',
+        'proxy_ssl_certificate_key fremd': 'server { proxy_ssl_certificate_key /root/.ssh/id_rsa; }\n',
+        'ssl_certificate data:': 'server { ssl_certificate data:$x; }\n',
+        'ssl_session_ticket_key fremd': 'server { ssl_session_ticket_key /var/www/k; }\n',
+        'xslt_stylesheet': 'server { location / { xslt_stylesheet /etc/x.xslt; } }\n',
+        'geoip_country': 'geoip_country /etc/shadow;\n',
+        'geoip2': 'geoip2 /etc/x.mmdb { $x default=y; }\n',
+        'modsecurity_rules_file': 'server { modsecurity_rules_file /etc/x; }\n',
+        'passenger_root': 'server { passenger_root /tmp; }\n',
+        'root ins Panel': 'server { root /var/www/server-admin; }\n',
+        'root ins Panel (Unterordner)': 'server { root /var/www/server-admin/data; }\n',
+        'root ins Panel mit ..': 'server { root /srv/../var/www/server-admin/; }\n',
+        'alias ins Panel': 'server { location /x/ { alias /var/www/server-admin/; } }\n',
+        'root mit Variable vor dem Panel-Pfad': 'server { root /var/www/$host; }\n',
+        'root ins install-dir': 'server { root /opt/lite; }\n',
     }
     for name, content in bad.items():
         before = R.read('/etc/nginx/sites-available/example.com')
         rejected('nginx: ' + name, 'nginx-site-write', 'example.com', stdin=content)
         ok(R.read('/etc/nginx/sites-available/example.com') == before, 'nginx: Datei unverändert nach ' + name)
+    good = {
+        'listen-Varianten': 'server { listen 80; listen [::]:80; listen 443 ssl; listen [::]:443 ssl; '
+                            'listen 127.0.0.1:8080 default_server; listen *:8443 ssl reuseport backlog=511; '
+                            'listen [2001:db8::1]:443 quic ipv6only=on; listen 10.0.0.1; }\n',
+        'PVE-Zertifikat (setup.sh)': 'server { listen 8443 ssl; ssl_certificate /etc/pve/local/pve-ssl.pem; '
+                                     'ssl_certificate_key /etc/pve/local/pve-ssl.key; }\n',
+        'certbot dhparam/options': 'server { ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem; '
+                                   'include /etc/letsencrypt/options-ssl-nginx.conf; }\n',
+        '/etc/ssl und /etc/nginx/ssl': 'server { ssl_certificate /etc/ssl/certs/ssl-cert-snakeoil.pem; '
+                                       'ssl_certificate_key /etc/nginx/ssl/site.key; ssl_trusted_certificate /etc/ssl/certs/ca.pem; }\n',
+        'root/alias ausserhalb': 'server { root /var/www/html; location /s/ { alias /srv/static/; } }\n',
+        'root ähnlich Panel-Name': 'server { root /var/www/server-admin2; }\n',
+    }
+    for name, content in good.items():
+        rc, _, err = h('nginx-site-write', 'example.com', stdin=content)
+        ok(rc == 0, 'nginx erlaubt: ' + name, err)
+    # log directory must be root-only before log paths are accepted
+    os.chmod(R.p('/var/log/nginx'), 0o777)
+    rejected('access_log bei beschreibbarem /var/log/nginx', 'nginx-site-write', 'example.com',
+             stdin='server { access_log /var/log/nginx/a.log; }\n', expect='/var/log/nginx muss root')
+    os.chmod(R.p('/var/log/nginx'), 0o755)
+    os.rename(R.p('/var/log/nginx'), R.p('/var/log/nginx.real'))
+    os.symlink(R.p('/var/log/nginx.real'), R.p('/var/log/nginx'))
+    rejected('error_log bei /var/log/nginx als Symlink', 'nginx-site-write', 'example.com',
+             stdin='server { error_log /var/log/nginx/e.log; }\n')
+    os.unlink(R.p('/var/log/nginx'))
+    os.rename(R.p('/var/log/nginx.real'), R.p('/var/log/nginx'))
+    rc, _, err = h('nginx-site-write', 'example.com', stdin='server { access_log off; error_log /var/log/nginx/e.log; }\n')
+    ok(rc == 0, 'nginx: Logs bei root-eigenem /var/log/nginx erlaubt', err)
+    # symlinked certificate directory leading elsewhere
+    os.makedirs(R.p('/etc/ssl'), exist_ok=True)
+    os.symlink('/etc', R.p('/etc/ssl/evil'))
+    rejected('ssl_certificate über Symlink aus /etc/ssl heraus', 'nginx-site-write', 'example.com',
+             stdin='server { ssl_certificate_key /etc/ssl/evil/shadow; }\n')
+    os.unlink(R.p('/etc/ssl/evil'))
     rejected('Site-Name mit ../', 'nginx-site-write', '../sites-enabled/x', stdin='server {}\n')
     rejected('Site-Name mit /', 'nginx-site-write', 'a/b', stdin='server {}\n')
     rejected('Site-Name ..', 'nginx-site-delete', '..')
@@ -326,7 +404,6 @@ def t_nginx():
     rejected('Panel-vHost überschreiben', 'nginx-site-write', 'panel', stdin='server {}\n', expect='Panel')
     rejected('Panel-vHost (Name server-admin)', 'nginx-site-write', 'server-admin', stdin='server {}\n')
     rejected('Panel-vHost löschen', 'nginx-site-delete', 'panel')
-    R.write('/etc/floppyops-lite/install-dir', '/opt/lite\n')
     R.write('/etc/nginx/sites-available/custom-root', 'server {\n    root /opt/lite;\n}\n')
     rejected('Panel-vHost (install-dir als root)', 'nginx-site-write', 'custom-root', stdin='server {}\n')
     # symlink target protection
@@ -395,6 +472,8 @@ def t_certbot():
     rejected('certbot --deploy-hook als Domain', 'certbot-certonly', 'nginx', 'example.com', 'keep', '--deploy-hook=id')
     rejected('certbot Domain mit führendem -', 'certbot-certonly', 'nginx', 'example.com', 'keep', '-dexample.com')
     rejected('certbot Wildcard als Hauptdomain', 'certbot-certonly', 'dns', '*.example.com', 'keep', 'a.example.com')
+    rejected('certbot Wildcard mit Methode nginx', 'certbot-certonly', 'nginx', 'example.com', 'keep', 'example.com',
+             '*.example.com', expect='DNS-Methode')
     rejected('certbot Methode manual', 'certbot-certonly', 'manual', 'example.com', 'keep', 'example.com')
     rejected('renew mit Hook-Option', 'certbot-renew', 'example.com', '--pre-hook')
     rejected('cert-name mit /', 'certbot-delete', '../../x')
@@ -444,6 +523,9 @@ def t_sysconf():
        'nat-masq: -C, dann -A')
     R.clear_stubs()
     rejected('nat-masq --modprobe', 'nat-masq', '--modprobe=/tmp/x', 'vmbr0')
+    rejected('nat-masq Interface mit führendem -', 'nat-masq', '10.10.10.0/24', '-vmbr0')
+    rejected('lxc-route-fix Interface mit führendem -', 'lxc-route-fix', '100', '10.10.10.1', '-eth1', 'runtime', '10.8.0.0/24')
+    rejected('interfaces-nat Bridge mit führendem -', 'interfaces-nat', '-vmbr1', '10.0.0.0/24', 'vmbr0')
     rc, out, _ = h('sysconf-read', 'sysctl')
     ok(rc == 0 and 'ip_forward=1' in out, 'sysconf-read sysctl')
     rejected('sysconf-read beliebige Datei', 'sysconf-read', '/etc/shadow')
@@ -479,6 +561,17 @@ def t_wireguard():
     rc, _, err = h('wg-write', 'wg5', stdin='[Interface]\nPrivateKey = %s\nPostUp = /usr/local/bin/custom.sh\n\n[Peer]\nPublicKey = %s\n' % (WG_KEY, WG_KEY2))
     ok(rc == 0, 'wg: unveränderte Hook-Zeile vom Datenträger bleibt erlaubt', err)
     rejected('wg: geänderte fremde Hook-Zeile', 'wg-write', 'wg5', stdin='[Interface]\nPostUp = /usr/local/bin/custom.sh; id\n')
+    rejected('wg: Hook-Zeile mit NBSP (UTF-8-Leerzeichen)', 'wg-write', 'wg1',
+             stdin='[Interface]\nPrivateKey = %s\nPostUp\u00a0= id\n' % WG_KEY, expect='Nicht-ASCII')
+    rejected('wg: Hook-Wert mit Ideographic Space', 'wg-write', 'wg1',
+             stdin='[Interface]\nPostUp = sysctl -w net.ipv4.ip_forward=1\u3000; id\n')
+    rejected('wg: Schlüssel mit Nicht-ASCII', 'wg-write', 'wg1', stdin='[Interface]\n\u2003PreUp = id\n')
+    rejected('wg: ungültiges UTF-8 ausserhalb Kommentar', 'wg-write', 'wg1', stdin='[Interface]\nPostUp\udcc2\udca0= id\n')
+    rejected('wg: Steuerzeichen (VT)', 'wg-write', 'wg1', stdin='[Interface]\nPostUp\x0b= id\n')
+    rejected('wg: Steuerzeichen im Kommentar', 'wg-write', 'wg1', stdin='[Interface]\n# a\x1bb\n')
+    ok(not R.exists('/etc/wireguard/wg1.conf'), 'wg: nichts geschrieben bei Zeichen-Ablehnung')
+    rc, _, err = h('wg-write', 'wg6', 'new', stdin='[Interface]\r\nPrivateKey = %s\r\n\t# Schlüssel für Jürgen\n\n[Peer]\n# Müller Laptop\nPublicKey = %s\n' % (WG_KEY, WG_KEY2))
+    ok(rc == 0, 'wg: Umlaute im Kommentar (Peer-Name), Tab/CR erlaubt', err)
     rejected('wg Interface mit ../', 'wg-write', '../x', stdin='[Interface]\n')
     rejected('wg Interface mit /', 'wg-delete', 'a/b')
     rejected('wg Interface zu lang', 'wg-service', 'start', 'wg0123456789abcdef')
@@ -583,6 +676,8 @@ def t_pve():
 
 def t_zfs():
     print('ZFS')
+    R.zfs_mp('rpool/data', '/rpool/data')
+    R.zfs_mp('rpool/data/vm-100-disk-0', '-')
     R.calls()
     h('zfs-snapshot', 'rpool/data/subvol-100-disk-0', 'manual-2026-12-04_120000')
     h('zfs-destroy-snapshot', 'rpool/data@zfs-auto-snap_daily-2026-12-01-0000')
@@ -596,7 +691,10 @@ def t_zfs():
     ok(calls == [
         ['zfs', 'snapshot', 'rpool/data/subvol-100-disk-0@manual-2026-12-04_120000'],
         ['zfs', 'destroy', 'rpool/data@zfs-auto-snap_daily-2026-12-01-0000'],
+        ['zfs', 'get', '-H', '-o', 'value', 'mountpoint', 'rpool/data'],
         ['zfs', 'rollback', '-r', 'rpool/data@before update'],
+        ['zfs', 'get', '-H', '-o', 'value', 'mountpoint', 'rpool/data/vm-100-disk-0'],
+        ['zfs', 'get', '-H', '-o', 'value', 'mountpoint', 'rpool/data'],
         ['zfs', 'clone', 'rpool/data/vm-100-disk-0@snap1', 'rpool/data/vm-105-disk-0'],
         ['zfs', 'set', 'com.sun:auto-snapshot=false', 'rpool/data'],
         ['zfs', 'list', '-t', 'snapshot', '-Hp', '-o', 'name,used,creation,refer', '-s', 'creation'],
@@ -609,15 +707,50 @@ def t_zfs():
     rejected('zfs Dataset mit Leerzeichen', 'zfs-snapshot', 'rpool/a b', 'x')
     rejected('zfs set beliebige Property', 'zfs-set-autosnap', 'rpool/data', 'mountpoint=/etc')
     rejected('zfs list fremde Art', 'zfs-list', '-o')
+    R.zfs_mp('rpool/data/subvol-101-disk-0', '/rpool/data/subvol-101-disk-0')
     R.stub('zfs_get', out='-\n')
     R.calls()
-    rc, _, err = h('zfs-destroy-clone', 'rpool/data')
-    ok(rc == 2 and 'kein Klon' in err and argv_of(R.calls()) == [['zfs', 'get', '-H', '-o', 'value', 'origin', 'rpool/data']],
-       'abgelehnt: zfs-destroy-clone auf Nicht-Klon (nur origin gelesen)', err)
+    rc, _, err = h('zfs-destroy-clone', 'rpool/data/subvol-101-disk-0')
+    ok(rc == 2 and 'kein Klon' in err and argv_of(R.calls())[-1] == ['zfs', 'get', '-H', '-o', 'value', 'origin', 'rpool/data/subvol-101-disk-0'],
+       'abgelehnt: zfs-destroy-clone auf Nicht-Klon (nur gelesen)', err)
+    R.zfs_mp('rpool/data/vm-105-disk-0', '-')
     R.stub('zfs_get', out='rpool/data/vm-100-disk-0@snap1\n')
     R.calls()
     rc, _, _ = h('zfs-destroy-clone', 'rpool/data/vm-105-disk-0')
     ok(rc == 0 and argv_of(R.calls())[-1] == ['zfs', 'destroy', 'rpool/data/vm-105-disk-0'], 'zfs-destroy-clone auf Klon')
+    rejected('zfs-destroy-clone auf Nicht-Gast-Dataset', 'zfs-destroy-clone', 'rpool/data', expect='keine Gast-Disk')
+    rejected('zfs-destroy-clone auf ROOT-Dataset', 'zfs-destroy-clone', 'rpool/ROOT/pve-1')
+    rejected('zfs-destroy-clone Gast-Name unter ROOT', 'zfs-destroy-clone', 'rpool/ROOT/vm-100-disk-0', expect='ROOT')
+    R.clear_stubs()
+    # Host system datasets (finding: rollback/clone onto the host root)
+    R.zfs_mp('rpool/ROOT/pve-1', '/')
+    R.zfs_mp('rpool/varlib', '/var/lib/vz')
+    R.zfs_mp('rpool/sys', '/')
+    R.zfs_mp('rpool/leg', 'legacy')
+    R.zfs_mp('rpool/data', '/rpool/data')
+    R.zfs_mp('rpool', '/rpool')
+    R.zfs_mp('tank', '/')
+    R.zfs_mp('tank/data', '/data')
+    R.zfs_mp('tank/data/vm-100-disk-0', '-')
+    rejected('zfs-rollback ROOT', 'zfs-rollback', 'rpool/ROOT/pve-1@before-upgrade', expect='ROOT')
+    rejected('zfs-rollback Mountpoint /', 'zfs-rollback', 'rpool/sys@x', expect='System')
+    rejected('zfs-rollback Mountpoint unter /var', 'zfs-rollback', 'rpool/varlib@x', expect='System')
+    rejected('zfs-rollback mountpoint=legacy', 'zfs-rollback', 'rpool/leg@x')
+    rejected('zfs-clone Quelle ROOT', 'zfs-clone', 'rpool/ROOT/pve-1@x', 'rpool/ROOT/pve-2')
+    rejected('zfs-clone Ziel in anderem Eltern-Dataset', 'zfs-clone', 'rpool/data/vm-100-disk-0@snap1', 'rpool/vm-105-disk-0',
+             expect='Eltern-Dataset')
+    rejected('zfs-clone Ziel unter ROOT', 'zfs-clone', 'rpool/data@x', 'rpool/ROOT')
+    rejected('zfs-clone erbt Mountpoint /etc', 'zfs-clone', 'tank/data/vm-100-disk-0@x', 'tank/etc', expect='Eltern')
+    rejected('zfs-clone erbt System-Mountpoint', 'zfs-clone', 'tank/data@x', 'tank/etc', expect='System')
+    R.zfs_mp('rpool/broken', '')
+    R.stub_argv(['zfs', 'get', '-H', '-o', 'value', 'mountpoint', 'rpool/broken'], rc=1)
+    rejected('zfs-rollback Mountpoint nicht lesbar', 'zfs-rollback', 'rpool/broken@x', expect='nicht lesbar')
+    R.calls()
+    rc, _, err = h('zfs-clone', 'rpool/data@daily', 'rpool/clone-daily')
+    ok(rc == 0 and argv_of(R.calls())[-1] == ['zfs', 'clone', 'rpool/data@daily', 'rpool/clone-daily'],
+       'zfs-clone im selben Eltern-Dataset (Standard-Ziel der ZFS-Seite)', err)
+    rc, _, err = h('zfs-clone', 'rpool@daily', 'rpool/clone-daily')
+    ok(rc == 0, 'zfs-clone vom Pool-Root nach pool/clone-*', err)
     R.clear_stubs()
     R.write('/etc/cron.hourly/zfs-auto-snapshot', '#!/bin/sh\nexec zfs-auto-snapshot --quiet --syslog --label=hourly --keep=24 //\n', 0o755)
     rc, _, err = h('zfs-retention', 'hourly', '48')
@@ -647,6 +780,7 @@ def t_f2b():
 
 def t_unit(mod):
     print('Validierung (Modul)')
+    mod.TEST_ROOT = R.dir  # paths (log dir, realpath checks) inside the fake root
     # nginx tokenizer/validator equals PHP behaviour for generated configs
     ok(mod.validate_nginx_site('server {\n    listen 80;\n    location / {\n        proxy_set_header Host $host;\n        proxy_pass http://x;\n    }\n}\n') is None,
        'nginx: generierte Config gültig')
@@ -671,6 +805,35 @@ def t_unit(mod):
         except mod.Reject:
             good = True
         ok(good, 'pvesh get abgelehnt: ' + bad)
+    for addr in ['80', '[::]:80', '127.0.0.1:8080', '*:443', '10.0.0.1', '[2001:db8::1]']:
+        ok(mod.nginx_listen_addr_ok(addr), 'nginx listen erlaubt: ' + addr)
+    for addr in ['unix:/run/x.sock', '*', '0', '65536', 'localhost:80', '[::1', '1.2.3.4:', '[zz::1]:80', '999.1.1.1']:
+        ok(not mod.nginx_listen_addr_ok(addr), 'nginx listen abgelehnt: ' + addr)
+    for mp, expect in [('/', True), ('//', True), ('/etc', True), ('/var/lib/vz', True), ('/lib64', True), ('/usr/', True),
+                       ('/rpool/data', False), ('/variable', False), ('/etcetera', False), ('none', False), ('-', False)]:
+        ok(mod.system_mount(mp) is expect, 'zfs System-Mountpoint %s -> %s' % (mp, expect))
+    ok(mod.wg_chars_ok('[Interface]\r\n\tPostUp = x # Jürgen\n') and not mod.wg_chars_ok('PostUp = x\u00a0\n')
+       and not mod.wg_chars_ok('PostUp = x\x0c\n'), 'wg: Zeichenprüfung (Kommentar ja, Code nein)')
+    # Every config nginxBuildSiteConfig() (api/nginx.php) generates must pass the helper.
+    php = r'''
+require $argv[1];
+$out = [];
+foreach ([['ssl' => false], ['ssl' => true, 'forceSsl' => true], ['ssl' => true, 'forceSsl' => false, 'ws' => true,
+          'maxUpload' => 100, 'timeout' => 300], ['stage' => true, 'maxUpload' => 0]] as $o) {
+    $out[] = nginxBuildSiteConfig($o + ['domains' => ['a.example.com', 'b.example.com'], 'aliases' => ['c.example.com'],
+                                        'target' => 'http://10.0.0.5:8080', 'mainDomain' => 'a.example.com']);
+}
+echo json_encode($out);
+'''
+    try:
+        gen = json.loads(subprocess.run(['php', '-r', php, os.path.join(REPO, 'api', 'nginx.php')],
+                                        stdout=subprocess.PIPE, check=True).stdout)
+    except (OSError, subprocess.CalledProcessError, ValueError) as exc:
+        gen = []
+        print('  (php nicht verfügbar: %s)' % exc)
+    for i, conf in enumerate(gen):
+        ok(mod.validate_nginx_site(conf) is None, 'nginx: nginxBuildSiteConfig-Variante %d gültig' % i,
+           str(mod.validate_nginx_site(conf)))
     ok(mod.valid_cidr_list('10.0.0.0/24, fd00::/64') and not mod.valid_cidr_list('10.0.0.0/24,') , 'wg: CIDR-Liste')
     ok(not mod.valid_ip('fe80::1%eth0'), 'IP mit Zonen-ID abgelehnt')
 

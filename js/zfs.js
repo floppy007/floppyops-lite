@@ -508,8 +508,9 @@ async function zfsSnapCloneSubmit() {
 
 async function zfsClone(snap) {
     const parts = snap.split('@');
-    const pool = parts[0].split('/')[0];
-    const defaultTarget = pool + '/clone-' + parts[1].replace(/[^a-zA-Z0-9-]/g, '');
+    // The root helper only clones next to the source (same parent dataset).
+    const parent = parts[0].includes('/') ? parts[0].replace(/\/[^/]*$/, '') : parts[0];
+    const defaultTarget = parent + '/clone-' + parts[1].replace(/[^a-zA-Z0-9-]/g, '');
     const target = await appPrompt('ZFS Clone', 'Ziel-Dataset:', defaultTarget);
     if (!target) return;
     try {

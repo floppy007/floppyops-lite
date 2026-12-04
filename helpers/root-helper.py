@@ -321,7 +321,7 @@ def valid_cidr_list(value):
 DOMAIN_RE = r'(\*\.)?([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}'
 CERTNAME_RE = r'(\*\.)?[A-Za-z0-9][A-Za-z0-9._-]{0,252}'
 SITE_RE = r'[A-Za-z0-9_][A-Za-z0-9._-]{0,199}'
-IFNAME_RE = r'[a-zA-Z0-9_.-]{1,15}'
+IFNAME_RE = r'[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,14}'
 WG_IFACE_RE = r'[A-Za-z0-9][A-Za-z0-9_.-]{0,14}'
 WG_KEY_RE = r'[A-Za-z0-9+/]{43}='
 NODE_RE = r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*'
@@ -465,7 +465,10 @@ def v_apt_repo_toggle(args):
         content = re.sub(r'^Enabled:\s*(yes|no)\s*\n?', '', content, flags=re.M | re.I)
         content = 'Enabled: ' + ('yes' if enable else 'no') + '\n' + content.strip(' \t\n\r\0\x0b') + '\n'
     elif enable:
-        content = re.sub(r'^#\s*', '', content, flags=re.M)
+        # Mirror of "off": only lines that are commented-out deb/deb-src
+        # entries come back, other comments stay comments. (.sources files
+        # are switched with the Enabled: field above.)
+        content = re.sub(r'^#\s*(?=(?:deb|deb-src)\s)', '', content, flags=re.M)
     else:
         content = re.sub(r'^(?!#)(.+)', lambda m: '# ' + m.group(1), content, flags=re.M)
     atomic_write(path, content, 0o644)
@@ -609,9 +612,43 @@ NGINX_INCLUDE_ALLOWED = {
     'scgi_params', '/etc/nginx/scgi_params',
     'mime.types', '/etc/nginx/mime.types',
 }
-NGINX_DENY_EXACT = {'load_module', 'log_format', 'ssl_engine', 'ssl_conf_command', 'env', 'user',
-                    'pid', 'lock_file', 'working_directory', 'google_perftools_profiles', 'perl',
-                    'perl_modules', 'perl_require', 'perl_set'}
+# The site files are loaded by the nginx master, which runs as root. The
+# validator is a denylist for directive names (sites are hand-edited and may
+# use any reverse-proxy/static directive) plus strict checks for every
+# directive that makes the master open, create or load a file or socket:
+# listen, include, logs, TLS key material. Directives the panel never
+# generates and that load code or files in the master are refused outright.
+NGINX_DENY_EXACT = {
+    'load_module', 'log_format', 'ssl_engine', 'ssl_conf_command', 'env', 'user',
+    'pid', 'lock_file', 'working_directory', 'google_perftools_profiles', 'perl',
+    'perl_modules', 'perl_require', 'perl_set',
+    # main-context process settings
+    'daemon', 'master_process', 'worker_processes', 'worker_rlimit_core',
+    'worker_rlimit_nofile', 'debug_points', 'thread_pool',
+    # modules that read files when the configuration is loaded
+    'xslt_stylesheet', 'xml_entities', 'geoip_country', 'geoip_city', 'geoip_org',
+    'geoip2', 'modsecurity', 'modsecurity_rules', 'modsecurity_rules_file',
+    'modsecurity_rules_remote', 'pagespeed', 'vhost_traffic_status_dump',
+    'auth_jwt_key_file', 'state', 'keyval_zone', 'acme_issuer', 'acme_certificate',
+    'acme_shared_zone', 'account_key', 'state_path',
+}
+NGINX_DENY_PREFIX = ('lua_', 'perl_', 'js_', 'mruby_', 'wasm_', 'passenger_', 'ip2location',
+                     'ip2proxy', 'geoip2_', 'acme_', 'modsecurity_', 'otel_exporter')
+
+# Directives whose file arguments the master reads as root.
+NGINX_FILE_DIRECTIVE_RE = re.compile(
+    r'(?:proxy_|grpc_|uwsgi_)?ssl_(?:certificate|certificate_key|password_file|dhparam|'
+    r'trusted_certificate|client_certificate|crl|stapling_file|session_ticket_key)')
+NGINX_FILE_PREFIXES = ('/etc/letsencrypt/', '/etc/ssl/', '/etc/nginx/ssl/')
+NGINX_PVE_CERT_RE = re.compile(
+    r'/etc/pve/(?:local|nodes/[A-Za-z0-9.-]+)/(?:pve-ssl|pveproxy-ssl)\.(?:pem|key)|/etc/pve/pve-root-ca\.pem')
+
+NGINX_LISTEN_FLAG_RE = re.compile(
+    r'ssl|http2|quic|default_server|default|reuseport|proxy_protocol|deferred|bind|'
+    r'ipv6only=(?:on|off)|backlog=-?[0-9]{1,9}|fastopen=[0-9]{1,9}|'
+    r'(?:rcvbuf|sndbuf)=[0-9]{1,9}[kKmM]?|so_keepalive=(?:on|off|[0-9]*[smh]?:[0-9]*[smh]?:[0-9]*)')
+
+SYSTEM_LOG_DIR = '/var/log/nginx'
 
 
 def nginx_include_ok(target):
@@ -625,47 +662,53 @@ def nginx_log_ok(path):
     return bool(re.fullmatch(r'/var/log/nginx/[A-Za-z0-9_-][A-Za-z0-9._-]*', path)) and '..' not in path
 
 
-def validate_nginx_site(content):
-    """Port of nginxValidateSiteConfig. None if fine, else the reason."""
-    if '\0' in content:
-        return 'Config enthaelt NUL-Bytes'
-    directives = tokenize_nginx(content)
-    if directives is None:
-        return 'Config enthaelt unbalancierte Anfuehrungszeichen'
-    for d in directives:
-        name = d[0].lower()
-        args = d[1:]
-        if (name in NGINX_DENY_EXACT or '_by_lua' in name or name.startswith('lua_')
-                or name.startswith('perl_') or name.startswith('js_')
-                or re.search(r'_(?:temp|cache)_path\Z', name)):
-            return "Direktive '%s' ist im Editor nicht erlaubt" % d[0]
-        if name == 'include':
-            if len(args) != 1 or not nginx_include_ok(args[0]):
-                return "include '%s' ist nicht erlaubt" % ' '.join(args)
-            continue
-        if name in ('access_log', 'error_log'):
-            if not args:
-                return '%s ohne Ziel ist nicht erlaubt' % d[0]
-            if args[0] == 'off' and len(args) == 1:
-                continue
-            if not nginx_log_ok(args[0]):
-                return '%s darf nur nach /var/log/nginx/ schreiben (oder off)' % d[0]
-            for k, extra in enumerate(args[1:]):
-                if name == 'error_log':
-                    if k == 0 and extra in ('debug', 'info', 'notice', 'warn', 'error', 'crit', 'alert', 'emerg'):
-                        continue
-                else:
-                    if k == 0 and extra == 'combined':
-                        continue
-                    if re.fullmatch(r'(?:buffer=\d+[kKmM]?|flush=\d+[smhd]?|gzip(?:=\d)?)', extra):
-                        continue
-                return "%s: Parameter '%s' ist nicht erlaubt" % (d[0], extra)
-            continue
-        if name in ('ssl_certificate', 'ssl_certificate_key'):
-            for a in args:
-                if a.lower().startswith('engine:') or '$' in a:
-                    return '%s: nur Dateipfade erlaubt' % d[0]
-    return None
+def nginx_log_dir_safe():
+    """The master opens log files as root: the directory must not be
+    replaceable or writable by anyone but root."""
+    try:
+        st = os.lstat(P(SYSTEM_LOG_DIR))
+    except OSError:
+        return False
+    if not stat.S_ISDIR(st.st_mode) or st.st_mode & 0o022:
+        return False
+    return st.st_uid == 0 or bool(TEST_ROOT and st.st_uid == os.geteuid())
+
+
+def nginx_port_ok(value):
+    return bool(re.fullmatch(r'[1-9][0-9]{0,4}', value)) and int(value) <= 65535
+
+
+def nginx_listen_addr_ok(addr):
+    """[addr:]port with IPv4, [IPv6] or *, or a bare port / address."""
+    if nginx_port_ok(addr):
+        return True
+    m = re.fullmatch(r'(\*|[0-9.]+|\[[0-9A-Fa-f:.]+\])(?::([0-9]+))?', addr)
+    if not m:
+        return False
+    host, port = m.group(1), m.group(2)
+    if port is not None and not nginx_port_ok(port):
+        return False
+    if host == '*':
+        return port is not None
+    if host.startswith('['):
+        return valid_ip(host[1:-1], 6)
+    return valid_ip(host, 4)
+
+
+def nginx_file_ok(value):
+    """Path argument of a TLS file directive: a real file path under the
+    known certificate directories (after resolving symlinks and ..)."""
+    if not value or '$' in value or ':' in value.split('/', 1)[0]:
+        return False
+    path = value if value.startswith('/') else '/etc/nginx/' + value
+    real = os.path.realpath(P(path))
+    if TEST_ROOT:
+        if not real.startswith(TEST_ROOT + '/'):
+            return False
+        real = real[len(TEST_ROOT):]
+    if any(real.startswith(prefix) for prefix in NGINX_FILE_PREFIXES):
+        return True
+    return bool(NGINX_PVE_CERT_RE.fullmatch(real))
 
 
 def panel_roots():
@@ -678,6 +721,92 @@ def panel_roots():
     except OSError:
         pass
     return roots
+
+
+def _under(path, root):
+    return path == root or path.startswith(root + '/')
+
+
+def nginx_points_into_panel(value):
+    """True if a root/alias argument may serve files from a panel install root."""
+    roots = set()
+    for r in panel_roots():
+        roots.add(os.path.normpath(r))
+        real = os.path.realpath(P(r))
+        roots.add(strip_root(real) if TEST_ROOT else real)
+    if '$' in value:
+        # Unknown at runtime: refuse if the fixed part could still lead into a panel root.
+        fixed = value.split('$', 1)[0]
+        return any(r.startswith(fixed) or _under(fixed.rstrip('/'), r) for r in roots)
+    path = value if value.startswith('/') else '/etc/nginx/' + value
+    candidates = {os.path.normpath(path)}
+    real = os.path.realpath(P(path))
+    candidates.add(strip_root(real) if TEST_ROOT else real)
+    return any(_under(c, r) for c in candidates for r in roots)
+
+
+def validate_nginx_site(content):
+    """Port of nginxValidateSiteConfig, plus checks the PHP side does not
+    have (listen, TLS file paths, root/alias into the panel, log directory).
+    None if fine, else the reason."""
+    if '\0' in content:
+        return 'Config enthaelt NUL-Bytes'
+    directives = tokenize_nginx(content)
+    if directives is None:
+        return 'Config enthaelt unbalancierte Anfuehrungszeichen'
+    for d in directives:
+        name = d[0].lower()
+        args = d[1:]
+        if (name in NGINX_DENY_EXACT or '_by_lua' in name or name.startswith(NGINX_DENY_PREFIX)
+                or re.search(r'_(?:temp|cache)_path\Z', name)):
+            return "Direktive '%s' ist im Editor nicht erlaubt" % d[0]
+        if name == 'include':
+            if len(args) != 1 or not nginx_include_ok(args[0]):
+                return "include '%s' ist nicht erlaubt" % ' '.join(args)
+            continue
+        if name == 'listen':
+            if not args or not nginx_listen_addr_ok(args[0]):
+                return "listen '%s': nur [Adresse:]Port erlaubt (IPv4, [IPv6], *), keine unix:-Sockets" \
+                    % ' '.join(args)
+            for extra in args[1:]:
+                if not NGINX_LISTEN_FLAG_RE.fullmatch(extra):
+                    return "listen: Parameter '%s' ist nicht erlaubt" % extra
+            continue
+        if name in ('access_log', 'error_log'):
+            if not args:
+                return '%s ohne Ziel ist nicht erlaubt' % d[0]
+            if args[0] == 'off' and len(args) == 1:
+                continue
+            if not nginx_log_ok(args[0]):
+                return '%s darf nur nach /var/log/nginx/ schreiben (oder off)' % d[0]
+            if not nginx_log_dir_safe():
+                return ('%s: /var/log/nginx muss root gehören und darf nicht für Gruppe/andere '
+                        'beschreibbar sein' % d[0])
+            for k, extra in enumerate(args[1:]):
+                if name == 'error_log':
+                    if k == 0 and extra in ('debug', 'info', 'notice', 'warn', 'error', 'crit', 'alert', 'emerg'):
+                        continue
+                else:
+                    if k == 0 and extra == 'combined':
+                        continue
+                    if re.fullmatch(r'(?:buffer=\d+[kKmM]?|flush=\d+[smhd]?|gzip(?:=\d)?)', extra):
+                        continue
+                return "%s: Parameter '%s' ist nicht erlaubt" % (d[0], extra)
+            continue
+        if NGINX_FILE_DIRECTIVE_RE.fullmatch(name):
+            if not args:
+                return '%s ohne Datei ist nicht erlaubt' % d[0]
+            for a in args:
+                if not nginx_file_ok(a):
+                    return ('%s: nur Dateien unter /etc/letsencrypt/, /etc/ssl/, /etc/nginx/ssl/ '
+                            'oder die PVE-Zertifikate erlaubt' % d[0])
+            continue
+        if name in ('root', 'alias'):
+            if len(args) != 1:
+                return '%s braucht genau einen Pfad' % d[0]
+            if nginx_points_into_panel(args[0]):
+                return '%s darf nicht auf das Panel-Verzeichnis zeigen' % d[0]
+    return None
 
 
 def is_panel_vhost(name, existing):
@@ -913,6 +1042,8 @@ def v_certbot_certonly(args):
         check(d, DOMAIN_RE, 'Domain')
         if len(d) > 253:
             reject('Ungültig: Domain')
+        if d.startswith('*.') and method != 'dns':
+            reject('Wildcard-Domains gehen nur mit der DNS-Methode')
         domains.append(d)
     argv = ['certonly']
     if method == 'dns':
@@ -1129,11 +1260,32 @@ def wg_hook_lines(content):
     return found
 
 
+WG_CODE_BAD_RE = re.compile(r'[^\t\r\x20-\x7e]')
+WG_COMMENT_BAD_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+
+
+def wg_chars_ok(content):
+    """wg-quick trims keys and values with bash [[:space:]], which in a UTF-8
+    locale matches more than ASCII whitespace. So outside comments only
+    printable ASCII (plus tab/CR) is accepted; control characters are refused
+    everywhere. Comments (from the first '#', which wg-quick cuts off before
+    it parses the line) may hold non-ASCII text such as peer names."""
+    for line in content.split('\n'):
+        hash_pos = line.find('#')
+        code = line if hash_pos < 0 else line[:hash_pos]
+        comment = '' if hash_pos < 0 else line[hash_pos:]
+        if WG_CODE_BAD_RE.search(code) or WG_COMMENT_BAD_RE.search(comment):
+            return False
+    return True
+
+
 def validate_wg_config(content, existing):
     """None if every hook line is on the allowlist (or unchanged from the file
     on disk, i.e. written by root before), else the reason."""
     if '\0' in content:
         return 'NUL-Byte in der Config'
+    if not wg_chars_ok(content):
+        return ('Config enthaelt Steuerzeichen oder Nicht-ASCII-Zeichen ausserhalb von Kommentaren')
     known = set(wg_hook_lines(existing)) if existing else set()
     bad = []
     for hook, value in wg_hook_lines(content):
@@ -1563,6 +1715,46 @@ def zfs(argv, merge=True):
     return run([binary('zfs')] + argv, merge=merge, timeout=300)
 
 
+# Guest disks as PVE names them on ZFS storage (vms.php pve-snap-clone).
+GUEST_DISK_RE = r'(?:vm|subvol|base)-' + VMID_RE + r'-disk-[0-9]{1,3}'
+SYSTEM_MOUNT_RE = re.compile(r'/(?:etc|usr|var|boot|root|bin|sbin|lib[^/]*|dev|proc|sys|run)(?:/.*)?')
+
+
+def ds_parent(ds):
+    return ds.rsplit('/', 1)[0] if '/' in ds else None
+
+
+def zfs_mountpoint(ds):
+    rc, out, _ = zfs(['get', '-H', '-o', 'value', 'mountpoint', ds], merge=False)
+    value = out.strip()
+    if rc != 0 or not value or '\n' in value:
+        reject('Mountpoint von %s nicht lesbar' % ds)
+    return value
+
+
+def system_mount(mp):
+    if not mp.startswith('/'):
+        return False  # none, '-' (zvol)
+    mp = os.path.normpath(mp)
+    if mp.startswith('//'):
+        mp = mp[1:]
+    return mp == '/' or bool(SYSTEM_MOUNT_RE.fullmatch(mp))
+
+
+def zfs_guard(ds):
+    """Refuse the host's own datasets: anything below a ROOT component (PVE
+    and most ZFS-on-root installs) and anything mounted on / or a system
+    directory. legacy mounts are refused too, their place is unknown here."""
+    if 'ROOT' in ds.split('/'):
+        reject('%s gehört zum Host-System (ROOT), nicht über das Panel' % ds)
+    mp = zfs_mountpoint(ds)
+    if mp == 'legacy':
+        reject('%s hat mountpoint=legacy, Ort unbekannt, nicht über das Panel' % ds)
+    if system_mount(mp):
+        reject('%s ist unter %s eingehängt (System), nicht über das Panel' % (ds, mp))
+    return mp
+
+
 def v_zpool_list(args):
     nargs(args, 0)
     rc, out, err = run([binary('zpool'), 'list', '-Hp', '-o', 'name,size,alloc,free,health,frag,cap'],
@@ -1610,6 +1802,10 @@ def v_zfs_destroy_snapshot(args):
 def v_zfs_destroy_clone(args):
     nargs(args, 1)
     ds = dataset(args[0])
+    # Only used to undo a failed guest clone (vms.php): guest disks only.
+    if not re.fullmatch(GUEST_DISK_RE, ds.rsplit('/', 1)[-1]):
+        reject('%s ist keine Gast-Disk, wird nicht gelöscht' % ds)
+    zfs_guard(ds)
     rc, origin, _ = zfs(['get', '-H', '-o', 'value', 'origin', ds], merge=False)
     if rc != 0 or origin.strip() in ('', '-'):
         reject('%s ist kein Klon, wird nicht gelöscht' % ds)
@@ -1620,6 +1816,7 @@ def v_zfs_destroy_clone(args):
 def v_zfs_rollback(args):
     nargs(args, 1)
     snap = snapshot(args[0])
+    zfs_guard(snap.split('@', 1)[0])
     rc, out, _ = zfs(['rollback', '-r', snap])
     finish(rc, out)
 
@@ -1628,6 +1825,21 @@ def v_zfs_clone(args):
     nargs(args, 2)
     snap = snapshot(args[0])
     target = dataset(args[1], 'Ziel-Dataset')
+    source = snap.split('@', 1)[0]
+    # Same parent as the source (a source that is a pool root counts as the
+    # parent itself): the clone lands next to its origin, never elsewhere.
+    parent = ds_parent(target)
+    if parent is None or parent != (ds_parent(source) or source):
+        reject('Ziel-Dataset muss im selben Eltern-Dataset liegen wie %s' % source)
+    if 'ROOT' in target.split('/'):
+        reject('Ziel-Dataset im Host-System (ROOT) nicht erlaubt')
+    zfs_guard(source)
+    # The clone inherits its mountpoint from the parent.
+    parent_mp = zfs_mountpoint(parent)
+    if parent_mp == 'legacy':
+        reject('Eltern-Dataset %s hat mountpoint=legacy' % parent)
+    if parent_mp.startswith('/') and system_mount(parent_mp.rstrip('/') + '/' + target.rsplit('/', 1)[-1]):
+        reject('Klon würde unter einem System-Pfad eingehängt')
     rc, out, _ = zfs(['clone', snap, target])
     finish(rc, out)
 

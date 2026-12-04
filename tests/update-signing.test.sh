@@ -104,6 +104,61 @@ out="$(FLOPPYOPS_LITE_LIBEXEC="$LX" FLOPPYOPS_LITE_NGINX_DIR="$NX" upd --from "$
 [[ "$(stat -c '%U:%G %a' "$NX/sites-available")" == "root:root 755" && "$(stat -c '%U:%G %a' "$NX/sites-enabled")" == "root:root 755" ]] && pass "nginx-Site-Verzeichnisse root:root 755" || failt "nginx-Verzeichnisse" "$(stat -c '%U:%G %a %n' "$NX"/sites-*)"
 [[ "$(stat -c %U "$NX/sites-available/customer")" == root && "$(stat -c %U "$NX/sites-enabled/customer")" == root && -L "$NX/sites-enabled/customer" ]] && pass "vorhandene vHosts gehören root, Symlink bleibt Symlink" || failt "vHost-Besitzer" "$(stat -c '%U %n' "$NX"/sites-*/customer)"
 [[ "$(cat "$NX/sites-available/customer")" == "server {}" ]] && pass "vHost-Inhalt unverändert" || failt "vHost-Inhalt"
+
+# Stray entries from the www-data era: symlinks out of sites-available,
+# subdirectories, hard links. floppyops_secure_nginx_sites (helpers/sudoers-rules.sh)
+# moves them into a root-only quarantine; nginx -t decides whether that stays.
+make_install "$T/inst5" 1.5.0
+NQ="$T/nginx-q"; mkdir -p "$NQ/sites-available" "$NQ/sites-enabled"
+printf '#!/bin/bash\nexit "$(cat %q 2>/dev/null || echo 0)"\n' "$T/nginx-rc" > "$T/nginx-stub"; chmod 755 "$T/nginx-stub"
+setup_nq() {
+    rm -rf "$NQ" "$T/state/nginx-quarantine"; mkdir -p "$NQ/sites-available" "$NQ/sites-enabled" "$T/outside"
+    echo 'server {}' > "$NQ/sites-available/good"; ln -s ../sites-available/good "$NQ/sites-enabled/good"
+    echo 'server {}' > "$NQ/sites-available/abs"; ln -s "$NQ/sites-available/abs" "$NQ/sites-enabled/abs"
+    echo 'evil' > "$T/outside/secret"; chmod 600 "$T/outside/secret"
+    ln -s "$T/outside/secret" "$NQ/sites-enabled/out-link"
+    ln -s "$T/outside/secret" "$NQ/sites-available/out-avail"
+    ln -s ../sites-available/missing "$NQ/sites-enabled/dangling"
+    ln -s "$T/outside" "$NQ/sites-enabled/dir-link"
+    mkdir -p "$NQ/sites-enabled/subdir"; echo 'server {}' > "$NQ/sites-enabled/subdir/x"
+    mkdir -p "$NQ/sites-available/subdir2"
+    echo 'server {}' > "$NQ/sites-enabled/plain"; chmod 600 "$NQ/sites-enabled/plain"
+    echo 'hl' > "$T/outside/hl-target"; chown www-data:www-data "$T/outside/hl-target"; chmod 600 "$T/outside/hl-target"
+    ln "$T/outside/hl-target" "$NQ/sites-available/hardlink"
+    chown -h www-data:www-data "$NQ/sites-available/good" "$NQ/sites-enabled/good" "$NQ/sites-enabled/plain"
+    chown root:www-data "$NQ/sites-available" "$NQ/sites-enabled"; chmod 0775 "$NQ/sites-available" "$NQ/sites-enabled"
+}
+setup_nq; echo 0 > "$T/nginx-rc"
+out="$(FLOPPYOPS_LITE_NGINX_DIR="$NQ" FLOPPYOPS_LITE_NGINX_BIN="$T/nginx-stub" upd --from "$T/r151" --dir "$T/inst5" --no-system)"; rc=$?
+qd="$(ls -d "$T/state/nginx-quarantine"/*/ 2>/dev/null | head -n 1)"
+[[ $rc -eq 0 && -L "$NQ/sites-enabled/good" && -L "$NQ/sites-enabled/abs" && "$(stat -c '%U:%G %a' "$NQ/sites-available/good")" == "root:root 644" ]] \
+    && pass "Quarantäne: gültige Symlinks bleiben, Dateien root:root 644" || failt "gültige Einträge" "$out"
+[[ "$(stat -c '%U:%G %a' "$NQ/sites-enabled/plain")" == "root:root 644" ]] && pass "Quarantäne: normale Datei in sites-enabled -> root:root 644" || failt "plain" "$(stat -c '%U:%G %a' "$NQ/sites-enabled/plain")"
+missing=""
+for e in sites-enabled/out-link sites-available/out-avail sites-enabled/dangling sites-enabled/dir-link sites-enabled/subdir sites-available/subdir2 sites-available/hardlink; do
+    [[ -e "$NQ/$e" || -L "$NQ/$e" ]] && missing+="$e noch da; "
+    [[ -n "$qd" && ( -e "$qd$e" || -L "$qd$e" ) ]] || missing+="$e nicht in Quarantäne; "
+done
+[[ -z "$missing" ]] && pass "Quarantäne: Symlinks nach aussen, defekte Links, Unterordner, Hardlinks beiseitegelegt" || failt "Quarantäne" "$missing
+$out"
+[[ "$(stat -c '%U %a' "$T/state/nginx-quarantine")" == "root 700" && "$(stat -c '%U %a' "$qd")" == "root 700" ]] && pass "Quarantäne-Ordner root 0700" || failt "Quarantäne-Rechte" "$(stat -c '%U %a %n' "$T/state/nginx-quarantine" "$qd" 2>&1)"
+[[ "$(stat -c '%U:%G %a' "$T/outside/secret")" == "root:root 600" && "$(stat -c '%U:%G %a' "$T/outside/hl-target")" == "www-data:www-data 600" ]] \
+    && pass "Quarantäne: Ziele ausserhalb unverändert (kein chown/chmod über Links)" || failt "Ziel verändert" "$(stat -c '%U:%G %a %n' "$T/outside/secret" "$T/outside/hl-target")"
+[[ "$out" == *"beiseitegelegt"* ]] && pass "Quarantäne wird protokolliert" || failt "kein Protokoll" "$out"
+setup_nq; echo 1 > "$T/nginx-rc"
+out="$(FLOPPYOPS_LITE_NGINX_DIR="$NQ" FLOPPYOPS_LITE_NGINX_BIN="$T/nginx-stub" upd --from "$T/r151" --dir "$T/inst5" --no-system --reinstall)"; rc=$?
+[[ $rc -eq 0 && -L "$NQ/sites-enabled/out-link" && -d "$NQ/sites-enabled/subdir" && -f "$NQ/sites-available/hardlink" && "$out" == *"zurückgelegt"* ]] \
+    && pass "Quarantäne: bei fehlschlagendem nginx -t wird zurückgelegt" || failt "Rücknahme" "$out"
+# The same function from setup.sh / the legacy path, sourced directly.
+setup_nq; echo 0 > "$T/nginx-rc"
+out="$(bash -c 'set -euo pipefail; source "$1/helpers/sudoers-rules.sh"; floppyops_secure_nginx_sites "$2" "$3" "$4"; echo RC=$?' _ "$REPO" "$NQ" "$T/state/nginx-quarantine" "$T/nginx-stub" 2>&1)"
+[[ "$out" == *"RC=0"* && ! -L "$NQ/sites-enabled/out-link" && -L "$NQ/sites-enabled/good" ]] && pass "gemeinsame Funktion läuft unter set -euo pipefail" || failt "gemeinsame Funktion" "$out"
+grep -q 'floppyops_secure_nginx_sites' "$REPO/setup.sh" && grep -q 'floppyops_secure_nginx_sites' "$REPO/update.sh" \
+    && pass "setup.sh und update.sh nutzen dieselbe Funktion" || failt "Funktion nicht überall genutzt"
+grep -q 'install -o root -g root -m 0755 "$SCRIPT_DIR/helpers/root-helper.py"' "$REPO/setup.sh" \
+    && pass "setup.sh installiert den Helper aus dem Quellbaum" || failt "setup.sh Helper-Quelle"
+rm -rf "$T/state/nginx-quarantine"
+
 out="$(SUDO_USER=www-data FLOPPYOPS_ROOT_HELPER_TEST_ROOT="$T" python3 -I "$LX/root-helper" nginx-test 2>&1)"
 [[ "$out" != *"$T"* ]] && pass "Test-Root des Helpers wird unter sudo ignoriert" || failt "Helper-Test-Root unter sudo" "$out"
 # sudoers rules: valid, and the only wildcard rules are the helper and PAM.
