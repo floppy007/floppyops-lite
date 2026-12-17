@@ -1106,7 +1106,9 @@ function handleNginxAPI(string $action): bool {
         $enablePath = NGINX_SITES_DIR . "/$file";
         $targetPath = file_exists($availPath) ? $availPath : (file_exists($enablePath) ? $enablePath : $availPath);
 
-        $existedBefore = file_exists($availPath) || file_exists($enablePath) || is_link($enablePath);
+        // A dangling sites-enabled link counts as "no site": a rollback then
+        // removes the new file and the dead link instead of keeping the new file.
+        $existedBefore = file_exists($availPath) || file_exists($enablePath);
         $prevConf = $existedBefore ? nginxReadSite($file, $targetPath) : '';
 
         // The helper picks the same target (sites-available, else a plain file in sites-enabled).
