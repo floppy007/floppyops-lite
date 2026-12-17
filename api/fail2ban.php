@@ -33,7 +33,7 @@ function handleFail2banAPI(string $action): bool {
         $names = array_filter(array_map('trim', explode(',', $m[1] ?? '')));
         $jails = [];
         foreach ($names as $name) {
-            $st = preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $name) ? runRootHelper('f2b-status', [$name])['out'] : '';
+            $st = preg_match('/\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\z/', $name) ? runRootHelper('f2b-status', [$name])['out'] : '';
             preg_match('/Currently failed:\s*(\d+)/', $st, $cf);
             preg_match('/Total failed:\s*(\d+)/', $st, $tf);
             preg_match('/Currently banned:\s*(\d+)/', $st, $cb);
@@ -152,12 +152,13 @@ function handleFail2banAPI(string $action): bool {
 
         $jail = $_POST['jail'] ?? '';
         $ip = $_POST['ip'] ?? '';
-        if (!preg_match('/^[\w-]+$/', $jail) || !filter_var($ip, FILTER_VALIDATE_IP)) {
+        if (!preg_match('/\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\z/', $jail) || !filter_var($ip, FILTER_VALIDATE_IP)) {
             echo json_encode(['ok' => false, 'error' => 'Ungültige Parameter']);
             return true;
         }
-        $out = rootHelperText(runRootHelper('f2b-unban', [$jail, $ip]));
-        echo json_encode(['ok' => true, 'output' => trim($out ?? '')]);
+        $r = runRootHelper('f2b-unban', [$jail, $ip]);
+        $out = rootHelperText($r);
+        echo json_encode($r['ok'] ? ['ok' => true, 'output' => $out] : ['ok' => false, 'error' => $out !== '' ? $out : 'Entsperren fehlgeschlagen']);
         return true;
     }
 

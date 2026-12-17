@@ -110,7 +110,9 @@ out="$(FLOPPYOPS_LITE_LIBEXEC="$LX" FLOPPYOPS_LITE_NGINX_DIR="$NX" upd --from "$
 # moves them into a root-only quarantine; nginx -t decides whether that stays.
 make_install "$T/inst5" 1.5.0
 NQ="$T/nginx-q"; mkdir -p "$NQ/sites-available" "$NQ/sites-enabled"
-printf '#!/bin/bash\nexit "$(cat %q 2>/dev/null || echo 0)"\n' "$T/nginx-rc" > "$T/nginx-stub"; chmod 755 "$T/nginx-stub"
+# nginx stub: exit code from nginx-rc; "after" = fails only once out-link is gone
+# (a config that worked before and breaks by moving entries aside).
+printf '#!/bin/bash\nrc="$(cat %q 2>/dev/null || echo 0)"\nif [[ "$rc" == after ]]; then [[ -L %q ]] && exit 0 || exit 1; fi\nexit "$rc"\n' "$T/nginx-rc" "$T/nginx-q/sites-enabled/out-link" > "$T/nginx-stub"; chmod 755 "$T/nginx-stub"
 setup_nq() {
     rm -rf "$NQ" "$T/state/nginx-quarantine"; mkdir -p "$NQ/sites-available" "$NQ/sites-enabled" "$T/outside"
     echo 'server {}' > "$NQ/sites-available/good"; ln -s ../sites-available/good "$NQ/sites-enabled/good"
@@ -145,10 +147,14 @@ $out"
 [[ "$(stat -c '%U:%G %a' "$T/outside/secret")" == "root:root 600" && "$(stat -c '%U:%G %a' "$T/outside/hl-target")" == "www-data:www-data 600" ]] \
     && pass "Quarantäne: Ziele ausserhalb unverändert (kein chown/chmod über Links)" || failt "Ziel verändert" "$(stat -c '%U:%G %a %n' "$T/outside/secret" "$T/outside/hl-target")"
 [[ "$out" == *"beiseitegelegt"* ]] && pass "Quarantäne wird protokolliert" || failt "kein Protokoll" "$out"
-setup_nq; echo 1 > "$T/nginx-rc"
+setup_nq; echo after > "$T/nginx-rc"
 out="$(FLOPPYOPS_LITE_NGINX_DIR="$NQ" FLOPPYOPS_LITE_NGINX_BIN="$T/nginx-stub" upd --from "$T/r151" --dir "$T/inst5" --no-system --reinstall)"; rc=$?
 [[ $rc -eq 0 && -L "$NQ/sites-enabled/out-link" && -d "$NQ/sites-enabled/subdir" && -f "$NQ/sites-available/hardlink" && "$out" == *"zurückgelegt"* ]] \
-    && pass "Quarantäne: bei fehlschlagendem nginx -t wird zurückgelegt" || failt "Rücknahme" "$out"
+    && pass "Quarantäne: bricht das Beiseitelegen nginx -t, wird zurückgelegt" || failt "Rücknahme" "$out"
+setup_nq; echo 1 > "$T/nginx-rc"
+out="$(FLOPPYOPS_LITE_NGINX_DIR="$NQ" FLOPPYOPS_LITE_NGINX_BIN="$T/nginx-stub" upd --from "$T/r151" --dir "$T/inst5" --no-system --reinstall)"; rc=$?
+[[ $rc -eq 0 && ! -L "$NQ/sites-enabled/out-link" && ! -e "$NQ/sites-available/hardlink" && "$out" != *"zurückgelegt"* && "$out" == *"schon vor dem Aufräumen"* ]] \
+    && pass "Quarantäne: war nginx -t vorher schon kaputt, bleibt alles beiseite" || failt "vorher kaputt" "$out"
 # The same function from setup.sh / the legacy path, sourced directly.
 setup_nq; echo 0 > "$T/nginx-rc"
 out="$(bash -c 'set -euo pipefail; source "$1/helpers/sudoers-rules.sh"; floppyops_secure_nginx_sites "$2" "$3" "$4"; echo RC=$?' _ "$REPO" "$NQ" "$T/state/nginx-quarantine" "$T/nginx-stub" 2>&1)"
@@ -161,6 +167,22 @@ rm -rf "$T/state/nginx-quarantine"
 
 out="$(SUDO_USER=www-data FLOPPYOPS_ROOT_HELPER_TEST_ROOT="$T" python3 -I "$LX/root-helper" nginx-test 2>&1)"
 [[ "$out" != *"$T"* ]] && pass "Test-Root des Helpers wird unter sudo ignoriert" || failt "Helper-Test-Root unter sudo" "$out"
+# Legacy path: the v1.5.0 updater (defines sync_release + run_root_cmd, no
+# install_root_helper) sources the new rules as root -> helper gets installed.
+# Plain source + emit (no updater functions) installs nothing.
+LEG="$T/legacy-helper/root-helper"
+out="$(bash -c 'sync_release(){ :; }; run_root_cmd(){ "$@"; }; source "$1/helpers/sudoers-rules.sh"; ROOT_HELPER_PATH="$2"; floppyops_secure_nginx_sites(){ echo SECURE-CALLED; }; emit_sudoers_rules >/dev/null' _ "$REPO" "$LEG" 2>&1)"
+[[ -x "$LEG" && "$(stat -c '%U %a' "$LEG")" == "root 755" && "$out" == *SECURE-CALLED* ]] \
+    && pass "v1.5.0-Updater als root: Helper wird beim Erzeugen der Regeln installiert" || failt "Legacy-Helper v1.5.0" "$out"
+rm -rf "$T/legacy-helper"
+out="$(bash -c 'sync_release(){ :; }; post_install(){ :; }; source "$1/helpers/sudoers-rules.sh"; ROOT_HELPER_PATH="$2"; floppyops_secure_nginx_sites(){ :; }; emit_sudoers_rules >/dev/null' _ "$REPO" "$LEG" 2>&1)"
+[[ -x "$LEG" ]] && pass "v1.5.1-Updater als root: Helper wird installiert" || failt "Legacy-Helper v1.5.1" "$out"
+rm -rf "$T/legacy-helper"
+out="$(bash -c 'source "$1/helpers/sudoers-rules.sh"; ROOT_HELPER_PATH="$2"; emit_sudoers_rules >/dev/null' _ "$REPO" "$LEG" 2>&1)"
+[[ ! -e "$LEG" ]] && pass "Nur sourcen und Regeln ausgeben installiert nichts" || failt "Legacy-Helper ohne Updater" "$out"
+out="$(bash -c 'sync_release(){ :; }; run_root_cmd(){ :; }; install_root_helper(){ :; }; source "$1/helpers/sudoers-rules.sh"; ROOT_HELPER_PATH="$2"; emit_sudoers_rules >/dev/null' _ "$REPO" "$LEG" 2>&1)"
+[[ ! -e "$LEG" ]] && pass "Neuer Updater: Shim installiert nichts" || failt "Shim im neuen Updater" "$out"
+rm -rf "$T/legacy-helper"
 # sudoers rules: valid, and the only wildcard rules are the helper and PAM.
 SUD="$(bash -c 'source "$1/helpers/sudoers-rules.sh"; emit_sudoers_rules' _ "$REPO")"
 echo "$SUD" > "$T/sudoers.check"
@@ -248,6 +270,23 @@ if [[ "${NETWORK:-0}" == "1" ]]; then
     [[ $rc -ne 0 && "$out" == *"MANIFEST fehlt"* && "$before" == "$after" ]] && pass "unsignierte GitHub-Tags werden abgelehnt, Installation unverändert" || failt "GitHub-Weg" "$out"
 fi
 
+# Panel vHost parser without a real nginx (stub nginx -t = ok): both brace
+# styles get the deny include, an unrecognised block is reported, not hidden.
+echo "nginx: vHost-Erkennung"
+NV="$T/nginx-vh"; mkdir -p "$NV/sites-available"
+printf '#!/bin/bash\nexit 0\n' > "$NV/nginx-ok"; chmod 755 "$NV/nginx-ok"
+printf 'server {\n    listen 8443 ssl;\n    root %s;\n}\n' "$T/inst" > "$NV/sites-available/a-same-line"
+printf 'server\n{\n    listen 8443 ssl;\n    root %s;\n}\n' "$T/inst" > "$NV/sites-available/b-next-line"
+printf 'server # comment\n\n  {\n    listen 80;\n    root %s;\n}\n' "$T/inst" > "$NV/sites-available/c-comment"
+out="$(FLOPPYOPS_LITE_NGINX_DIR="$NV" FLOPPYOPS_LITE_NGINX_BIN="$NV/nginx-ok" upd --dir "$T/inst" --nginx-harden 2>&1)"
+ndeny=0; for f in a-same-line b-next-line c-comment; do grep -q 'floppyops-lite-deny.conf' "$NV/sites-available/$f" && ndeny=$((ndeny+1)); done
+[[ $ndeny -eq 3 && "$out" == *"Interne Pfade gesperrt"* ]] && pass "Deny-Include bei beiden Klammerstilen gesetzt" || failt "Klammerstil" "$ndeny $out"
+printf 'map $x $y { default 0; }\nupstream u { server 127.0.0.1:1; }\nserver_names_hash_bucket_size 64;\n' > "$NV/sites-available/d-weird"
+printf '  root %s;\n' "$T/inst" >> "$NV/sites-available/d-weird"
+out="$(FLOPPYOPS_LITE_NGINX_DIR="$NV" FLOPPYOPS_LITE_NGINX_BIN="$NV/nginx-ok" upd --dir "$T/inst" --nginx-harden 2>&1)"
+[[ "$out" == *"NICHT gesperrt"*"d-weird"* && "$out" != *"Interne Pfade gesperrt"* ]] && pass "Nicht erkannter server-Block wird gemeldet" || failt "stille Lücke" "$out"
+rm -rf "$NV"
+
 if [[ -n "${NGINX_TEST_BIN:-}" ]]; then
     echo "nginx: Sperre und HTTPS-Weiterleitung"
     N="$T/nginx"; mkdir -p "$N/sites-available" "$N/logs" "$N/tmp" "$N/www"
@@ -263,8 +302,10 @@ server {
     location ~ \.php\$ { return 200 "PHP\n"; }
 }
 EOF
+    # Brace on its own line: the parser must still find this server block.
     cat > "$N/sites-available/server-admin-ssl" <<EOF
-server {
+server
+{
     listen 127.0.0.1:18443 ssl;
     server_name _;
     root $W;

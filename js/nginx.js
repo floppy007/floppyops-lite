@@ -363,7 +363,11 @@ async function saveSite() {
         toast('Wird gespeichert…');
         const res = await api('nginx-update', 'POST', { file, domains, alias_domains: aliasDomains, ip, port, ws, force_ssl: forceSsl, ssl, ssl_method: sslMethod, cf_token: cfToken, max_upload: maxUpload, timeout });
         if (res.ok) { toast('OK'); closeModal('editSiteModal'); loadNginx(); }
-        else { toast((res.error || 'Fehler') + (res.output ? ': ' + res.output.split('\n').slice(-3).join(' ') : ''), 'error'); }
+        else {
+            let msg = (res.error || 'Fehler') + (res.output ? ': ' + res.output.split('\n').slice(-3).join(' ') : '');
+            if (res.restored === false) msg += ' | Vorherige Config NICHT wiederhergestellt' + (res.restore_error ? ': ' + res.restore_error : '') + ', bitte Site prüfen';
+            toast(msg, 'error');
+        }
     } catch (e) { toast('Fehler: ' + e.message, 'error'); }
 }
 

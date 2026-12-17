@@ -49,7 +49,7 @@ function handleDashboardAPI(string $action): bool {
             $jails = $jm[1] ?? '';
             $jailList = array_filter(array_map('trim', explode(',', $jails)));
             foreach ($jailList as $j) {
-                if (!preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $j)) continue;
+                if (!preg_match('/\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\z/', $j)) continue;
                 $jStatus = runRootHelper('f2b-status', [$j])['out'];
                 preg_match('/Currently banned:\s*(\d+)/', $jStatus, $bm);
                 $totalBanned += (int)($bm[1] ?? 0);

@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.6.0 (2026-12-04): one root helper instead of sudo wildcards
+## v1.6.0 (2026-12-17): one root helper instead of sudo wildcards
 
 Everything the panel does as root now goes through one root-owned helper that checks every argument. The sudoers file shrinks from about 95 rules to three.
 
@@ -9,12 +9,12 @@ Everything the panel does as root now goes through one root-owned helper that ch
 - **sudoers.** www-data may run exactly the root helper, `floppyops-lite-update --panel` and the PAM helper. All per-tool rules (`certbot *`, `zfs *`, `pvesh *`, `tee …/*`, `cat …/*` and others) are gone.
 - **nginx site directories** (`sites-available`, `sites-enabled`) belong to `root:root 0755` again. Before, they were `root:www-data 0775`. `setup.sh` and `update.sh` set this, and existing vhost files are handed to root.
 - **Stricter checks in the helper** (from a review before release): nginx `listen` only on IP ports, TLS key/certificate files only from the certificate directories, more module directives that load files refused, no second vhost serving the panel directory, log paths only while `/var/log/nginx` is root-only; ZFS rollback/clone/clone-destroy refuse the host's own datasets and system mountpoints, clones stay next to their source; WireGuard configs may contain only ASCII outside comments; wildcard certificates only with DNS validation; interface names cannot start with `-`; enabling a `.list` repository uncomments only `deb` lines.
-- **nginx site directories** are cleaned up by one shared function in `setup.sh` and `update.sh`: stray symlinks, subdirectories and hard links are moved to `/var/lib/floppyops-lite/nginx-quarantine/` (put back if `nginx -t` fails). `setup.sh` installs the root helper from the source tree.
+- **nginx site directories** are cleaned up by one shared function in `setup.sh` and `update.sh`: stray symlinks, subdirectories and hard links are moved to `/var/lib/floppyops-lite/nginx-quarantine/` (put back only if they made a working `nginx -t` fail; a config that already failed before keeps them aside). `setup.sh` installs the root helper from the source tree.
 - Root writes no longer go through staging files in `/tmp`. WireGuard preshared keys reach `wg` through a 0600 temporary file the helper creates and removes, instead of a file www-data left in `/tmp`.
 
 ### Changed
 - PHP calls the helper through one function, `runRootHelper()`, with an argument array (no shell). JSON responses of the API are unchanged.
-- Requests the helper refuses return an error instead of reaching the tool. This affects edge cases that were accepted before: nginx files or fail2ban jails whose name starts with `-`, rolling back a vhost that contains directives the editor does not allow, saving a WireGuard config with a changed hook line outside the allowlist, and cloning a guest whose config uses a hookscript or `lxc.hook.*`, ZFS rollback of datasets mounted under `/var` (for example `/var/lib/vz`) or with `mountpoint=legacy`, and nginx sites with `root /var/www/$host`-style paths. The ZFS page now suggests clone targets in the source's parent dataset. Firewall rule comments and clone descriptions are sent as one line.
+- Requests the helper refuses return an error instead of reaching the tool. This affects edge cases that were accepted before: nginx files or fail2ban jails whose name starts with `-`, rolling back a vhost that contains directives the editor does not allow, saving a WireGuard config with a changed hook line outside the allowlist, and cloning a guest whose config uses a hookscript or `lxc.hook.*`, ZFS rollback of datasets mounted under `/var` (for example `/var/lib/vz`) or with `mountpoint=legacy`, and nginx sites with `root /var/www/$host`-style paths. ZFS clones must now land in the source's parent dataset (before, any dataset name was accepted), and the ZFS page suggests such a target. ZFS rollback and snapshot deletion refuse the host's own datasets (`ROOT`, system mountpoints). Firewall rule comments and clone descriptions are sent as one line.
 - Read-only `systemctl is-active` checks run without sudo.
 - New tests: `tests/root-helper.test.py` (every verb, valid calls and refusals, against a fake root) and more checks in `tests/update-signing.test.sh` (helper install, nginx directory permissions, sudoers rules).
 
@@ -32,8 +32,19 @@ Everything the panel does as root now goes through one root-owned helper that ch
 - Update check: the tag cache in `data/release-tags.json` is refreshed after 10 minutes, error answers are not cached, tags are sorted by version.
 - Root helper backups (`.bak-YmdHis`) get a numeric suffix instead of overwriting a backup made in the same second.
 
+### Fixed (review before release)
+- **Update button:** the updater runs in the background (`systemd-run`) and the panel follows its status. Before, the request waited for the whole run and ran into the 30-second FastCGI timeout on slow downloads.
+- **Update from v1.5.0:** the old updater also installs the root helper when it runs as root (cron or by hand). If it ran from the panel button as www-data, the panel says that one root run of `update.sh` finishes the update.
+- **nginx vhost update:** a write the helper refuses is reported, and a rollback that could not be written is reported as such (`restored: false`) instead of claiming success.
+- **nginx:** editing a site whose `sites-enabled` entry is a symlink to a file outside `sites-available` is refused with a message, instead of writing a new file that nginx does not load.
+- **Panel nginx hardening:** server blocks with the `{` on the next line are recognised; a panel vhost that still has no deny include is reported instead of "internal paths blocked".
+- **fail2ban:** jail names with a dot (`[web.example]`) work in the jail list, dashboard and unban; unban reports errors. Saving keeps entries of the current `jail.local` that are unchanged (for example an admin's own `action` or `destemail`), `journalmatch` is allowed, and a restored file keeps its file mode.
+- **ZFS:** deleting a snapshot of the host's own datasets is refused like rollback.
+- Help texts for fail2ban, the protocol label in the host firewall dialog and two details in `docs/ROOT-HELPER.md` corrected.
+
 ### Upgrade
 - From v1.5.1 the normal signed update is enough. The old updater installs the helper while it rewrites sudoers, so the panel keeps working right after the update.
+- From v1.5.0 the cron update (root) installs the helper as well. Started from the panel button, the update finishes with one root run of `update.sh`; the panel shows that hint until then.
 
 ## v1.5.1 (2026-12-02): signed updates
 

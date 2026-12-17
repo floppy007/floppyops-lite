@@ -840,7 +840,12 @@ def site_target(name):
         if os.path.islink(avail) or not os.path.isfile(avail):
             reject('sites-available/%s ist keine normale Datei' % name)
         return avail
-    if os.path.lexists(enabled) and not os.path.islink(enabled) and os.path.isfile(enabled):
+    if os.path.islink(enabled):
+        # A link whose target is not sites-available/NAME (that case returned
+        # above): writing a new sites-available file would leave nginx on the
+        # old target while the panel reports success.
+        reject('sites-enabled/%s ist ein Symlink außerhalb von sites-available, bitte direkt auf dem Host bearbeiten' % name)
+    if os.path.lexists(enabled) and os.path.isfile(enabled):
         return enabled
     return avail
 
@@ -1851,6 +1856,7 @@ def v_zfs_snapshot(args):
 def v_zfs_destroy_snapshot(args):
     nargs(args, 1)
     snap = snapshot(args[0])
+    zfs_guard(snap.split('@', 1)[0])
     rc, out, _ = zfs(['destroy', snap])
     finish(rc, out)
 
@@ -1926,7 +1932,7 @@ def v_zfs_retention(args):
 # ══════════════════════════════════════════════════════════
 # fail2ban
 # ══════════════════════════════════════════════════════════
-JAIL_RE = r'[A-Za-z0-9_][A-Za-z0-9_-]{0,63}'
+JAIL_RE = r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}'  # same as F2B_SECTION_RE
 F2B_LOG = '/var/log/fail2ban.log'
 
 
@@ -2009,11 +2015,37 @@ F2B_KEYS = {
     'banaction': f2b_banaction_ok,
     'chain': lambda v: bool(re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,29}', v)),
     'mode': lambda v: bool(re.fullmatch(r'[a-z]{1,20}', v)),
+    # systemd journal match for backend = systemd, e.g. _SYSTEMD_UNIT=ssh.service + _COMM=sshd
+    'journalmatch': lambda v: bool(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_=.@:/+ -]{0,499}', v)),
 }
 
 
-def validate_jail_local(content):
-    """Return None if CONTENT is an allowed jail.local, else the reason."""
+def jail_local_entries(content):
+    """(section, key, value) of every single-line entry in CONTENT. Used to let
+    unchanged entries of the jail.local on disk (root-owned, written by an
+    admin) through, even if the panel would not accept them as new input."""
+    found = set()
+    section = None
+    for raw in (content or '').split('\n'):
+        line = raw.rstrip('\r')
+        stripped = line.strip()
+        if stripped == '' or stripped[0] in '#;' or line[0] in ' \t':
+            continue
+        value_part = re.split(r'\s;', line, maxsplit=1)[0]
+        m = re.fullmatch(r'\[([^\]]*)\]', value_part.strip())
+        if m:
+            section = m.group(1)
+            continue
+        m = re.fullmatch(r'([^=:\s][^=:]*?)\s*[=:]\s*(.*?)\s*', value_part)
+        if m and section is not None:
+            found.add((section, m.group(1), m.group(2)))
+    return frozenset(found)
+
+
+def validate_jail_local(content, known=frozenset()):
+    """Return None if CONTENT is an allowed jail.local, else the reason.
+    KNOWN: (section, key, value) entries taken over unchanged from the file on
+    disk; they pass as they are (continuation lines of such entries do not)."""
     if '\x00' in content or re.search(r'[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]', content):
         return 'Steuerzeichen im Inhalt'
     section = None
@@ -2044,6 +2076,10 @@ def validate_jail_local(content):
         if not m:
             return '%s: erwartet "schlüssel = wert" oder [sektion]' % where
         key, value = m.group(1), m.group(2)
+        if section is not None and (section, key, value) in known:
+            # continuation lines are still checked, and only for logpath/ignoreip
+            last_key = key if key in F2B_MULTILINE else None
+            continue
         low = key.lower()
         if 'exec' in low or 'command' in low or low.startswith('action'):
             return '%s: Schlüssel "%s" nicht erlaubt (führt Befehle aus)' % (where, key[:64])
@@ -2067,7 +2103,9 @@ def v_f2b_write(args):
     content = read_stdin(256 * 1024)
     if '\r' in content:
         content = content.replace('\r\n', '\n')
-    err = validate_jail_local(content)
+    path = P(F2B_JAIL_LOCAL)
+    known = jail_local_entries(read_text(path)) if os.path.isfile(path) and not os.path.islink(path) else frozenset()
+    err = validate_jail_local(content, known)
     if err:
         reject('jail.local abgelehnt: ' + err)
     if content and not content.endswith('\n'):
@@ -2079,6 +2117,7 @@ def v_f2b_write(args):
         reject('%s fehlt (fail2ban nicht installiert?)' % F2B_DIR)
     existed = os.path.exists(path)
     old = read_text(path) if existed else None
+    old_mode = stat.S_IMODE(os.stat(path).st_mode) if existed else 0o644
     if existed:
         backup = backup_and_write(path, content)
     else:
@@ -2087,7 +2126,7 @@ def v_f2b_write(args):
 
     def restore():
         if existed:
-            atomic_write(path, old, 0o644)
+            atomic_write(path, old, old_mode)
             if backup:
                 remove_file(backup)  # same content as the restored file
         else:

@@ -15,7 +15,9 @@
 # Usage:
 #   floppyops-lite-update                 update to the newest signed release
 #   floppyops-lite-update --cron          same, for the cron job
-#   floppyops-lite-update --panel         same, started from the panel (sudo)
+#   floppyops-lite-update --panel         same, started from the panel (sudo);
+#                                         runs in the background (systemd-run),
+#                                         progress in update-status.json
 #   floppyops-lite-update --from DIR      install a signed release tree from DIR
 #   floppyops-lite-update --verify DIR    only check the signature of DIR
 #   floppyops-lite-update --migrate-only  set up key, updater and permissions
@@ -100,7 +102,7 @@ json_escape() {
     printf '%s' "$s"
 }
 
-# result: ok | up-to-date | migrated | verify-failed | error
+# result: ok | up-to-date | migrated | verify-failed | error | running
 write_status() {
     local result="$1" message="$2" latest="${3:-}"
     [[ "$NO_SYSTEM" == "1" && -z "${FLOPPYOPS_LITE_STATE_DIR:-}" ]] && return 0
@@ -600,10 +602,18 @@ vhost_awk() {
     function count(s, ch,   n, i) { n = 0; for (i = 1; i <= length(s); i++) if (substr(s, i, 1) == ch) n++; return n }
     { line[NR] = $0 }
     END {
-        depth = 0; inblock = 0
+        depth = 0; inblock = 0; pending = 0
         for (i = 1; i <= NR; i++) {
             s = strip(line[i])
-            if (!inblock && depth == 0 && s ~ /^[ \t]*server[ \t]*\{/) { inblock = 1; bstart = i; rootl = 0; plain = 0; hasdeny = 0; hasredir = 0; nports = 0 }
+            # "server {" on one line, or "server" with "{" on a following line
+            start = 0
+            if (!inblock && depth == 0) {
+                if (s ~ /^[ \t]*server[ \t]*\{/) start = 1
+                else if (pending && s ~ /^[ \t]*\{/) start = 1
+                else if (s ~ /^[ \t]*server[ \t]*$/) pending = 1
+                else if (s !~ /^[ \t]*$/) pending = 0
+            }
+            if (start) { pending = 0; inblock = 1; bstart = i; rootl = 0; plain = 0; hasdeny = 0; hasredir = 0; nports = 0 }
             if (inblock) {
                 t = s; gsub(/^[ \t]+|[ \t;]+$/, "", t); split(t, w, /[ \t]+/)
                 if (w[1] == "root" && (w[2] == root || w[2] == root "/")) rootl = i
@@ -692,7 +702,17 @@ nginx_harden() {
         fi
         [[ ${#changed[@]} -gt 0 ]] && ok "Panel-vHost angepasst (${#changed[@]} Datei(en))"
         [[ "$redirect" == "1" ]] && ok "HTTP leitet auf HTTPS (Port $port) um"
-        ok "Interne Pfade gesperrt"
+        # Only claim what is really in place: a server block the parser did
+        # not recognise gets no deny include.
+        local missing=()
+        for f in "${files[@]}"; do
+            grep -qF "include $DENY_SNIPPET;" "$f" || missing+=("$f")
+        done
+        if [[ ${#missing[@]} -gt 0 ]]; then
+            warn "Interne Pfade NICHT gesperrt in: ${missing[*]} (server-Block nicht erkannt). Bitte 'include $DENY_SNIPPET;' von Hand in den server-Block mit 'root $INSTALL_DIR;' setzen"
+        else
+            ok "Interne Pfade gesperrt"
+        fi
         return 0
     fi
     local entry
@@ -736,6 +756,8 @@ SOURCE_DIR=""
 REINSTALL=0
 NO_SYSTEM=0
 DEFER_RELOAD=0
+DETACH=0
+PANEL_RUN=0
 SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 SCRIPT_DIR="$(dirname "$SCRIPT_PATH")"
 ORIG_ARGS=("$@")
@@ -743,7 +765,9 @@ ORIG_ARGS=("$@")
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --cron)          MODE="update"; shift ;;
-        --panel)         MODE="update"; DEFER_RELOAD=1; shift ;;
+        --panel)         MODE="update"; DEFER_RELOAD=1; DETACH=1; shift ;;
+        # internal: the background run started by --panel (root only)
+        --panel-run)     MODE="update"; PANEL_RUN=1; shift ;;
         --from)          MODE="from"; SOURCE_DIR="${2:-}"; shift 2 ;;
         --verify)        MODE="verify"; SOURCE_DIR="${2:-}"; shift 2 ;;
         --migrate-only)  MODE="migrate"; shift ;;
@@ -785,7 +809,28 @@ fi
 
 mkdir -p "$STATE_DIR"
 exec 9>"$STATE_DIR/update.lock"
-flock -n 9 || { echo "Ein anderes Update läuft gerade." >&2; exit 1; }
+if ! flock -n 9; then
+    # The panel waits for a new status; leave one instead of "running".
+    [[ "$PANEL_RUN" == "1" ]] && write_status error "Ein anderes Update lief gerade, bitte später erneut starten" ""
+    echo "Ein anderes Update läuft gerade." >&2
+    exit 1
+fi
+
+# The panel answers within 30 s (fastcgi_read_timeout), an update can take
+# longer. So --panel hands the run to systemd and returns; the panel follows
+# update-status.json. Without systemd-run it runs inline as before.
+if [[ "$DETACH" == "1" && "$NO_SYSTEM" != "1" ]] && command -v systemd-run >/dev/null 2>&1; then
+    write_status running "Update läuft" ""
+    exec 9>&-
+    if systemd-run --unit "floppyops-lite-update-$(date +%s)" --collect --quiet --no-block \
+            "$SBIN_PATH" --panel-run --dir "$INSTALL_DIR"; then
+        echo "Update im Hintergrund gestartet (journalctl -u 'floppyops-lite-update-*')"
+        exit 0
+    fi
+    warn "systemd-run fehlgeschlagen, Update läuft direkt"
+    exec 9>"$STATE_DIR/update.lock"
+    flock -n 9 || { echo "Ein anderes Update läuft gerade." >&2; exit 1; }
+fi
 
 echo -e "${BOLD}FloppyOps Lite: Update${NC} ($(date '+%F %T %Z'))"
 echo "  Installation: $INSTALL_DIR, Version v$(installed_version)"

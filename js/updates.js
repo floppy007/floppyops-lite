@@ -12,6 +12,7 @@ const UPD_TEXT = {
     appUpdating: T.updates_app_updating,
     appReloading: T.updates_app_reload,
     appUpdateFailed: T.updates_app_update_failed,
+    appUpdateTimeout: T.updates_app_update_timeout,
     systemUpdateFailed: T.updates_system_update_failed,
     systemCurrent: T.updates_system_current,
     updatesAvailable: T.updates_count_available,
@@ -304,6 +305,22 @@ function renderUpdaterStatus(app) {
     return '<div style="display:flex;justify-content:space-between;gap:12px"><span style="color:var(--text3)">' + UPD_TEXT.lastRun + ':</span><span style="text-align:right">' + escapeHtml(when) + ', ' + escapeHtml(last.message || last.result) + '</span></div>';
 }
 
+// Poll update-pull-status until the background run has written a result
+// (at most 20 minutes). Returns {ok, output} like update-pull.
+async function waitForAppUpdate(startedAt) {
+    const done = ['ok', 'up-to-date', 'migrated'];
+    for (let i = 0; i < 400; i++) {
+        await new Promise(r => setTimeout(r, 3000));
+        let st;
+        try { st = await api('update-pull-status'); } catch (e) { continue; } // PHP-FPM reload
+        const last = st && st.last;
+        if (!last || last.result === 'running') continue;
+        if (last.time < startedAt) continue;
+        return { ok: done.includes(last.result), output: last.message || last.result };
+    }
+    return { ok: false, output: UPD_TEXT.appUpdateTimeout };
+}
+
 async function appUpdate(btnEl) {
     const btn = btnEl || null;
     if (btn) {
@@ -311,7 +328,9 @@ async function appUpdate(btnEl) {
         btn.innerHTML = '<span class="spinner-small"></span> ' + UPD_TEXT.appUpdating;
     }
     try {
-        const res = await api('update-pull', 'POST');
+        let res = await api('update-pull', 'POST');
+        // The updater runs in the background (update.sh --panel): follow its status.
+        if (res.ok && res.last && res.last.result === 'running') res = await waitForAppUpdate(res.last.time);
         if (res.ok) { toast(UPD_TEXT.appReloading); setTimeout(() => location.reload(), 1500); }
         else {
             toast(UPD_TEXT.appUpdateFailed + ': ' + (res.output || ''), 'error');

@@ -73,7 +73,7 @@ and validates `/etc/sudoers.d/server-admin`.
 
 ---
 
-## v1.6.0 (2026-12-04)
+## v1.6.0 (2026-12-17)
 
 ### DE: Deutsch
 
@@ -84,9 +84,11 @@ and validates `/etc/sudoers.d/server-admin`.
 - Die sudoers-Datei enthält nur noch drei Regeln: den Root-Helper, den Updater und den PAM-Login.
 - Die nginx-Verzeichnisse `sites-available` und `sites-enabled` gehören wieder root.
 - Bedienung und Anzeige im Panel bleiben gleich. Einzelne Sonderfälle, die bisher durchgingen, lehnt das Panel jetzt mit einer Meldung ab, etwa das Klonen eines Gasts mit Hookscript.
+- Das Update über den Button läuft im Hintergrund weiter, das Panel zeigt das Ergebnis, sobald es da ist.
 
 **Update**
 - Ab v1.5.1 genügt das normale Update. Der Helper wird dabei mit installiert.
+- Ab v1.5.0 installiert das automatische Update (Cron) den Helper ebenfalls. Wurde über den Button aktualisiert, schließt ein einmaliger Aufruf von `update.sh` als root das Update ab; das Panel weist bis dahin darauf hin.
 
 ### EN: English
 
@@ -97,9 +99,11 @@ and validates `/etc/sudoers.d/server-admin`.
 - The sudoers file holds three rules: the root helper, the updater and the PAM login.
 - The nginx directories `sites-available` and `sites-enabled` belong to root again.
 - The panel looks and works the same. A few edge cases that used to go through are now refused with a message, for example cloning a guest that uses a hookscript.
+- An update started with the button keeps running in the background; the panel shows the result when it is there.
 
 **Update**
 - From v1.5.1 the normal update is enough. It installs the helper as well.
+- From v1.5.0 the automatic update (cron) installs the helper too. After an update through the button, one run of `update.sh` as root finishes it; until then the panel says so.
 
 ---
 

@@ -145,6 +145,12 @@ function runRootHelper(string $verb, array $args = [], ?string $stdin = null): a
     if ($cmd === null) {
         return ['ok' => false, 'code' => 127, 'out' => '', 'err' => 'sudo fehlt'];
     }
+    if (!is_file(ROOT_HELPER)) {
+        // Update from v1.5.x through the panel button: the old updater ran as
+        // www-data and could not install the helper. One root run finishes it.
+        return ['ok' => false, 'code' => 127, 'out' => '',
+            'err' => 'Root-Helper fehlt (' . ROOT_HELPER . '). Update bitte einmal als root abschließen: bash ' . __DIR__ . '/update.sh'];
+    }
     $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/');
     if (!is_resource($proc)) {
         return ['ok' => false, 'code' => 127, 'out' => '', 'err' => 'root-helper konnte nicht gestartet werden'];
@@ -2575,7 +2581,7 @@ select { color-scheme: dark; }
                         <li>Gebannte IPs werden aufgelistet und können per Klick entbannt werden</li>
                     </ul>
                     <h4>Config-Editor:</h4>
-                    <p>Die jail.local und Filter-Konfigurationen können direkt im Browser bearbeitet werden. Nach dem Speichern wird Fail2ban automatisch neu gestartet.</p>
+                    <p>Die jail.local kann direkt im Browser bearbeitet werden, Filter-Dateien sind nur lesbar. Beim Speichern wird die Konfiguration geprüft und Fail2ban neu geladen; schlägt das fehl, wird die vorherige jail.local wiederhergestellt.</p>
                     <h4>Ban-Log:</h4>
                     <p>Zeigt die letzten Einträge aus dem Fail2ban-Log mit Zeitstempel, Jail und IP-Adresse.</p>
                 '],
@@ -2786,7 +2792,7 @@ select { color-scheme: dark; }
                         <li>Banned IPs are listed and can be unbanned with one click</li>
                     </ul>
                     <h4>Config Editor:</h4>
-                    <p>Edit jail.local and filter configurations directly in the browser. Fail2ban is automatically restarted after saving.</p>
+                    <p>Edit jail.local directly in the browser; filter files are read-only. Saving checks the configuration and reloads Fail2ban; if that fails, the previous jail.local is restored.</p>
                     <h4>Ban Log:</h4>
                     <p>Shows recent entries from the Fail2ban log with timestamp, jail and IP address.</p>
                 '],
@@ -3044,7 +3050,7 @@ foreach ($defaultRules as $i => $r):
             </div>
             <div style="display:grid;grid-template-columns:1fr 2fr;gap:10px;margin-bottom:10px">
                 <div class="form-group" style="margin:0">
-                    <label class="form-label">Protocol</label>
+                    <label class="form-label"><?= __('fw_proto') ?></label>
                     <select class="form-input" id="sarProto"><option value="tcp">TCP</option><option value="udp">UDP</option></select>
                 </div>
                 <div class="form-group" style="margin:0">

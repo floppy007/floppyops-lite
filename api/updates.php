@@ -6,14 +6,14 @@
  * neue Versionen, verwaltet PVE-Repos (Enterprise/No-Sub), apt upgrade,
  * Auto-Update Crons fuer App und System.
  *
- * Endpoints: update-check, update-pull, repo-check, repo-toggle, repo-add-nosub, apt-check, apt-refresh, apt-upgrade, app-auto-update-save, app-auto-update-status, auto-update-save, auto-update-status
+ * Endpoints: update-check, update-pull, update-pull-status, repo-check, repo-toggle, repo-add-nosub, apt-check, apt-refresh, apt-upgrade, app-auto-update-save, app-auto-update-status, auto-update-save, auto-update-status
  */
 
 /**
  * Self-Update, Repositories, System-Updates (apt) und Auto-Update Crons.
  * Prueft GitHub auf neue Versionen, verwaltet PVE-Repos, apt upgrade.
  *
- * Endpoints: update-check, update-pull, repo-check, repo-toggle, repo-add-nosub, apt-check, apt-refresh, apt-upgrade, app-auto-update-save, app-auto-update-status, auto-update-save, auto-update-status
+ * Endpoints: update-check, update-pull, update-pull-status, repo-check, repo-toggle, repo-add-nosub, apt-check, apt-refresh, apt-upgrade, app-auto-update-save, app-auto-update-status, auto-update-save, auto-update-status
  *
  * @param string $action Der API-Action-Name
  * @return bool true wenn behandelt
@@ -55,13 +55,31 @@ function liteUpdaterMissingHint(): string {
         . dirname(__DIR__) . '/update.sh';
 }
 
+// True while an updater run holds its lock (update.sh: flock on update.lock).
+function liteUpdaterRunning(): bool {
+    $fh = @fopen(dirname(LITE_UPDATER_STATUS) . '/update.lock', 'r');
+    if ($fh === false) return false;
+    $free = flock($fh, LOCK_SH | LOCK_NB);
+    if ($free) flock($fh, LOCK_UN);
+    fclose($fh);
+    return !$free;
+}
+
 function readUpdaterStatus(): ?array {
     $raw = @file_get_contents(LITE_UPDATER_STATUS);
     $data = $raw ? json_decode($raw, true) : null;
     if (!is_array($data)) return null;
+    $result = (string)($data['result'] ?? '');
+    $time = (int)($data['time'] ?? 0);
+    // "running" without a run holding the lock for a while: the background
+    // run ended without writing a result (killed, crashed early).
+    if ($result === 'running' && !liteUpdaterRunning() && time() - $time > 60) {
+        return ['time' => $time, 'result' => 'error', 'installed' => (string)($data['installed'] ?? ''),
+            'latest' => '', 'message' => "Update abgebrochen, Details: journalctl -u 'floppyops-lite-update-*'"];
+    }
     return [
-        'time' => (int)($data['time'] ?? 0),
-        'result' => (string)($data['result'] ?? ''),
+        'time' => $time,
+        'result' => $result,
         'installed' => (string)($data['installed'] ?? ''),
         'latest' => (string)($data['latest'] ?? ''),
         'message' => (string)($data['message'] ?? ''),
@@ -209,6 +227,12 @@ function handleUpdatesAPI(string $action): bool {
         }
         $res = runLiteUpdateCommand($cmd);
         echo json_encode(['ok' => $res['ok'], 'output' => $res['output'], 'last' => readUpdaterStatus()]);
+        return true;
+    }
+
+    // GET: state of the updater run started by update-pull (runs in the background)
+    if ($action === 'update-pull-status') {
+        echo json_encode(['ok' => true, 'last' => readUpdaterStatus(), 'running' => liteUpdaterRunning()]);
         return true;
     }
 

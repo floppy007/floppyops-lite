@@ -412,6 +412,11 @@ def t_nginx():
     os.symlink('/etc/shadow', R.p('/etc/nginx/sites-enabled/shadow'))
     rc, out, _ = h('nginx-site-read', 'shadow')
     ok(rc == 1 and out == '', 'nginx-site-read folgt keinem Symlink aus sites-available heraus')
+    R.write('/opt/other/site.conf', 'server {}\n')
+    os.symlink(R.p('/opt/other/site.conf'), R.p('/etc/nginx/sites-enabled/outside'))
+    rejected('sites-enabled-Symlink nach außen (kein stiller Neuanlage-Pfad)', 'nginx-site-write', 'outside',
+             stdin='server {\n    listen 80;\n}\n', expect='Symlink')
+    ok(not R.exists('/etc/nginx/sites-available/outside'), 'sites-enabled-Symlink nach außen: keine neue Datei in sites-available')
     # test / reload
     R.stub('nginx', out='nginx: the configuration file /etc/nginx/nginx.conf syntax is ok\n'
            'nginx: configuration file /etc/nginx/nginx.conf test is successful\n')
@@ -723,6 +728,7 @@ def t_zfs():
     calls = argv_of(R.calls())
     ok(calls == [
         ['zfs', 'snapshot', 'rpool/data/subvol-100-disk-0@manual-2026-12-04_120000'],
+        ['zfs', 'get', '-H', '-o', 'value', 'mountpoint', 'rpool/data'],
         ['zfs', 'destroy', 'rpool/data@zfs-auto-snap_daily-2026-12-01-0000'],
         ['zfs', 'get', '-H', '-o', 'value', 'mountpoint', 'rpool/data'],
         ['zfs', 'rollback', '-r', 'rpool/data@before update'],
@@ -735,6 +741,9 @@ def t_zfs():
         ['zpool', 'list', '-Hp', '-o', 'name,size,alloc,free,health,frag,cap']], 'zfs-Verben feste argv', calls)
     rejected('zfs destroy ohne @ (Dataset)', 'zfs-destroy-snapshot', 'rpool/data')
     rejected('zfs destroy -r', 'zfs-destroy-snapshot', '-r')
+    rejected('zfs destroy Snapshot des Host-Systems (ROOT)', 'zfs-destroy-snapshot', 'rpool/ROOT/pve-1@vor-upgrade', expect='ROOT')
+    R.zfs_mp('rpool/sys', '/var')
+    rejected('zfs destroy Snapshot eines System-Mountpoints', 'zfs-destroy-snapshot', 'rpool/sys@x')
     rejected('zfs Name mit führendem -', 'zfs-rollback', '-Rf@x')
     rejected('zfs Dataset mit ..', 'zfs-clone', 'rpool/a@s', 'rpool/../x')
     rejected('zfs Dataset mit Leerzeichen', 'zfs-snapshot', 'rpool/a b', 'x')
@@ -806,6 +815,12 @@ def t_f2b():
     rejected('f2b Jail mit Leerzeichen', 'f2b-unban', 'sshd banip', '1.2.3.4')
     rejected('f2b IP ungültig', 'f2b-unban', 'sshd', '1.2.3.4 --help')
     rejected('f2b Jail mit Option', 'f2b-status', '--dp')
+    R.calls()
+    h('f2b-status', 'web.example')
+    h('f2b-unban', 'web.example', '192.0.2.1')
+    ok(argv_of(R.calls()) == [['fail2ban-client', 'status', 'web.example'],
+                              ['fail2ban-client', 'set', 'web.example', 'unbanip', '192.0.2.1']],
+       'f2b Jail mit Punkt (wie [web.example] in jail.local)')
     # f2b-write: jail.local through an allowlist, test + reload, restore on failure
     R.write('/etc/fail2ban/action.d/nftables.conf', '[Definition]\n')
     R.write('/etc/fail2ban/action.d/iptables-multiport.conf', '[Definition]\n')
@@ -890,6 +905,28 @@ def t_f2b():
         rejected('f2b-write ' + name, 'f2b-write', stdin=text)
     ok(R.read(J) == current, 'f2b-write: abgelehnte Inhalte ändern jail.local nicht')
     os.unlink(R.p('/var/log/etc-link'))
+    # failed reload: the old file comes back with its own mode
+    os.chmod(R.p(J), 0o600)
+    R.stub_argv(['fail2ban-client', 'reload'], rc=1, out='ERROR reload\n')
+    rc, out, err = h('f2b-write', stdin=current.replace('maxretry = 5', 'maxretry = 7'))
+    ok(rc == 1 and R.read(J) == current and mode_of(J) == 0o600, 'f2b-write: Rücknahme behält den Dateimodus (0600)', out + err)
+    R.clear_stubs()
+    os.chmod(R.p(J), 0o644)
+    # lines the admin wrote on the host (action, destemail) block nothing as
+    # long as they stay unchanged; moved or new ones are refused
+    admin = ('[DEFAULT]\ndestemail = admin@example.com\nbantime = 1h\n\n'
+             '[sshd]\nenabled = true\naction = %(action_mwl)s\njournalmatch = _SYSTEMD_UNIT=ssh.service + _COMM=sshd\n\n'
+             '[other]\nenabled = false\n')
+    R.write(J, admin)
+    rc, out, err = h('f2b-write', stdin=admin.replace('bantime = 1h', 'bantime = 2h'))
+    ok(rc == 0 and 'bantime = 2h' in R.read(J), 'f2b-write: unveränderte Admin-Zeilen (action, destemail) blockieren nicht', out + err)
+    cur = R.read(J)
+    rejected('f2b-write action in andere Sektion verschoben', 'f2b-write',
+             stdin=cur + 'action = %(action_mwl)s\n')
+    rejected('f2b-write action geändert', 'f2b-write', stdin=cur.replace('%(action_mwl)s', '%(action_mw)s'))
+    rejected('f2b-write destemail geändert', 'f2b-write', stdin=cur.replace('admin@example.com', 'x@evil.example'))
+    rejected('f2b-write journalmatch mit Steuerzeichen-Ersatz', 'f2b-write', stdin='[sshd]\njournalmatch = a;b\n')
+    ok(R.read(J) == cur, 'f2b-write: abgelehnte Änderungen an Admin-Zeilen lassen die Datei unverändert')
     R.write('/var/log/fail2ban.log', ''.join('line %d\n' % i for i in range(200)))
     rc, out, _ = h('f2b-log')
     ok(rc == 0 and out.splitlines()[0] == 'line 120' and len(out.splitlines()) == 80, 'f2b-log letzte 80 Zeilen')

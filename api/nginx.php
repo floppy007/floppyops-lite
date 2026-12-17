@@ -1109,10 +1109,22 @@ function handleNginxAPI(string $action): bool {
         $prevConf = nginxReadSite($file, $targetPath);
 
         // The helper picks the same target (sites-available, else a plain file in sites-enabled).
-        $writeConf = function (string $conf) use ($file): void {
-            nginxWriteSite($file, $conf);
+        // The helper validates every write and can refuse it; nothing here may
+        // assume a write happened.
+        $writeConf = function (string $conf) use ($file): array {
+            return nginxWriteSite($file, $conf);
         };
         $testReload = 'nginxTestReload';
+        // Put the previous config back. Says whether that worked, so the answer
+        // never claims a rollback that the helper refused.
+        $rollback = function () use ($writeConf, $testReload, $prevConf): array {
+            if ($prevConf === '') return ['restored' => false, 'restore_error' => 'Vorherige Config nicht lesbar'];
+            $w = $writeConf($prevConf);
+            if (!$w['ok']) return ['restored' => false, 'restore_error' => $w['out']];
+            $testReload();
+            return ['restored' => true];
+        };
+        $staged = false;
 
         if ($withSsl) {
             // CF-Token (DNS-01) sicherstellen.
@@ -1177,27 +1189,33 @@ function handleNginxAPI(string $action): bool {
                 // lieber gegen die bestehende Config validieren (certbot --nginx hängt die
                 // Challenge an die vorhandenen Server-Blöcke). DNS-01 braucht kein Staging.
                 if ($sslMethod === 'nginx' && strpos($prevConf, 'listen 443 ssl') === false) {
-                    $writeConf(nginxBuildSiteConfig($confOpts + ['stage' => true]));
+                    $w = $writeConf(nginxBuildSiteConfig($confOpts + ['stage' => true]));
+                    if (!$w['ok']) {
+                        echo json_encode(['ok' => false, 'error' => 'Staging-Config abgelehnt: ' . $w['out']]); return true; }
+                    $staged = true;
                     $st = $testReload();
-                    if (!$st['ok']) { $writeConf($prevConf); $testReload();
-                        echo json_encode(['ok' => false, 'error' => 'Staging-Config ungültig: ' . $st['out']]); return true; }
+                    if (!$st['ok']) {
+                        echo json_encode(['ok' => false, 'error' => 'Staging-Config ungültig: ' . $st['out']] + $rollback()); return true; }
                 }
                 $acq = nginxAcquireCert($mainDomain, $certDomains, $sslMethod, $credFile, $forceReissue);
                 if (!$acq['ok']) {
-                    $writeConf($prevConf); $testReload();
-                    echo json_encode(['ok' => false, 'error' => 'Zertifikat konnte nicht bezogen werden', 'output' => trim($acq['output'])]);
+                    echo json_encode(['ok' => false, 'error' => 'Zertifikat konnte nicht bezogen werden', 'output' => trim($acq['output'])] + $rollback());
                     return true;
                 }
             }
-            $writeConf(nginxBuildSiteConfig($confOpts + ['ssl' => true]));
+            $w = $writeConf(nginxBuildSiteConfig($confOpts + ['ssl' => true]));
         } else {
-            $writeConf(nginxBuildSiteConfig($confOpts + ['ssl' => false]));
+            $w = $writeConf(nginxBuildSiteConfig($confOpts + ['ssl' => false]));
+        }
+        if (!$w['ok']) {
+            // Nothing new was written; a staging config from above is undone.
+            echo json_encode(['ok' => false, 'error' => 'Config abgelehnt: ' . $w['out']] + ($staged ? $rollback() : []));
+            return true;
         }
 
         $tr = $testReload();
         if (!$tr['ok']) {
-            $writeConf($prevConf); $testReload();
-            echo json_encode(['ok' => false, 'error' => 'Nginx-Config ungueltig: ' . $tr['out']]);
+            echo json_encode(['ok' => false, 'error' => 'Nginx-Config ungueltig: ' . $tr['out']] + $rollback());
             return true;
         }
 

@@ -43,19 +43,25 @@ emit_sudoers_rules() {
 }
 
 # Updates from v1.5.x run the OLD updater, which knows nothing about the root
-# helper but sources this file from the new, signature-checked release tree.
-# In that one case install the helper here, otherwise the new sudoers rule
-# would point to a missing file until the next update. The new updater
-# (install_root_helper defined) and setup.sh install it themselves; plain
-# "source + emit" (tests, visudo checks) does nothing.
+# helper but sources this file from the release tree it just synced. In that
+# one case install the helper here, otherwise the new sudoers rule would point
+# to a missing file until the next update. The old updaters (v1.5.0 and
+# v1.5.1) are recognised by their own functions: both define sync_release and
+# run_root_cmd (v1.5.0) or post_install (v1.5.1), none defines
+# install_root_helper. The new updater and setup.sh install the helper
+# themselves; plain "source + emit" (tests, visudo checks) does nothing.
+# When the old updater runs as www-data (panel button) the helper cannot be
+# installed here; the panel then says so (index.php, runRootHelper) and the
+# next root run of update.sh (cron or by hand) finishes the migration.
 _floppyops_legacy_install_root_helper() {
     [[ ${EUID:-$(id -u)} -eq 0 ]] || return 0
-    declare -F post_install >/dev/null 2>&1 || return 0
     declare -F install_root_helper >/dev/null 2>&1 && return 0
+    declare -F sync_release >/dev/null 2>&1 || return 0
+    declare -F run_root_cmd >/dev/null 2>&1 || declare -F post_install >/dev/null 2>&1 || return 0
     local src
     src="$(dirname "${BASH_SOURCE[0]}")/root-helper.py"
     [[ -f "$src" ]] || return 0
-    mkdir -p /usr/local/libexec/floppyops-lite >&2
+    mkdir -p "$(dirname "$ROOT_HELPER_PATH")" >&2
     install -o root -g root -m 0755 "$src" "$ROOT_HELPER_PATH" >&2 || return 0
     floppyops_secure_nginx_sites /etc/nginx /var/lib/floppyops-lite/nginx-quarantine nginx >&2 || true
 }
@@ -70,7 +76,8 @@ _floppyops_legacy_install_root_helper() {
 #   * directories, other -> moved aside
 # "Moved aside" means into a root-only quarantine directory
 # (QUARANTINE_BASE/<timestamp>/sites-*/NAME), with a log line. If anything was
-# moved and `nginx -t` fails afterwards, the moved entries are put back.
+# moved and `nginx -t` fails afterwards although it passed before, the moved
+# entries are put back. A config that was already broken keeps them aside.
 #
 #   floppyops_secure_nginx_sites NGINX_DIR QUARANTINE_BASE [NGINX_BIN]
 #
@@ -113,6 +120,13 @@ floppyops_secure_nginx_sites() {
         fi
     done
     [[ -d "$avail" && ! -L "$avail" ]] && real_avail="$(realpath -e -- "$avail")"
+    # nginx -t before anything is moved: only a config that worked before can
+    # be broken by moving entries aside, so only then are they put back.
+    local base_ok=0 have_nbin=0
+    if command -v "$nbin" >/dev/null 2>&1; then
+        have_nbin=1
+        "$nbin" -t >/dev/null 2>&1 && base_ok=1
+    fi
 
     # Pass 1: everything that is not a symlink.
     for d in "$avail" "$en"; do
@@ -152,7 +166,7 @@ floppyops_secure_nginx_sites() {
     done
 
     if [[ ${#moved[@]} -gt 0 ]]; then
-        if command -v "$nbin" >/dev/null 2>&1 && ! "$nbin" -t >/dev/null 2>&1; then
+        if [[ "$have_nbin" == 1 && "$base_ok" == 1 ]] && ! "$nbin" -t >/dev/null 2>&1; then
             local m
             for m in "${moved[@]}"; do
                 mv -T -- "${m#*|}" "${m%%|*}" && _fo_log "zurückgelegt (nginx -t schlug fehl): ${m%%|*}"
@@ -160,6 +174,9 @@ floppyops_secure_nginx_sites() {
             _fo_log "WARNUNG: nginx -t schlug ohne die beiseitegelegten Einträge fehl, alles zurückgelegt; bitte von Hand prüfen"
         else
             _fo_log "${#moved[@]} Eintrag/Einträge nach $qdir beiseitegelegt"
+            if [[ "$have_nbin" == 1 && "$base_ok" == 0 ]]; then
+                _fo_log "WARNUNG: nginx -t schlug schon vor dem Aufräumen fehl; Einträge bleiben in der Quarantäne, bitte nginx-Konfiguration prüfen"
+            fi
         fi
     fi
     [[ "$changed" == "1" ]] && _fo_log "Site-Verzeichnisse und -Dateien gehören root (0755/0644)"
