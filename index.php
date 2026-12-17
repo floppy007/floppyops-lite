@@ -1886,6 +1886,13 @@ select { color-scheme: dark; }
     </header>
     <!-- ─ Content ─────────────────────────────────────── -->
     <div class="content">
+<?php if (!is_file(ROOT_HELPER)): ?>
+        <div class="updates-banner updates-banner-danger" role="alert" style="display:block">
+            <strong><?= __('root_helper_missing_title') ?></strong>
+            <?= __('root_helper_missing_text') ?>
+            <code>bash <?= htmlspecialchars(__DIR__ . '/update.sh') ?></code>
+        </div>
+<?php endif; ?>
 
         <!-- Dashboard -->
         <div class="tab-panel active" id="panel-dashboard">

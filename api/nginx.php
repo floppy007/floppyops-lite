@@ -1199,7 +1199,8 @@ function handleNginxAPI(string $action): bool {
                 }
                 $acq = nginxAcquireCert($mainDomain, $certDomains, $sslMethod, $credFile, $forceReissue);
                 if (!$acq['ok']) {
-                    echo json_encode(['ok' => false, 'error' => 'Zertifikat konnte nicht bezogen werden', 'output' => trim($acq['output'])] + $rollback());
+                    // Without a staging write the site file was never touched.
+                    echo json_encode(['ok' => false, 'error' => 'Zertifikat konnte nicht bezogen werden', 'output' => trim($acq['output'])] + ($staged ? $rollback() : []));
                     return true;
                 }
             }

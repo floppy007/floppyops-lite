@@ -16,7 +16,7 @@ Everything the panel does as root now goes through one root-owned helper that ch
 - PHP calls the helper through one function, `runRootHelper()`, with an argument array (no shell). JSON responses of the API are unchanged.
 - Requests the helper refuses return an error instead of reaching the tool. This affects edge cases that were accepted before: nginx files or fail2ban jails whose name starts with `-`, rolling back a vhost that contains directives the editor does not allow, saving a WireGuard config with a changed hook line outside the allowlist, and cloning a guest whose config uses a hookscript or `lxc.hook.*`, ZFS rollback of datasets mounted under `/var` (for example `/var/lib/vz`) or with `mountpoint=legacy`, and nginx sites with `root /var/www/$host`-style paths. ZFS clones must now land in the source's parent dataset (before, any dataset name was accepted), and the ZFS page suggests such a target. ZFS rollback and snapshot deletion refuse the host's own datasets (`ROOT`, system mountpoints). Firewall rule comments and clone descriptions are sent as one line.
 - Read-only `systemctl is-active` checks run without sudo.
-- New tests: `tests/root-helper.test.py` (every verb, valid calls and refusals, against a fake root) and more checks in `tests/update-signing.test.sh` (helper install, nginx directory permissions, sudoers rules).
+- New tests: `tests/update-status.test.php` (status of the background update), `tests/root-helper.test.py` (every verb, valid calls and refusals, against a fake root) and more checks in `tests/update-signing.test.sh` (helper install, nginx directory permissions, sudoers rules).
 
 ### Fixed (end-to-end test before release)
 - **WireGuard: removing a peer no longer deletes the peers before it.** `wg-remove-peer` dropped every `[Peer]` block in front of the removed one. Peer blocks are now cut out by one function (`wgRemovePeerBlock`) that `wg-update-peer` uses as well; tests in `tests/wireguard-peers.test.php`. A failed write is reported.
@@ -33,12 +33,12 @@ Everything the panel does as root now goes through one root-owned helper that ch
 - Root helper backups (`.bak-YmdHis`) get a numeric suffix instead of overwriting a backup made in the same second.
 
 ### Fixed (review before release)
-- **Update button:** the updater runs in the background (`systemd-run`) and the panel follows its status. Before, the request waited for the whole run and ran into the 30-second FastCGI timeout on slow downloads.
+- **Update button:** the updater runs in the background (`systemd-run`) and the panel follows its status. Before, the request waited for the whole run and ran into the 30-second FastCGI timeout on slow downloads. If another update (cron) holds the lock at that moment, the background run waits for it. A certificate error without a staging write no longer reports a failed rollback.
 - **Update from v1.5.0:** the old updater also installs the root helper when it runs as root (cron or by hand). If it ran from the panel button as www-data, the panel says that one root run of `update.sh` finishes the update.
 - **nginx vhost update:** a write the helper refuses is reported, and a rollback that could not be written is reported as such (`restored: false`) instead of claiming success.
-- **nginx:** editing a site whose `sites-enabled` entry is a symlink to a file outside `sites-available` is refused with a message, instead of writing a new file that nginx does not load.
+- **nginx:** editing a site whose `sites-enabled` entry is a symlink to a file outside `sites-available` is refused with a message, instead of writing a new file that nginx does not load. A dangling link to `sites-available/NAME` is repaired by saving the site.
 - **Panel nginx hardening:** server blocks with the `{` on the next line are recognised; a panel vhost that still has no deny include is reported instead of "internal paths blocked".
-- **fail2ban:** jail names with a dot (`[web.example]`) work in the jail list, dashboard and unban; unban reports errors. Saving keeps entries of the current `jail.local` that are unchanged (for example an admin's own `action` or `destemail`), `journalmatch` is allowed, and a restored file keeps its file mode.
+- **fail2ban:** jail names with a dot (`[web.example]`) work in the jail list, dashboard and unban; unban reports errors. Saving keeps entries of the current `jail.local` that are unchanged, including their continuation lines (for example an admin's own multi-line `action` or `destemail`), `journalmatch` is allowed, and a restored file keeps its file mode.
 - **ZFS:** deleting a snapshot of the host's own datasets is refused like rollback.
 - Help texts for fail2ban, the protocol label in the host firewall dialog and two details in `docs/ROOT-HELPER.md` corrected.
 

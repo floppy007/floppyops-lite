@@ -809,9 +809,16 @@ fi
 
 mkdir -p "$STATE_DIR"
 exec 9>"$STATE_DIR/update.lock"
-if ! flock -n 9; then
-    # The panel waits for a new status; leave one instead of "running".
-    [[ "$PANEL_RUN" == "1" ]] && write_status error "Ein anderes Update lief gerade, bitte später erneut starten" ""
+# The background run of the panel waits for a run that took the lock in the
+# moment between --panel and its start (cron, a second tab); that run writes
+# the status the panel is waiting for, this one then finds nothing to do.
+if [[ "$PANEL_RUN" == "1" ]]; then
+    if ! flock -w 1800 9; then
+        write_status error "Ein anderes Update lief zu lange, bitte später erneut starten" ""
+        echo "Ein anderes Update läuft gerade." >&2
+        exit 1
+    fi
+elif ! flock -n 9; then
     echo "Ein anderes Update läuft gerade." >&2
     exit 1
 fi
@@ -822,7 +829,7 @@ fi
 if [[ "$DETACH" == "1" && "$NO_SYSTEM" != "1" ]] && command -v systemd-run >/dev/null 2>&1; then
     write_status running "Update läuft" ""
     exec 9>&-
-    if systemd-run --unit "floppyops-lite-update-$(date +%s)" --collect --quiet --no-block \
+    if systemd-run --unit "floppyops-lite-update-$(date +%s)-$$" --collect --quiet --no-block \
             "$SBIN_PATH" --panel-run --dir "$INSTALL_DIR"; then
         echo "Update im Hintergrund gestartet (journalctl -u 'floppyops-lite-update-*')"
         exit 0

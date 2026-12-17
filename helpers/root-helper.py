@@ -841,10 +841,16 @@ def site_target(name):
             reject('sites-available/%s ist keine normale Datei' % name)
         return avail
     if os.path.islink(enabled):
-        # A link whose target is not sites-available/NAME (that case returned
-        # above): writing a new sites-available file would leave nginx on the
-        # old target while the panel reports success.
-        reject('sites-enabled/%s ist ein Symlink außerhalb von sites-available, bitte direkt auf dem Host bearbeiten' % name)
+        # A dangling link to sites-available/NAME: writing that file repairs it.
+        target = os.readlink(enabled)
+        if not os.path.isabs(target):
+            target = os.path.join(os.path.dirname(enabled), target)
+        target = os.path.normpath(target)
+        if target in (os.path.normpath(avail), SITES_AVAIL + '/' + name):
+            return avail
+        # Any other target: writing a new sites-available file would leave
+        # nginx on the old target while the panel reports success.
+        reject('sites-enabled/%s ist ein Symlink, der nicht auf sites-available/%s zeigt, bitte direkt auf dem Host bearbeiten' % (name, name))
     if os.path.lexists(enabled) and os.path.isfile(enabled):
         return enabled
     return avail
@@ -2020,13 +2026,34 @@ F2B_KEYS = {
 }
 
 
+def jail_continuations(lines, i):
+    """Continuation lines of the entry in LINES[i]: the indented lines that
+    follow, comment lines in between skipped, up to a blank or unindented
+    line. Returns (tuple of stripped values, list of their indices)."""
+    values, idx = [], []
+    for j in range(i + 1, len(lines)):
+        line = lines[j].rstrip('\r')
+        stripped = line.strip()
+        if stripped == '':
+            break
+        if stripped[0] in '#;':
+            continue
+        if line[0] not in ' \t':
+            break
+        values.append(re.split(r'\s;', line, maxsplit=1)[0].strip())
+        idx.append(j)
+    return tuple(values), idx
+
+
 def jail_local_entries(content):
-    """(section, key, value) of every single-line entry in CONTENT. Used to let
-    unchanged entries of the jail.local on disk (root-owned, written by an
-    admin) through, even if the panel would not accept them as new input."""
+    """(section, key, value, continuation lines) of every entry in CONTENT.
+    Used to let unchanged entries of the jail.local on disk (root-owned,
+    written by an admin) through, even if the panel would not accept them as
+    new input. Only a complete, identical entry counts."""
     found = set()
     section = None
-    for raw in (content or '').split('\n'):
+    lines = (content or '').split('\n')
+    for i, raw in enumerate(lines):
         line = raw.rstrip('\r')
         stripped = line.strip()
         if stripped == '' or stripped[0] in '#;' or line[0] in ' \t':
@@ -2038,19 +2065,23 @@ def jail_local_entries(content):
             continue
         m = re.fullmatch(r'([^=:\s][^=:]*?)\s*[=:]\s*(.*?)\s*', value_part)
         if m and section is not None:
-            found.add((section, m.group(1), m.group(2)))
+            found.add((section, m.group(1), m.group(2), jail_continuations(lines, i)[0]))
     return frozenset(found)
 
 
 def validate_jail_local(content, known=frozenset()):
     """Return None if CONTENT is an allowed jail.local, else the reason.
-    KNOWN: (section, key, value) entries taken over unchanged from the file on
-    disk; they pass as they are (continuation lines of such entries do not)."""
+    KNOWN: (section, key, value, continuations) entries taken over unchanged
+    from the file on disk; they pass as they are, with their continuation lines."""
     if '\x00' in content or re.search(r'[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]', content):
         return 'Steuerzeichen im Inhalt'
     section = None
     last_key = None
-    for no, raw in enumerate(content.split('\n'), 1):
+    lines = content.split('\n')
+    skip = set()
+    for no, raw in enumerate(lines, 1):
+        if no - 1 in skip:
+            continue
         line = raw.rstrip('\r')
         where = 'Zeile %d' % no
         stripped = line.strip()
@@ -2076,10 +2107,12 @@ def validate_jail_local(content, known=frozenset()):
         if not m:
             return '%s: erwartet "schlüssel = wert" oder [sektion]' % where
         key, value = m.group(1), m.group(2)
-        if section is not None and (section, key, value) in known:
-            # continuation lines are still checked, and only for logpath/ignoreip
-            last_key = key if key in F2B_MULTILINE else None
-            continue
+        if section is not None and known:
+            conts, idx = jail_continuations(lines, no - 1)
+            if (section, key, value, conts) in known:
+                skip.update(idx)
+                last_key = None
+                continue
         low = key.lower()
         if 'exec' in low or 'command' in low or low.startswith('action'):
             return '%s: Schlüssel "%s" nicht erlaubt (führt Befehle aus)' % (where, key[:64])

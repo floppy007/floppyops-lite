@@ -417,6 +417,11 @@ def t_nginx():
     rejected('sites-enabled-Symlink nach außen (kein stiller Neuanlage-Pfad)', 'nginx-site-write', 'outside',
              stdin='server {\n    listen 80;\n}\n', expect='Symlink')
     ok(not R.exists('/etc/nginx/sites-available/outside'), 'sites-enabled-Symlink nach außen: keine neue Datei in sites-available')
+    # dangling link to sites-available/NAME (file deleted by hand): writing repairs it
+    os.symlink('../sites-available/repair', R.p('/etc/nginx/sites-enabled/repair'))
+    rc, out, err = h('nginx-site-write', 'repair', stdin='server {\n    listen 80;\n}\n')
+    ok(rc == 0 and R.exists('/etc/nginx/sites-available/repair') and os.path.exists(R.p('/etc/nginx/sites-enabled/repair')),
+       'hängender Symlink auf sites-available/NAME: Schreiben repariert ihn', out + err)
     # test / reload
     R.stub('nginx', out='nginx: the configuration file /etc/nginx/nginx.conf syntax is ok\n'
            'nginx: configuration file /etc/nginx/nginx.conf test is successful\n')
@@ -927,6 +932,23 @@ def t_f2b():
     rejected('f2b-write destemail geändert', 'f2b-write', stdin=cur.replace('admin@example.com', 'x@evil.example'))
     rejected('f2b-write journalmatch mit Steuerzeichen-Ersatz', 'f2b-write', stdin='[sshd]\njournalmatch = a;b\n')
     ok(R.read(J) == cur, 'f2b-write: abgelehnte Änderungen an Admin-Zeilen lassen die Datei unverändert')
+    # multi-line admin entry (action with continuation line): passes only as a whole
+    multi = ('[DEFAULT]\nbantime = 1h\n\n[postfix]\nenabled = true\n'
+             'action = iptables-multiport[name=postfix, port=smtp]\n'
+             '         # comment in between\n'
+             '         sendmail-whois[name=postfix, dest=admin@example.com]\n'
+             'maxretry = 3\n')
+    R.write(J, multi)
+    rc, out, err = h('f2b-write', stdin=multi.replace('bantime = 1h', 'bantime = 3h'))
+    ok(rc == 0 and 'bantime = 3h' in R.read(J), 'f2b-write: unveränderter mehrzeiliger Admin-Eintrag blockiert nicht', out + err)
+    cur = R.read(J)
+    rejected('f2b-write Fortsetzung an Admin-action angehängt', 'f2b-write',
+             stdin=cur.replace('dest=admin@example.com]\n', 'dest=admin@example.com]\n         sendmail[name=x]\n'))
+    rejected('f2b-write Fortsetzung der Admin-action geändert', 'f2b-write',
+             stdin=cur.replace('sendmail-whois[', 'sendmail-whois-lines['))
+    rejected('f2b-write Fortsetzung der Admin-action entfernt', 'f2b-write',
+             stdin=cur.replace('         sendmail-whois[name=postfix, dest=admin@example.com]\n', ''))
+    ok(R.read(J) == cur, 'f2b-write: geänderte mehrzeilige Admin-Einträge werden abgelehnt')
     R.write('/var/log/fail2ban.log', ''.join('line %d\n' % i for i in range(200)))
     rc, out, _ = h('f2b-log')
     ok(rc == 0 and out.splitlines()[0] == 'line 120' and len(out.splitlines()) == 80, 'f2b-log letzte 80 Zeilen')

@@ -56,8 +56,8 @@ function liteUpdaterMissingHint(): string {
 }
 
 // True while an updater run holds its lock (update.sh: flock on update.lock).
-function liteUpdaterRunning(): bool {
-    $fh = @fopen(dirname(LITE_UPDATER_STATUS) . '/update.lock', 'r');
+function liteUpdaterRunning(?string $lockFile = null): bool {
+    $fh = @fopen($lockFile ?? dirname(LITE_UPDATER_STATUS) . '/update.lock', 'r');
     if ($fh === false) return false;
     $free = flock($fh, LOCK_SH | LOCK_NB);
     if ($free) flock($fh, LOCK_UN);
@@ -65,25 +65,32 @@ function liteUpdaterRunning(): bool {
     return !$free;
 }
 
-function readUpdaterStatus(): ?array {
-    $raw = @file_get_contents(LITE_UPDATER_STATUS);
-    $data = $raw ? json_decode($raw, true) : null;
-    if (!is_array($data)) return null;
+// Status for the panel from the decoded update-status.json. "running" without
+// a run holding the lock for over a minute means the background run ended
+// without writing a result (killed, crashed early).
+function updaterStatusView(array $data, bool $running, int $now): array {
     $result = (string)($data['result'] ?? '');
     $time = (int)($data['time'] ?? 0);
-    // "running" without a run holding the lock for a while: the background
-    // run ended without writing a result (killed, crashed early).
-    if ($result === 'running' && !liteUpdaterRunning() && time() - $time > 60) {
-        return ['time' => $time, 'result' => 'error', 'installed' => (string)($data['installed'] ?? ''),
-            'latest' => '', 'message' => "Update abgebrochen, Details: journalctl -u 'floppyops-lite-update-*'"];
-    }
-    return [
+    $view = [
         'time' => $time,
         'result' => $result,
         'installed' => (string)($data['installed'] ?? ''),
         'latest' => (string)($data['latest'] ?? ''),
         'message' => (string)($data['message'] ?? ''),
     ];
+    if ($result === 'running' && !$running && $now - $time > 60) {
+        $view['result'] = 'error';
+        $view['latest'] = '';
+        $view['message'] = "Update abgebrochen, Details: journalctl -u 'floppyops-lite-update-*'";
+    }
+    return $view;
+}
+
+function readUpdaterStatus(): ?array {
+    $raw = @file_get_contents(LITE_UPDATER_STATUS);
+    $data = $raw ? json_decode($raw, true) : null;
+    if (!is_array($data)) return null;
+    return updaterStatusView($data, ($data['result'] ?? '') === 'running' && liteUpdaterRunning(), time());
 }
 
 // vX.Y.Z tags sorted by version, highest first (like `sort -V -r`), so
