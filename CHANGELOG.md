@@ -14,7 +14,7 @@ Everything the panel does as root now goes through one root-owned helper that ch
 
 ### Changed
 - PHP calls the helper through one function, `runRootHelper()`, with an argument array (no shell). JSON responses of the API are unchanged.
-- Requests the helper refuses return an error instead of reaching the tool. This affects edge cases that were accepted before: nginx files or fail2ban jails whose name starts with `-`, rolling back a vhost that contains directives the editor does not allow, saving a WireGuard config with a changed hook line outside the allowlist, and cloning a guest whose config uses a hookscript or `lxc.hook.*`, ZFS rollback of datasets mounted under `/var` (for example `/var/lib/vz`) or with `mountpoint=legacy`, and nginx sites with `root /var/www/$host`-style paths. ZFS clones must now land in the source's parent dataset (before, any dataset name was accepted), and the ZFS page suggests such a target. ZFS rollback and snapshot deletion refuse the host's own datasets (`ROOT`, system mountpoints). Firewall rule comments and clone descriptions are sent as one line.
+- Requests the helper refuses return an error instead of reaching the tool. This affects edge cases that were accepted before: nginx files or fail2ban jails whose name starts with `-`, rolling back a vhost that contains directives the editor does not allow, saving a WireGuard config with a changed hook line outside the allowlist, and cloning a guest whose config uses a hookscript or `lxc.hook.*`, ZFS rollback of datasets mounted under `/var` (for example `/var/lib/vz`) or with `mountpoint=legacy`, and nginx sites with `root /var/www/$host`-style paths. ZFS clones must now land in the source's parent dataset (before, any dataset name was accepted), and the ZFS page suggests such a target. ZFS rollback refuses the host's own datasets (`ROOT`, system mountpoints); snapshots of the host system datasets (`ROOT`) are neither created nor deleted from the panel. Firewall rule comments and clone descriptions are sent as one line.
 - Read-only `systemctl is-active` checks run without sudo.
 - New tests: `tests/update-status.test.php` (status of the background update), `tests/root-helper.test.py` (every verb, valid calls and refusals, against a fake root) and more checks in `tests/update-signing.test.sh` (helper install, nginx directory permissions, sudoers rules).
 
@@ -39,7 +39,10 @@ Everything the panel does as root now goes through one root-owned helper that ch
 - **nginx:** editing a site whose `sites-enabled` entry is a symlink to a file outside `sites-available` is refused with a message, instead of writing a new file that nginx does not load. A dangling link to `sites-available/NAME` is repaired by saving the site.
 - **Panel nginx hardening:** server blocks with the `{` on the next line are recognised; a panel vhost that still has no deny include is reported instead of "internal paths blocked".
 - **fail2ban:** jail names with a dot (`[web.example]`) work in the jail list, dashboard and unban; unban reports errors. Saving keeps entries of the current `jail.local` that are unchanged, including their continuation lines (for example an admin's own multi-line `action` or `destemail`), `journalmatch` is allowed, and a restored file keeps its file mode.
-- **ZFS:** deleting a snapshot of the host's own datasets is refused like rollback.
+- **ZFS:** snapshots of the host system datasets (`ROOT`) are neither created nor deleted from the panel; data datasets such as `/var/lib/vz` keep working.
+- **fail2ban:** `jail.local` content with a lone CR is refused; fail2ban would read it as a line break and the check would not.
+- **Repositories:** switching the Ceph repository to no-subscription leaves the file unchanged if the repository name cannot be read.
+- **nginx vhost update:** if the site did not exist before, a failed certificate or `nginx -t` removes the newly written file again.
 - Help texts for fail2ban, the protocol label in the host firewall dialog and two details in `docs/ROOT-HELPER.md` corrected.
 
 ### Upgrade

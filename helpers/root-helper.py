@@ -520,7 +520,9 @@ def v_apt_repo_ceph_nosub(args):
     m = re.search(r'^URIs:\s*\S*/debian/(ceph-[^\s]+)\s*$', content, flags=re.M | re.I)
     if m:
         ceph = m.group(1).strip()
-    if ceph and not re.fullmatch(r'ceph-[A-Za-z0-9.-]{1,40}', ceph):
+    if not ceph:
+        reject('Ceph-Repository-Name in %s nicht erkennbar, Datei bleibt unverändert' % args[0])
+    if not re.fullmatch(r'ceph-[A-Za-z0-9.-]{1,40}', ceph):
         reject('Unerwarteter Ceph-Repository-Name')
     new = ('Enabled: yes\nTypes: deb\nURIs: http://download.proxmox.com/debian/%s\nSuites: %s\n'
            'Components: no-subscription\nSigned-By: %s\n' % (ceph, codename, PVE_KEYRING))
@@ -1808,6 +1810,13 @@ def system_mount(mp):
     return mp == '/' or bool(SYSTEM_MOUNT_RE.fullmatch(mp))
 
 
+def zfs_root_guard(ds):
+    """Snapshots of the host system (a ROOT component) are neither made nor
+    deleted from the panel: they are the host's own recovery points."""
+    if 'ROOT' in ds.split('/'):
+        reject('%s gehört zum Host-System (ROOT), Snapshots davon nur auf dem Host' % ds)
+
+
 def zfs_guard(ds):
     """Refuse the host's own datasets: anything below a ROOT component (PVE
     and most ZFS-on-root installs) and anything mounted on / or a system
@@ -1853,6 +1862,7 @@ def v_zfs_get_autosnap(args):
 def v_zfs_snapshot(args):
     nargs(args, 2)
     ds = dataset(args[0])
+    zfs_root_guard(ds)
     name = check(args[1], SNAPPART_RE, 'Snapshot-Name')
     full = snapshot(ds + '@' + name)
     rc, out, _ = zfs(['snapshot', full])
@@ -1862,7 +1872,7 @@ def v_zfs_snapshot(args):
 def v_zfs_destroy_snapshot(args):
     nargs(args, 1)
     snap = snapshot(args[0])
-    zfs_guard(snap.split('@', 1)[0])
+    zfs_root_guard(snap.split('@', 1)[0])
     rc, out, _ = zfs(['destroy', snap])
     finish(rc, out)
 
@@ -2073,7 +2083,8 @@ def validate_jail_local(content, known=frozenset()):
     """Return None if CONTENT is an allowed jail.local, else the reason.
     KNOWN: (section, key, value, continuations) entries taken over unchanged
     from the file on disk; they pass as they are, with their continuation lines."""
-    if '\x00' in content or re.search(r'[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]', content):
+    # CR included: configparser would split lines there (callers turn CRLF into LF first)
+    if '\x00' in content or re.search(r'[\x01-\x08\x0b-\x1f\x7f]', content):
         return 'Steuerzeichen im Inhalt'
     section = None
     last_key = None
@@ -2136,6 +2147,10 @@ def v_f2b_write(args):
     content = read_stdin(256 * 1024)
     if '\r' in content:
         content = content.replace('\r\n', '\n')
+    # fail2ban reads jail.local through configparser in text mode, where a
+    # lone CR ends a line too; the check here splits at LF only.
+    if '\r' in content:
+        reject('jail.local abgelehnt: einzelnes CR (\\r) im Inhalt')
     path = P(F2B_JAIL_LOCAL)
     known = jail_local_entries(read_text(path)) if os.path.isfile(path) and not os.path.islink(path) else frozenset()
     err = validate_jail_local(content, known)

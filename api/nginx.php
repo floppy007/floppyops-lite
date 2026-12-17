@@ -1106,7 +1106,8 @@ function handleNginxAPI(string $action): bool {
         $enablePath = NGINX_SITES_DIR . "/$file";
         $targetPath = file_exists($availPath) ? $availPath : (file_exists($enablePath) ? $enablePath : $availPath);
 
-        $prevConf = nginxReadSite($file, $targetPath);
+        $existedBefore = file_exists($availPath) || file_exists($enablePath) || is_link($enablePath);
+        $prevConf = $existedBefore ? nginxReadSite($file, $targetPath) : '';
 
         // The helper picks the same target (sites-available, else a plain file in sites-enabled).
         // The helper validates every write and can refuse it; nothing here may
@@ -1117,7 +1118,14 @@ function handleNginxAPI(string $action): bool {
         $testReload = 'nginxTestReload';
         // Put the previous config back. Says whether that worked, so the answer
         // never claims a rollback that the helper refused.
-        $rollback = function () use ($writeConf, $testReload, $prevConf): array {
+        $rollback = function () use ($writeConf, $testReload, $prevConf, $existedBefore, $file): array {
+            if (!$existedBefore) {
+                // There was no site before: remove what this request wrote.
+                $d = runRootHelper('nginx-site-delete', [$file]);
+                if (!$d['ok']) return ['restored' => false, 'restore_error' => rootHelperText($d)];
+                $testReload();
+                return ['restored' => true];
+            }
             if ($prevConf === '') return ['restored' => false, 'restore_error' => 'Vorherige Config nicht lesbar'];
             $w = $writeConf($prevConf);
             if (!$w['ok']) return ['restored' => false, 'restore_error' => $w['out']];

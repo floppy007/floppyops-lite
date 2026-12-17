@@ -290,6 +290,10 @@ def t_apt():
     R.write('/etc/apt/sources.list.d/ceph.sources', 'Types: deb\nURIs: https://enterprise.proxmox.com/debian/ceph-squid\nSuites: trixie\nComponents: enterprise\n')
     rc, _, err = h('apt-repo-ceph-nosub', 'ceph.sources', 'trixie')
     ok(rc == 0 and 'URIs: http://download.proxmox.com/debian/ceph-squid\n' in R.read('/etc/apt/sources.list.d/ceph.sources'), 'apt-repo-ceph-nosub', err)
+    odd = '# enterprise.proxmox.com/debian/ceph-squid\nTypes: deb\nURIs: https://a.example/x https://enterprise.proxmox.com/debian/ceph-squid\nSuites: trixie\n'
+    R.write('/etc/apt/sources.list.d/ceph2.sources', odd)
+    rejected('apt-repo-ceph-nosub ohne erkennbaren Ceph-Namen', 'apt-repo-ceph-nosub', 'ceph2.sources', 'trixie')
+    ok(R.read('/etc/apt/sources.list.d/ceph2.sources') == odd, 'apt-repo-ceph-nosub: Datei bleibt bei unklarem Namen unverändert')
     rejected('Repo-Datei mit ../', 'apt-repo-toggle', '../../sudoers.d/x.list', 'on')
     rejected('Repo-Datei mit /', 'apt-repo-toggle', 'a/b.list', 'on')
     rejected('Repo-Datei ohne .list/.sources', 'apt-repo-toggle', 'pve-enterprise.sh', 'on')
@@ -733,7 +737,6 @@ def t_zfs():
     calls = argv_of(R.calls())
     ok(calls == [
         ['zfs', 'snapshot', 'rpool/data/subvol-100-disk-0@manual-2026-12-04_120000'],
-        ['zfs', 'get', '-H', '-o', 'value', 'mountpoint', 'rpool/data'],
         ['zfs', 'destroy', 'rpool/data@zfs-auto-snap_daily-2026-12-01-0000'],
         ['zfs', 'get', '-H', '-o', 'value', 'mountpoint', 'rpool/data'],
         ['zfs', 'rollback', '-r', 'rpool/data@before update'],
@@ -747,8 +750,14 @@ def t_zfs():
     rejected('zfs destroy ohne @ (Dataset)', 'zfs-destroy-snapshot', 'rpool/data')
     rejected('zfs destroy -r', 'zfs-destroy-snapshot', '-r')
     rejected('zfs destroy Snapshot des Host-Systems (ROOT)', 'zfs-destroy-snapshot', 'rpool/ROOT/pve-1@vor-upgrade', expect='ROOT')
-    R.zfs_mp('rpool/sys', '/var')
-    rejected('zfs destroy Snapshot eines System-Mountpoints', 'zfs-destroy-snapshot', 'rpool/sys@x')
+    rejected('zfs snapshot des Host-Systems (ROOT)', 'zfs-snapshot', 'rpool/ROOT/pve-1', 'x', expect='ROOT')
+    # /var/lib/vz (PVE local storage) stays usable: snapshot and delete
+    R.zfs_mp('rpool/var-lib-vz', '/var/lib/vz')
+    R.calls()
+    h('zfs-snapshot', 'rpool/var-lib-vz', 'manual-1')
+    h('zfs-destroy-snapshot', 'rpool/var-lib-vz@manual-1')
+    ok(argv_of(R.calls()) == [['zfs', 'snapshot', 'rpool/var-lib-vz@manual-1'], ['zfs', 'destroy', 'rpool/var-lib-vz@manual-1']],
+       'zfs Snapshot auf /var/lib/vz anlegen und wieder löschen')
     rejected('zfs Name mit führendem -', 'zfs-rollback', '-Rf@x')
     rejected('zfs Dataset mit ..', 'zfs-clone', 'rpool/a@s', 'rpool/../x')
     rejected('zfs Dataset mit Leerzeichen', 'zfs-snapshot', 'rpool/a b', 'x')
@@ -931,6 +940,16 @@ def t_f2b():
     rejected('f2b-write action geändert', 'f2b-write', stdin=cur.replace('%(action_mwl)s', '%(action_mw)s'))
     rejected('f2b-write destemail geändert', 'f2b-write', stdin=cur.replace('admin@example.com', 'x@evil.example'))
     rejected('f2b-write journalmatch mit Steuerzeichen-Ersatz', 'f2b-write', stdin='[sshd]\njournalmatch = a;b\n')
+    # a lone CR ends a line for fail2ban (configparser), not for the check
+    for name, text in {
+        'CR in ignoreip': '[sshd]\nenabled = true\nignoreip = 127.0.0.1\rignorecommand:/bin/sh x\n',
+        'CR im Kommentar': '[sshd]\n# x\raction = iptables-multiport[name=x]\nenabled = true\n',
+        'CR in Fortsetzungszeile': '[sshd]\nignoreip = 127.0.0.1\n    10.0.0.0/8\rbantime:-1\n',
+        'CR am Zeilenende allein': '[sshd]\nenabled = true\r',
+    }.items():
+        rejected('f2b-write ' + name, 'f2b-write', stdin=text)
+    rc, out, err = h('f2b-write', stdin=cur.replace('\n', '\r\n'))
+    ok(rc == 0 and '\r' not in R.read(J), 'f2b-write: CRLF wird weiter angenommen und als LF geschrieben', out + err)
     ok(R.read(J) == cur, 'f2b-write: abgelehnte Änderungen an Admin-Zeilen lassen die Datei unverändert')
     # multi-line admin entry (action with continuation line): passes only as a whole
     multi = ('[DEFAULT]\nbantime = 1h\n\n[postfix]\nenabled = true\n'
@@ -957,6 +976,7 @@ def t_f2b():
 def t_unit(mod):
     print('Validierung (Modul)')
     mod.TEST_ROOT = R.dir  # paths (log dir, realpath checks) inside the fake root
+    ok(mod.validate_jail_local('[sshd]\n# x\raction = y\n') is not None, 'fail2ban: validate_jail_local lehnt einzelnes CR selbst ab')
     # nginx tokenizer/validator equals PHP behaviour for generated configs
     ok(mod.validate_nginx_site('server {\n    listen 80;\n    location / {\n        proxy_set_header Host $host;\n        proxy_pass http://x;\n    }\n}\n') is None,
        'nginx: generierte Config gültig')
