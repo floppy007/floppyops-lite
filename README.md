@@ -35,8 +35,9 @@ FloppyOps Lite handles these jobs from a self-hosted web UI, without an external
 
 ## What's new in v1.6.1?
 
-Fixes from a full audit, no new features. See the [CHANGELOG](CHANGELOG.md) for details.
+Fixes from a full audit, and the login asks for the second factor. See the [CHANGELOG](CHANGELOG.md) for details.
 
+- **Login with a second factor:** if your account has a second factor in PVE, the panel now asks for it, also for the Linux login. Without one nothing changes. Remove a lost factor on the host: `pveum user tfa delete <user>`.
 - Enabling the firewall opens all ports in use first, and closing the panel never locks out your own address.
 - System updates survive a PHP restart. Rollbacks need a stopped guest, and clones never share a disk with the original.
 - Editing nginx sites and WireGuard tunnels keeps your own settings. Failed actions no longer report success.
@@ -279,6 +280,8 @@ bash setup.sh --domain admin.example.com
 
 Log in with a **PVE user holding the Administrator role** (Sys.Modify + Sys.PowerMgmt on `/`) or a **Linux user that is root or in the `sudo`/`wheel` group**. After login the panel checks these permissions the same way PVE does, so a valid ticket alone is not enough.
 
+If the account has a **second factor in PVE** (authenticator app, security key, recovery key), the panel asks for it, for both realms. Without one nothing changes. Security keys need the panel to run under the WebAuthn domain set in PVE. To remove a lost factor, run `pveum user tfa delete <user>` on the host.
+
 ### Setup options
 
 | Option | Description |
@@ -395,8 +398,9 @@ FloppyOps Lite erledigt diese Aufgaben in einer selbst gehosteten Weboberfläche
 
 ### Was ist neu in v1.6.1?
 
-Fehlerbehebungen aus einem vollständigen Audit, keine neuen Funktionen. Details im [CHANGELOG](CHANGELOG.md).
+Fehlerbehebungen aus einem vollständigen Audit, und die Anmeldung fragt den zweiten Faktor ab. Details im [CHANGELOG](CHANGELOG.md).
 
+- **Anmeldung mit zweitem Faktor:** Hat dein Konto in PVE einen zweiten Faktor, fragt das Panel ihn jetzt ab, auch beim Linux-Login. Ohne Faktor bleibt alles wie bisher. Verlorenen Faktor auf dem Host entfernen: `pveum user tfa delete <Benutzer>`.
 - Firewall einschalten gibt vorher alle genutzten Ports frei, und das Schließen des Panels sperrt nie die eigene Adresse aus.
 - Systemupdates überstehen einen PHP-Neustart. Rollbacks brauchen einen gestoppten Gast, Klone teilen nie eine Platte mit dem Original.
 - Bearbeiten von nginx-Sites und WireGuard-Tunneln lässt eigene Einstellungen stehen. Fehlgeschlagene Aktionen melden keinen Erfolg mehr.
@@ -525,6 +529,8 @@ bash setup.sh --domain admin.example.com
 | PVE-Toolbar | FloppyOps-Button in der PVE-Weboberfläche |
 
 Anmelden mit einem **PVE-Benutzer mit Administrator-Rolle** (Sys.Modify + Sys.PowerMgmt auf `/`) oder einem **Linux-User, der root ist oder in der `sudo`/`wheel`-Gruppe**. Das Panel prüft diese Rechte nach dem Login genauso wie PVE selbst; ein gültiges Ticket allein reicht nicht.
+
+Hat das Konto in PVE einen **zweiten Faktor** (Authenticator-App, Sicherheitsschlüssel, Wiederherstellungsschlüssel), fragt das Panel ihn ab, bei beiden Realms. Ohne Faktor ändert sich nichts. Sicherheitsschlüssel brauchen das Panel unter der in PVE eingetragenen WebAuthn-Domain. Einen verlorenen Faktor entfernt `pveum user tfa delete <Benutzer>` auf dem Host.
 
 ### Setup-Optionen
 

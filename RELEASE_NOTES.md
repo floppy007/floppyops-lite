@@ -77,8 +77,9 @@ and validates `/etc/sudoers.d/server-admin`.
 
 ### DE: Deutsch
 
-**Fehlerbehebungen aus einem vollständigen Audit, keine neuen Funktionen.**
+**Fehlerbehebungen aus einem vollständigen Audit, dazu der zweite Faktor bei der Anmeldung.**
 
+- **Anmeldung mit zweitem Faktor:** Hat dein Konto in PVE einen zweiten Faktor, fragt das Panel ihn jetzt ab, auch beim Linux-Login. Ohne Faktor bleibt alles wie bisher. Verlorenen Faktor auf dem Host entfernen: `pveum user tfa delete <Benutzer>`.
 - **Firewall einschalten** sperrt nichts mehr aus Versehen: Alle heute genutzten Ports werden vorher freigegeben, der Dialog zeigt die Liste.
 - **Panel „Schließen“** benutzt deine eigene Adressliste und lehnt ab, wenn deine Adresse darin fehlt.
 - **Systemupdates** laufen sauber zu Ende, auch wenn dabei PHP neu gestartet wird.
@@ -90,8 +91,9 @@ and validates `/etc/sudoers.d/server-admin`.
 
 ### EN: English
 
-**Fixes from a full audit, no new features.**
+**Fixes from a full audit.**
 
+- **Login with a second factor:** if your account has a second factor in PVE, the panel now asks for it, also for the Linux login. Without one nothing changes. Remove a lost factor on the host: `pveum user tfa delete <user>`.
 - **Enabling the firewall** no longer cuts anything off by accident: all ports in use are opened first, the dialog shows the list.
 - **"Close" for the panel** uses your own address list and refuses if your address is missing.
 - **System updates** finish cleanly even if they restart PHP.

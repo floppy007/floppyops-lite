@@ -82,7 +82,8 @@ function authenticatePamUser(string $user, string $pass): array {
 
     $data = json_decode($stdout ?: '', true);
     if ($exitCode === 0 && is_array($data) && !empty($data['ok'])) {
-        return ['ok' => true, 'user' => $user, 'method' => 'pam'];
+        // An older helper does not report this: ask PVE then.
+        return ['ok' => true, 'user' => $user, 'method' => 'pam', 'tfa' => (bool)($data['tfa'] ?? true)];
     }
 
     if (is_array($data) && !empty($data['error'])) {
@@ -329,26 +330,68 @@ function pamCheckAdmin(string $user): bool {
     return false;
 }
 
+// Host and port of the panel as the browser sees them, '' if unclear. nginx may
+// pass HTTP_HOST without the port and the panel sends no-referrer (so there is
+// no Origin header), so the login forms send location.host as _addr.
+function panelAddress(string $host, $sent): string {
+    $format = '/\A([A-Za-z0-9.-]+)(:\d{1,5})?\z/';
+    if (!preg_match($format, $host, $h)) return '';
+    return is_string($sent) && preg_match($format, $sent, $a) && strcasecmp($a[1], $h[1]) === 0 ? $sent : $host;
+}
+
+// Ask PVE for a ticket. With $challenge (the ticket of the first step) $pass is
+// the answer to the second factor. Returns PVE's data or null (refused or PVE
+// not reachable); $refused tells them apart. PVE counts failures, locks and burns recovery keys itself.
+// The Host header is the panel's address in the browser: PVE derives the WebAuthn origin
+// from it.
+function pveTicket(string $userId, string $pass, ?string $challenge = null, ?bool &$refused = null): ?array {
+    $header = "Content-Type: application/x-www-form-urlencoded\r\n";
+    $host = panelAddress((string)($_SERVER['HTTP_HOST'] ?? ''), $_POST['_addr'] ?? null);
+    if ($host !== '') $header .= "Host: $host\r\n";
+    $fields = ['username' => $userId, 'password' => $pass];
+    if ($challenge !== null) $fields['tfa-challenge'] = $challenge;
+    $ctx = stream_context_create(pveStreamContext([
+        'method' => 'POST',
+        'header' => $header,
+        'content' => http_build_query($fields),
+        'timeout' => 5,
+    ]));
+    $result = @file_get_contents(pveApiUrl('/api2/json/access/ticket'), false, $ctx);
+    $refused = str_contains($http_response_header[0] ?? '', ' 401');
+    $data = $result ? (json_decode($result, true)['data'] ?? null) : null;
+    return is_array($data) && !empty($data['ticket']) ? $data : null;
+}
+
+// Second factors PVE offers for a first-step ticket ("PVE:!tfa!<json>:…"),
+// or null if this is a full ticket.
+function pveTicketChallenge(array $data): ?array {
+    $body = explode(':', (string)$data['ticket'])[1] ?? '';
+    if (empty($data['NeedTFA']) && !str_starts_with($body, '!tfa!')) return null;
+    $challenge = json_decode(rawurldecode(substr($body, 5)), true);
+    return is_array($challenge) ? $challenge : [];
+}
+
+const PVE_ADMIN_REQUIRED = 'Zugriff verweigert: PVE-Administrator-Rechte erforderlich (Sys.Modify + Sys.PowerMgmt auf /)';
+
+// Password was right, but PVE wants a second factor: not logged in yet.
+function needSecondFactor(string $userId, string $method, array $data, array $challenge): array {
+    return ['ok' => false, 'pending' => [
+        'user' => $userId, 'method' => $method, 'ticket' => $data['ticket'],
+        'challenge' => $challenge, 'tries' => 0, 'time' => time(),
+    ]];
+}
+
 function authenticateUser(string $user, string $pass, string $method): array {
     // PVE API Auth
     if ($method === 'pve' || $method === 'auto') {
         $realm = str_contains($user, '@') ? '' : '@pam';
-        $ctx = stream_context_create(pveStreamContext([
-            'method' => 'POST',
-            'header' => "Content-Type: application/x-www-form-urlencoded\r\n",
-            'content' => http_build_query(['username' => $user . $realm, 'password' => $pass]),
-            'timeout' => 5,
-        ]));
-        $result = @file_get_contents(pveApiUrl('/api2/json/access/ticket'), false, $ctx);
-        if ($result) {
-            $data = json_decode($result, true);
-            if (!empty($data['data']['ticket'])) {
-                $pveUser = $data['data']['username'] ?? $user;
-                if (!pveCheckAdmin($data['data']['ticket'])) {
-                    return ['ok' => false, 'error' => 'Zugriff verweigert: PVE-Administrator-Rechte erforderlich (Sys.Modify + Sys.PowerMgmt auf /)'];
-                }
-                return ['ok' => true, 'user' => $pveUser, 'method' => 'pve'];
-            }
+        $data = pveTicket($user . $realm, $pass);
+        if ($data !== null) {
+            $pveUser = $data['username'] ?? $user;
+            $challenge = pveTicketChallenge($data);
+            if ($challenge !== null) return needSecondFactor($pveUser, 'pve', $data, $challenge);
+            if (!pveCheckAdmin($data['ticket'])) return ['ok' => false, 'error' => PVE_ADMIN_REQUIRED];
+            return ['ok' => true, 'user' => $pveUser, 'method' => 'pve'];
         }
         if ($method === 'pve') return ['ok' => false, 'error' => 'PVE-Authentifizierung fehlgeschlagen'];
     }
@@ -360,7 +403,16 @@ function authenticateUser(string $user, string $pass, string $method): array {
             if (!pamCheckAdmin($pamResult['user'])) {
                 return ['ok' => false, 'error' => 'Zugriff verweigert: root oder Mitglied der sudo/wheel-Gruppe erforderlich'];
             }
-            return $pamResult;
+            if (!$pamResult['tfa']) return $pamResult;
+            // A second factor set up in PVE counts here too, and only PVE can
+            // check it. No answer from PVE means no login.
+            $userId = $pamResult['user'] . '@pam';
+            $data = pveTicket($userId, $pass);
+            if ($data === null) {
+                return ['ok' => false, 'password_ok' => true, 'error' => __('tfa_unavailable')];
+            }
+            $challenge = pveTicketChallenge($data);
+            return $challenge === null ? $pamResult : needSecondFactor($userId, 'pam', $data, $challenge);
         }
         if ($method === 'pam') return $pamResult;
     }
@@ -488,6 +540,97 @@ function loginThrottle(string $op, string $ip, string $user): int {
     return max(0, $wait);
 }
 
+function finishLogin(array $auth, string $clientIp): never {
+    loginThrottle('ok', $clientIp, $auth['user']);
+    // Regenerate the session id on privilege change to prevent fixation:
+    // an attacker who pre-set the visitor's PHPSESSID (e.g. via a sibling
+    // service on the same host) would otherwise inherit the authed session.
+    session_regenerate_id(true);
+    unset($_SESSION['tfa_pending']);
+    $_SESSION['authed'] = true;
+    $_SESSION['auth_user'] = $auth['user'];
+    $_SESSION['auth_method'] = $auth['method'];
+    $_SESSION['login_time'] = time();
+    $_SESSION['last_seen'] = time();
+    header('Location: ' . selfPath());
+    exit;
+}
+
+// ── Second factor ────────────────────────────────────────
+// After a correct password $_SESSION['tfa_pending'] holds PVE's challenge for
+// up to 5 minutes. Such a session is not logged in ('authed' is not set).
+const TFA_MAX_AGE = 300;
+const TFA_MAX_TRIES = 3;
+
+// The answer in PVE's format ("totp:123456"), or null if it cannot be one.
+function tfaResponse(array $challenge, string $type, string $value): ?string {
+    if (empty($challenge[$type])) return null;
+    $value = trim($value);
+    if ($type === 'totp') $value = str_replace(' ', '', $value);
+    $format = [
+        'totp' => '/\A\d{2,16}\z/',
+        'recovery' => '/\A[0-9a-fA-F-]{4,64}\z/',
+        'yubico' => '/\A[a-zA-Z]{32,64}\z/',
+        'webauthn' => '/\A\{.{1,16000}\}\z/s',
+    ][$type] ?? null;
+    return $format !== null && preg_match($format, $value) ? "$type:$value" : null;
+}
+
+if (isset($_SESSION['tfa_pending']) && time() - $_SESSION['tfa_pending']['time'] > TFA_MAX_AGE) {
+    unset($_SESSION['tfa_pending']);
+    if (isset($_POST['_tfa'])) $loginError = __('tfa_expired');
+}
+if (isset($_POST['_tfa'], $_SESSION['tfa_pending'])) {
+    $postCsrf = $_POST['_login_csrf'] ?? '';
+    $pending = $_SESSION['tfa_pending'];
+    $clientIp = throttleClientIp();
+    if (!is_string($postCsrf) || $postCsrf === '' || !hash_equals($loginCsrfCookie, $postCsrf)) {
+        $loginError = 'Login-Sicherheitstoken ungueltig - bitte Seite neu laden';
+    } elseif (isset($_POST['tfa_cancel'])) {
+        unset($_SESSION['tfa_pending']);
+        header('Location: ' . selfPath());
+        exit;
+    } elseif (($lockWait = loginThrottle('check', $clientIp, $pending['user'])) > 0) {
+        $loginError = 'Zu viele Fehlversuche. Bitte in ' . (int)ceil($lockWait / 60) . ' Minute(n) erneut versuchen.';
+    } else {
+        $type = is_string($_POST['tfa_type'] ?? null) ? $_POST['tfa_type'] : '';
+        $value = is_string($_POST['tfa_value'] ?? null) ? $_POST['tfa_value'] : '';
+        $response = tfaResponse($pending['challenge'], $type, $value);
+        // Not even the right format: nothing to ask PVE, so its counter (which
+        // locks the factor) stays untouched.
+        if ($response === null) {
+            $loginError = __('tfa_format');
+        } else {
+            $data = pveTicket($pending['user'], $response, $pending['ticket'], $refused);
+            $passed = $data !== null && pveTicketChallenge($data) === null && ($data['username'] ?? '') === $pending['user'];
+            if ($passed && $pending['method'] === 'pve' && !pveCheckAdmin($data['ticket'])) {
+                unset($_SESSION['tfa_pending']);
+                $loginError = PVE_ADMIN_REQUIRED;
+            } elseif ($passed) {
+                $user = $pending['method'] === 'pam' ? substr($pending['user'], 0, -4) : $pending['user'];
+                finishLogin(['user' => $user, 'method' => $pending['method']], $clientIp);
+            } elseif ($data === null && !$refused) {
+                // PVE is down: not the user's mistake, so nothing is counted
+                $loginError = __('tfa_unavailable');
+            } else {
+                loginThrottle('fail', $clientIp, $pending['user']);
+                error_log("FloppyOps Lite second factor failed user={$pending['user']} type={$type} ip={$clientIp}");
+                usleep(random_int(300000, 700000));
+                $loginError = __('tfa_failed');
+                // PVE accepts a WebAuthn challenge once; a new one needs the password.
+                if ($type === 'webauthn' || ++$pending['tries'] >= TFA_MAX_TRIES) {
+                    unset($_SESSION['tfa_pending']);
+                    $loginError = __('tfa_restart');
+                } else {
+                    $_SESSION['tfa_pending'] = $pending;
+                }
+            }
+        }
+    }
+} elseif (isset($_POST['_tfa']) && $loginError === '') {
+    $loginError = __('tfa_expired');
+}
+
 if (isset($_POST['_login'])) {
     $postCsrf = $_POST['_login_csrf'] ?? '';
     if (!is_string($postCsrf) || $postCsrf === '' || !hash_equals($loginCsrfCookie, $postCsrf)) {
@@ -511,22 +654,16 @@ if (isset($_POST['_login'])) {
         exit;
     }
     $authResult = authenticateUser($loginUser, $loginPass, $realm);
-    if (!$authResult['ok']) {
+    unset($_SESSION['tfa_pending']);
+    if (!$authResult['ok'] && !isset($authResult['pending']) && empty($authResult['password_ok'])) {
         loginThrottle('fail', $clientIp, $loginUser);
         error_log("FloppyOps Lite login failed user={$loginUser} ip={$clientIp}");
         usleep(random_int(300000, 700000));
     }
-    if ($authResult['ok']) {
-        loginThrottle('ok', $clientIp, $loginUser);
-        // Regenerate the session id on privilege change to prevent fixation:
-        // an attacker who pre-set the visitor's PHPSESSID (e.g. via a sibling
-        // service on the same host) would otherwise inherit the authed session.
+    if ($authResult['ok']) finishLogin($authResult, $clientIp);
+    if (isset($authResult['pending'])) {
         session_regenerate_id(true);
-        $_SESSION['authed'] = true;
-        $_SESSION['auth_user'] = $authResult['user'];
-        $_SESSION['auth_method'] = $authResult['method'];
-        $_SESSION['login_time'] = time();
-        $_SESSION['last_seen'] = time();
+        $_SESSION['tfa_pending'] = $authResult['pending'];
         header('Location: ' . selfPath());
         exit;
     }
@@ -563,11 +700,80 @@ if (!isset($_SESSION['authed'])) {
         echo json_encode(['error' => 'Session expired']);
         exit;
     }
-    showLoginPage($loginError, $loginCsrfCookie);
+    showLoginPage($loginError, $loginCsrfCookie, $_SESSION['tfa_pending'] ?? null);
     exit;
 }
 
-function showLoginPage(string $error = '', string $csrf = ''): void {
+// Form for the second factor. PVE offers security keys only if the panel's
+// address belongs to the WebAuthn domain set in PVE, so there may be no method.
+function tfaFormHtml(array $pending, string $csrfAttr): string {
+    $e = fn(string $s): string => htmlspecialchars($s, ENT_QUOTES);
+    $c = $pending['challenge'];
+    $types = array_values(array_filter(['totp', 'yubico', 'recovery'], fn($k) => !empty($c[$k])));
+    $html = '<p class="login-lead">' . $e(__('tfa_intro')) . ' <strong>' . $e($pending['user']) . '</strong></p>'
+        . '<form method="POST" id="tfa-form" autocomplete="off">'
+        . '<input type="hidden" name="_tfa" value="1"><input type="hidden" name="_login_csrf" value="' . $csrfAttr . '">';
+    if ($types) {
+        if (count($types) > 1) {
+            $html .= '<div class="login-field"><label class="login-label" for="tfa-type">' . $e(__('tfa_method')) . '</label><select class="login-input" id="tfa-type" name="tfa_type">';
+            foreach ($types as $k) $html .= '<option value="' . $k . '">' . $e(__('tfa_' . $k)) . '</option>';
+            $html .= '</select></div>';
+        } else {
+            $html .= '<input type="hidden" name="tfa_type" value="' . $types[0] . '">';
+        }
+        $label = count($types) > 1 ? __('tfa_code') : __('tfa_' . $types[0]);
+        $html .= '<div class="login-field"><label class="login-label" for="tfa-value">' . $e($label) . '</label>'
+            . '<input class="login-input" id="tfa-value" name="tfa_value" type="text" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" required autofocus></div>'
+            . '<button class="login-btn" type="submit">' . $e(__('tfa_btn')) . '</button>';
+    }
+    if (!empty($c['webauthn']['publicKey'])) {
+        $html .= '<button class="login-btn' . ($types ? ' login-btn-2' : '') . '" type="button" id="tfa-key">' . $e(__('tfa_webauthn')) . '</button>'
+            . '<div class="login-hint" id="tfa-key-msg" role="status"></div>';
+    } elseif (!$types) {
+        $html .= '<div class="login-hint">' . $e(__('tfa_none')) . '</div>';
+    }
+    $html .= '<button class="login-btn login-btn-2" type="submit" name="tfa_cancel" value="1" formnovalidate>' . $e(__('tfa_cancel')) . '</button></form>';
+    if (empty($c['webauthn']['publicKey'])) return $html;
+    $flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
+    $pk = json_encode($c['webauthn']['publicKey'], $flags);
+    $msg = json_encode(['wait' => __('tfa_key_wait'), 'fail' => __('tfa_key_fail')], $flags);
+    return $html . <<<HTML
+<script>
+(function () {
+    const pk = {$pk}, msg = {$msg};
+    const btn = document.getElementById('tfa-key'), out = document.getElementById('tfa-key-msg');
+    const toBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    const toText = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+    btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        out.textContent = msg.wait;
+        try {
+            const r = await navigator.credentials.get({ publicKey: { ...pk, challenge: toBytes(pk.challenge),
+                allowCredentials: (pk.allowCredentials || []).map(c => ({ ...c, id: toBytes(c.id) })) } });
+            const answer = { id: r.id, type: r.type, challenge: pk.challenge, rawId: toText(r.rawId), response: {
+                authenticatorData: toText(r.response.authenticatorData),
+                clientDataJSON: toText(r.response.clientDataJSON),
+                signature: toText(r.response.signature) } };
+            const f = document.createElement('form');
+            f.method = 'POST';
+            for (const [k, v] of Object.entries({ _tfa: '1', _login_csrf: document.querySelector('[name=_login_csrf]').value,
+                _addr: location.host, tfa_type: 'webauthn', tfa_value: JSON.stringify(answer) })) {
+                const i = document.createElement('input');
+                i.type = 'hidden'; i.name = k; i.value = v; f.append(i);
+            }
+            document.body.append(f);
+            f.submit();
+        } catch (e) {
+            btn.disabled = false;
+            out.textContent = msg.fail + ' (' + (e.name || e) + ')';
+        }
+    });
+})();
+</script>
+HTML;
+}
+
+function showLoginPage(string $error = '', string $csrf = '', ?array $pending = null): void {
     $appName = APP_NAME;
     $errHtml = $error ? '<div class="login-error" role="alert"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg><span>' . htmlspecialchars($error) . '</span></div>' : '';
     $csrfAttr = htmlspecialchars($csrf, ENT_QUOTES);
@@ -577,6 +783,30 @@ function showLoginPage(string $error = '', string $csrf = ''): void {
     $lblHint = __('login_hint');
     $appVersion = APP_VERSION;
     $year = date('Y');
+    $formHtml = $pending !== null ? tfaFormHtml($pending, $csrfAttr) : <<<HTML
+        <form method="POST" onsubmit="this._addr.value=location.host;var b=this.querySelector('.login-btn');b.disabled=true;b.textContent='…'">
+            <input type="hidden" name="_login" value="1">
+            <input type="hidden" name="_addr" value="">
+            <input type="hidden" name="_login_csrf" value="{$csrfAttr}">
+            <div class="login-field">
+                <label class="login-label" for="login-user">{$lblUser}</label>
+                <input class="login-input" id="login-user" name="user" type="text" placeholder="root" autocomplete="username" autofocus>
+            </div>
+            <div class="login-field">
+                <label class="login-label" for="login-pass">{$lblPass}</label>
+                <input class="login-input" id="login-pass" name="pass" type="password" autocomplete="current-password">
+            </div>
+            <div class="login-field">
+                <label class="login-label" for="login-realm">Realm</label>
+                <select class="login-input" id="login-realm" name="realm">
+                    <option value="pve">Proxmox VE (PVE)</option>
+                    <option value="pam">Linux (PAM)</option>
+                </select>
+                <div class="login-hint">{$lblHint}</div>
+            </div>
+            <button class="login-btn" type="submit">{$lblBtn}</button>
+        </form>
+HTML;
     echo <<<HTML
 <!-- ╔══════════════════════════════════════════════════════════════╗ -->
 <!-- ║                    HTML + CSS + LAYOUT                        ║ -->
@@ -608,10 +838,15 @@ body{font-family:var(--sans);font-size:15px;line-height:1.45;background:var(--bg
 select.login-input{-webkit-appearance:none;appearance:none;cursor:pointer;padding-right:36px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238d9199' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center}
 select.login-input option{background:#1c1d21;color:var(--text)}
 .login-hint{font-size:.8rem;color:var(--text3);margin-top:6px}
+.login-hint:empty{display:none}
 .login-btn{width:100%;height:44px;margin-top:8px;background:var(--accent);color:var(--accent-ink);border:none;border-radius:8px;font-family:var(--sans);font-size:.95rem;font-weight:600;cursor:pointer;transition:background-color .15s}
 .login-btn:hover{background:#ff6d1f}
 .login-btn:focus-visible{outline:2px solid var(--text);outline-offset:2px}
 .login-btn:disabled{opacity:.6;cursor:progress}
+.login-btn-2{background:transparent;color:var(--text);border:1px solid var(--border-strong)}
+.login-btn-2:hover{background:rgba(255,255,255,.05)}
+.login-lead{color:var(--text2);margin-bottom:20px;overflow-wrap:anywhere}
+.login-lead strong{color:var(--text);font-weight:600}
 .login-error{display:flex;gap:8px;align-items:flex-start;border:1px solid rgba(240,107,116,.4);background:rgba(240,107,116,.08);border-radius:8px;padding:10px 12px;font-size:.875rem;color:var(--text);margin-bottom:20px}
 .login-error svg{flex-shrink:0;margin-top:2px;color:var(--red)}
 .login-footer{margin-top:24px;font-size:.8rem;color:var(--text3);text-align:center}
@@ -632,27 +867,7 @@ select.login-input option{background:#1c1d21;color:var(--text)}
             </div>
         </div>
         {$errHtml}
-        <form method="POST" onsubmit="var b=this.querySelector('.login-btn');b.disabled=true;b.textContent='…'">
-            <input type="hidden" name="_login" value="1">
-            <input type="hidden" name="_login_csrf" value="{$csrfAttr}">
-            <div class="login-field">
-                <label class="login-label" for="login-user">{$lblUser}</label>
-                <input class="login-input" id="login-user" name="user" type="text" placeholder="root" autocomplete="username" autofocus>
-            </div>
-            <div class="login-field">
-                <label class="login-label" for="login-pass">{$lblPass}</label>
-                <input class="login-input" id="login-pass" name="pass" type="password" autocomplete="current-password">
-            </div>
-            <div class="login-field">
-                <label class="login-label" for="login-realm">Realm</label>
-                <select class="login-input" id="login-realm" name="realm">
-                    <option value="pve">Proxmox VE (PVE)</option>
-                    <option value="pam">Linux (PAM)</option>
-                </select>
-                <div class="login-hint">{$lblHint}</div>
-            </div>
-            <button class="login-btn" type="submit">{$lblBtn}</button>
-        </form>
+        {$formHtml}
     </div>
     <div class="login-footer">
         <a href="https://comnic-it.de" target="_blank" rel="noopener">Comnic-IT</a> · v{$appVersion}

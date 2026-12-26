@@ -2,7 +2,13 @@
 
 ## v1.6.1 (2026-12-26): fixes from a full audit
 
-No new features. Every page was operated in a real browser against a Proxmox test host, and each finding was checked twice before it was fixed.
+Every page was operated in a real browser against a Proxmox test host, and each finding was checked twice before it was fixed.
+
+### Changed: second factor at login
+- **The login asks for the second factor set up in PVE**, for the PVE realm and for the Linux (PAM) login. Supported: authenticator app (TOTP), security key or passkey (WebAuthn), recovery key and Yubico OTP. PVE itself checks the answer, so its lockout and recovery key rules apply. Before, accounts with a second factor could not use the PVE login at all.
+- **Accounts without a second factor log in as before**, also while PVE is not running.
+- Security keys work only if the panel's address belongs to the WebAuthn domain set in PVE (Datacenter, Options). Otherwise use the app or a recovery key.
+- **Locked out?** On the host as root: `pveum user tfa list`, then `pveum user tfa unlock <user>` or `pveum user tfa delete <user>`.
 
 ### Fixed: could lock you out or damage data
 - **Enabling the firewall** opened only 22 and 8006. Now every port in use (panel, nginx, WireGuard, other services) gets an ACCEPT rule first. The dialog lists what is opened, which risky services will be closed, and which guests have their own firewall that takes effect. Ports already named by a rule (port, list, range or macro) keep that rule.
@@ -33,7 +39,7 @@ No new features. Every page was operated in a real browser against a Proxmox tes
 - Removed: the VM clone dialog that no button opened, with its endpoints. Cloning works from ZFS snapshots.
 
 ### Tests
-- New: `action-lock`, `panel-cache`, `guest-fw`, `nginx-site`, `zfs-guest` (PHP) and `wg-config` (node). More cases in `root-helper`, `security-fw`, `update-status`, `update-signing`.
+- New: `login-tfa` (PHP), `pam-auth` (Python), `action-lock`, `panel-cache`, `guest-fw`, `nginx-site`, `zfs-guest` (PHP) and `wg-config` (node). More cases in `root-helper`, `security-fw`, `update-status`, `update-signing`.
 
 ## v1.6.0 (2026-12-17): one root helper instead of sudo wildcards
 

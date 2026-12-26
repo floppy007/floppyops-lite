@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import os
 import re
 import sys
 
 PAM_SERVICE = "floppyops-lite"
 PAM_BACKEND = None
+PVE_DIR = "/etc/pve"
 
 try:
     import pam as pam_backend
@@ -17,6 +19,40 @@ except ImportError:
     except ImportError:
         print(json.dumps({"ok": False, "error": "python3-pam ist nicht installiert"}))
         sys.exit(2)
+
+
+def read_or_empty(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except FileNotFoundError:
+        return ""
+
+
+def may_have_second_factor(user: str, pve_dir: str = PVE_DIR) -> bool:
+    """Could USER@pam have a second factor in PVE?
+
+    False only if PVE's config clearly has none (or this is not a PVE host).
+    Everything unclear is True: the panel then asks PVE, which decides.
+    """
+    if not os.path.isdir(pve_dir):
+        return False
+    userid = user + "@pam"
+    try:
+        # Without the cluster file system /etc/pve is an empty directory
+        if not os.listdir(pve_dir):
+            return True
+        for line in read_or_empty(os.path.join(pve_dir, "user.cfg")).splitlines():
+            field = line.split(":")
+            # user:ID:enable:expire:first:last:email:comment:keys:
+            if field[:2] == ["user", userid] and len(field) > 8 and field[8].strip():
+                return True
+        raw = read_or_empty(os.path.join(pve_dir, "priv", "tfa.cfg"))
+        if not raw.strip():
+            return False
+        return bool((json.loads(raw).get("users") or {}).get(userid))
+    except (OSError, ValueError, AttributeError):
+        return True
 
 
 def main() -> int:
@@ -63,6 +99,8 @@ def main() -> int:
             result = {"ok": False, "error": str(exc) or "PAM-Authentifizierung fehlgeschlagen"}
             success = False
 
+    if success:
+        result["tfa"] = may_have_second_factor(args.user)
     print(json.dumps(result))
     return 0 if success else 1
 
