@@ -102,7 +102,8 @@ same test, `PVE` = needs a real Proxmox host to confirm behaviour.
 | `cron-set` | `app\|system HOUR DOW` | kind fixed, hour 0-23, dow 0-7; lines as before; `app` needs the updater in `/usr/local/sbin`; removes old cron.daily file | updates.php `app-cron-save`, `cron-save` | T: exact line, 0644 root, hour 24, dow 8, `-1`, `4 root id`, path as kind, missing updater |
 | `cron-remove` | `app\|system` | kind fixed | updates.php | T |
 | `apt-update` | `[quiet]` | only the word `quiet` (`-qq`) | updates.php `apt-refresh`, repo toggle | T: `-o` refused, clean env |
-| `apt-dist-upgrade`, `apt-autoremove` | none | fixed argv, `DEBIAN_FRONTEND=noninteractive` | updates.php `apt-upgrade` (background, via `rootHelperShellCommand`) | T: exit code passed through, options refused |
+| `apt-upgrade-start` | none | refuses a second run; starts `apt-upgrade-run` as systemd unit `floppyops-lite-apt-upgrade`, so a php-fpm restart during the upgrade does not kill it | updates.php `apt-upgrade` | T: unit, start error, already running |
+| `apt-upgrade-run` | none | fixed `dist-upgrade` + `autoremove`, keeps changed config files; log `/var/log/floppyops-lite-apt-upgrade.log`, state `/var/lib/floppyops-lite/apt-upgrade.json` | the unit above | T: argv, state, error, options refused |
 | `apt-install` | `certbot-nginx\|certbot-dns-cloudflare\|zfs-auto-snapshot` | package set fixed | nginx.php (certbot, DNS plugin), zfs.php | T: other package refused |
 | `apt-repo-toggle` | `FILE on\|off` | file name `[A-Za-z0-9_.-]+\.(list\|sources)` in `/etc/apt/sources.list.d`, existing file only; `.sources` via `Enabled:`, `.list` on uncomments only `deb`/`deb-src` lines | updates.php `repo-toggle` | T: `.list`, `.sources`, other comments kept, `../`, `/`, wrong suffix |
 | `apt-repo-create` | `COMPONENT CODENAME` | component `pve-enterprise` or `pve-no-subscription`, codename `[a-z]{2,20}`; content built by the helper | updates.php | T: free component, codename with space |

@@ -77,6 +77,7 @@ BIN_CANDIDATES = {
     'pct': ['/usr/sbin/pct'],
     'pvesh': ['/usr/bin/pvesh'],
     'sysctl': ['/usr/sbin/sysctl', '/sbin/sysctl'],
+    'systemd-run': ['/usr/bin/systemd-run'],
     'systemctl': ['/usr/bin/systemctl', '/bin/systemctl'],
     'wg': ['/usr/bin/wg'],
     'zfs': ['/usr/sbin/zfs', '/sbin/zfs'],
@@ -394,9 +395,9 @@ def v_cron_set(args):
                    % (hour, day_field, LITE_UPDATER))
     else:
         content = ('# FloppyOps Lite Auto-Update\n'
-                   '0 %d * * %s root apt-get update -qq && DEBIAN_FRONTEND=noninteractive '
-                   'apt-get dist-upgrade -y -qq && apt-get autoremove -y -qq > '
-                   '/var/log/floppyops-lite-update.log 2>&1\n' % (hour, day_field))
+                   '0 %d * * %s root ( apt-get update -qq && DEBIAN_FRONTEND=noninteractive '
+                   'apt-get dist-upgrade -y -qq %s && apt-get autoremove -y -qq ) > '
+                   '/var/log/floppyops-lite-update.log 2>&1\n' % (hour, day_field, ' '.join(DPKG_KEEP_CONF)))
     atomic_write(P(CRON_FILES[kind]), content, 0o644)
     remove_file(P(OLD_DAILY[kind]))
     emit_json({'ok': True, 'path': CRON_FILES[kind]})
@@ -438,14 +439,59 @@ def v_apt_update(args):
     run_passthrough(argv, env=apt_env())
 
 
-def v_apt_dist_upgrade(args):
-    nargs(args, 0)
-    run_passthrough([binary('apt-get'), 'dist-upgrade', '-y'], env=apt_env())
+# Keep locally changed config files (new version is put next to them as
+# .dpkg-dist). Without this dpkg asks, and with no terminal it aborts.
+DPKG_KEEP_CONF = ['-o', 'Dpkg::Options::=--force-confdef', '-o', 'Dpkg::Options::=--force-confold']
+APT_UPGRADE_UNIT = 'floppyops-lite-apt-upgrade'
+APT_UPGRADE_STATE = '/var/lib/floppyops-lite/apt-upgrade.json'
+APT_UPGRADE_LOG = '/var/log/floppyops-lite-apt-upgrade.log'
 
 
-def v_apt_autoremove(args):
+def apt_upgrade_state(**state):
+    os.makedirs(P(os.path.dirname(APT_UPGRADE_STATE)), mode=0o755, exist_ok=True)
+    atomic_write(P(APT_UPGRADE_STATE), json.dumps(state), 0o644)
+
+
+def v_apt_upgrade_start(args):
+    """Start the upgrade as its own systemd unit. As a child of php-fpm it would
+    be killed as soon as the upgrade restarts php-fpm, in the middle of dpkg."""
     nargs(args, 0)
-    run_passthrough([binary('apt-get'), 'autoremove', '-y'], env=apt_env())
+    rc, out, _ = run([binary('systemctl'), 'is-active', APT_UPGRADE_UNIT + '.service'])
+    if out.strip() in ('active', 'activating', 'deactivating', 'reloading'):
+        emit_json({'ok': True, 'started': False})
+        return
+    started = int(time.time())
+    apt_upgrade_state(running=True, ok=None, output='', started_at=started)
+    rc, out, err = run([binary('systemd-run'), '--unit', APT_UPGRADE_UNIT, '--collect', '--quiet', '--no-block',
+                        os.path.realpath(__file__), 'apt-upgrade-run'])
+    if rc != 0:
+        msg = 'Update konnte nicht gestartet werden: ' + (err or out).strip()[:300]
+        apt_upgrade_state(running=False, ok=False, output=msg, started_at=started, finished_at=int(time.time()))
+        reject(msg)
+    emit_json({'ok': True, 'started': True})
+
+
+def v_apt_upgrade_run(args):
+    """The upgrade itself, called by the unit from apt-upgrade-start."""
+    nargs(args, 0)
+    started = int(time.time())
+    apt_upgrade_state(running=True, ok=None, output='', started_at=started)
+    rc, failed = 0, ''
+    path = P(APT_UPGRADE_LOG)
+    if os.path.islink(path):
+        reject('Log ist ein Symlink')
+    with open(path, 'w') as log:
+        os.fchmod(log.fileno(), 0o644)
+        for argv in (['dist-upgrade', '-y'] + DPKG_KEEP_CONF, ['autoremove', '-y']):
+            log.write('== apt-get %s ==\n' % argv[0])
+            log.flush()
+            rc = subprocess.run([binary('apt-get')] + argv, stdin=subprocess.DEVNULL, stdout=log,
+                                stderr=subprocess.STDOUT, env=apt_env(), cwd='/').returncode
+            if rc != 0:
+                failed = 'apt-get %s endete mit Fehler %d' % (argv[0], rc)
+                break
+    apt_upgrade_state(running=False, ok=rc == 0, output=failed, started_at=started, finished_at=int(time.time()))
+    sys.exit(rc)
 
 
 def v_apt_install(args):
@@ -1506,7 +1552,7 @@ PVESH_PATHS = {
         (r'/nodes/' + N + r'/firewall/(?:options|rules)', [], []),
         (r'/nodes/' + N + r'/(?:lxc|qemu)', [], []),
         (r'/nodes/' + N + '/' + G + r'/(?:config|status/current|firewall/options|firewall/rules)', [], []),
-        (r'/nodes/' + N + r'/storage', [], []),
+        (r'/nodes/' + N + r'/(?:storage|subscription)', [], []),
     ],
     'create': [
         (RULES, RULE_OPTS, []),
@@ -2236,8 +2282,8 @@ VERBS = {
     'cron-set': v_cron_set,
     'cron-remove': v_cron_remove,
     'apt-update': v_apt_update,
-    'apt-dist-upgrade': v_apt_dist_upgrade,
-    'apt-autoremove': v_apt_autoremove,
+    'apt-upgrade-start': v_apt_upgrade_start,
+    'apt-upgrade-run': v_apt_upgrade_run,
     'apt-install': v_apt_install,
     'apt-repo-toggle': v_apt_repo_toggle,
     'apt-repo-create': v_apt_repo_create,

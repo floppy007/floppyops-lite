@@ -281,7 +281,19 @@ bootstrap_signers() {
         fi
     fi
     [[ -n "$candidate" ]] || die_status error "Release-Schlüssel nicht gefunden oder Fingerabdruck passt nicht ($RELEASE_KEY_FPR)"
-    install_signers_file "$candidate"
+    # Trust only the expected key. Further keys come with a signed release.
+    local line one
+    one="$(mktemp)"
+    while IFS= read -r line; do
+        printf '%s\n' "$line" > "$one"
+        [[ "$(key_fingerprints "$one")" == "$RELEASE_KEY_FPR" ]] && break
+    done < "$candidate"
+    if [[ "$(key_fingerprints "$one")" != "$RELEASE_KEY_FPR" ]]; then
+        rm -f "$one"
+        die_status error "Release-Schlüssel nicht lesbar"
+    fi
+    install_signers_file "$one"
+    rm -f "$one"
     ok "Release-Schlüssel installiert ($RELEASE_KEY_FPR)"
 }
 
@@ -389,6 +401,10 @@ install_self() {
     mkdir -p "$(dirname "$SBIN_PATH")"
     install -o root -g root -m 0755 "$src" "$SBIN_PATH"
 }
+
+# Added to the status the panel shows: without the rules its root actions fail.
+SUDOERS_NOTE=""
+SUDOERS_FAILED=". ACHTUNG: Sudo-Regeln konnten nicht erneuert werden, Aktionen im Panel können fehlschlagen. Bitte update.sh als root ausführen."
 
 install_sudoers() {
     local tree="$1" helper="$1/helpers/sudoers-rules.sh"
@@ -545,6 +561,15 @@ migrate_cron() {
         chmod 0644 "$f.new"
         mv -f "$f.new" "$f"
         ok "Auto-Update-Cron auf $SBIN_PATH umgestellt"
+    fi
+    # System updates: up to v1.6.0 the line aborted at changed config files and
+    # logged only its last step. The helper writes the current one.
+    local s=/etc/cron.d/floppyops-lite-update hour day
+    if [[ -f "$s" ]] && ! grep -q 'force-confold' "$s"; then
+        read -r hour day < <(awk '/^0 [0-9]+ \* \* [0-9*]+ root apt-get update/ {print $2, ($5 == "*" ? 0 : $5); exit}' "$s") || true
+        if [[ -n "${day:-}" ]] && "$LIBEXEC_DIR/root-helper" cron-set system "$hour" "$day" >/dev/null 2>&1; then
+            ok "Cron für System-Updates erneuert"
+        fi
     fi
     local d=/etc/cron.daily/floppyops-lite-app-update
     if [[ -f "$d" ]] && grep -q 'update\.sh' "$d"; then
@@ -734,7 +759,7 @@ post_install() {
     fix_nginx_site_perms "$tree"
     [[ "$NO_SYSTEM" == "1" ]] && return 0
     install_pam_helper
-    install_sudoers "$tree" || warn "Sudoers unverändert"
+    install_sudoers "$tree" || SUDOERS_NOTE="$SUDOERS_FAILED"
     install_security_headers
     nginx_harden
     refresh_pve_toolbar_js
@@ -868,11 +893,11 @@ if [[ "$MIGRATING" == "1" ]]; then
         # dir that www-data could write until now.
         install_root_helper "$SCRIPT_DIR"
         fix_nginx_site_perms "$SCRIPT_DIR"
-        install_sudoers "$SCRIPT_DIR" || true
+        install_sudoers "$SCRIPT_DIR" || SUDOERS_NOTE="$SUDOERS_FAILED"
     fi
 fi
 if [[ "$MODE" == "migrate" ]]; then
-    write_status migrated "Signierte Updates eingerichtet" ""
+    write_status migrated "Signierte Updates eingerichtet$SUDOERS_NOTE" ""
     exit 0
 fi
 
@@ -910,7 +935,7 @@ else
     done < <(sort -rV <<<"$versions")
     if [[ ${#candidates[@]} -eq 0 ]]; then
         ok "Kein neuerer Release (installiert v$INSTALLED, neuester Tag v${LATEST:-?})"
-        write_status up-to-date "Aktuell" "$LATEST"
+        write_status up-to-date "Aktuell$SUDOERS_NOTE" "$LATEST"
         exit 0
     fi
     errors=""
@@ -932,7 +957,7 @@ else
         if [[ "$MIGRATING" == "1" ]] && ! version_gt "${candidates[0]}" "$INSTALLED"; then
             # Only the installed version was a candidate and it has no signed
             # tag yet: the migration itself succeeded.
-            write_status migrated "Signierte Updates eingerichtet. Der installierte Code (v$INSTALLED) ist noch nicht gegen einen signierten Release geprüft, das passiert mit dem nächsten Release." "$LATEST"
+            write_status migrated "Signierte Updates eingerichtet. Der installierte Code (v$INSTALLED) ist noch nicht gegen einen signierten Release geprüft, das passiert mit dem nächsten Release$SUDOERS_NOTE." "$LATEST"
             ok "Migration abgeschlossen"
             exit 0
         fi
@@ -947,5 +972,5 @@ set -o errtrace
 trap 'write_status error "Update auf v$LATEST abgebrochen, Details im Update-Log" "$LATEST" || true' ERR
 sync_release "$TREE"
 post_install "$TREE" "$DEFER_RELOAD"
-write_status ok "v$LATEST installiert (Signatur geprüft)" "$LATEST"
+write_status ok "v$LATEST installiert (Signatur geprüft)$SUDOERS_NOTE" "$LATEST"
 echo -e "  ${GREEN}${BOLD}Update abgeschlossen: v$INSTALLED -> v$(installed_version)${NC}"

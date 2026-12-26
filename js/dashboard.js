@@ -61,6 +61,10 @@ async function loadStats() {
             subEl.textContent = LANG === 'de' ? 'Aktiv' : 'Active';
             subEl.style.color = 'var(--green)';
             subLvl.textContent = d.sub_level || 'Licensed';
+        } else if (d.sub_active === null) { // nicht lesbar
+            subEl.textContent = '—';
+            subEl.style.color = '';
+            subLvl.textContent = '';
         } else {
             subEl.textContent = LANG === 'de' ? 'Keine' : 'None';
             subEl.style.color = '';

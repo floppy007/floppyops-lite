@@ -225,6 +225,20 @@ function pveTry(string $path): ?array {
     return is_array($data) ? $data : null;
 }
 
+// PVE subscription (kept for 10 minutes), null if it cannot be read. The
+// pvesubscription tool only works as root, so this goes through the helper.
+function pveSubscription(): ?array {
+    $cached = json_decode(cacheRead('subscription', 600) ?? 'null', true);
+    if (is_array($cached)) return $cached;
+    $started = microtime(true);
+    $node = trim(shell_exec('hostname 2>/dev/null') ?? '');
+    $d = pveTry("/nodes/$node/subscription");
+    if (!isset($d['status'])) return null;
+    $sub = ['active' => strtolower((string)$d['status']) === 'active', 'level' => (string)($d['level'] ?? '')];
+    cacheWrite('subscription', json_encode($sub), $started);
+    return $sub;
+}
+
 // pvesh create/set/delete with its real result.
 function pveDo(string $verb, string $path, array $opts = []): array {
     $args = pveArgs($path, $opts);
@@ -251,24 +265,6 @@ function pveArgs(string $path, array $opts): array {
 }
 
 // pvesh create; returns the output like "2>&1".
-function pveCreate(string $path, array $opts = []): string {
-    return rootHelperText(runRootHelper('pvesh-create', pveArgs($path, $opts)));
-}
-
-function pveSet(string $path, array $opts): string {
-    return rootHelperText(runRootHelper('pvesh-set', pveArgs($path, $opts)));
-}
-
-function pveDelete(string $path): string {
-    return rootHelperText(runRootHelper('pvesh-delete', [$path]));
-}
-
-// Shell command string for the few places that run in the background
-// (apt upgrade script, delayed snapshot cleanup). Arguments are fixed values.
-function rootHelperShellCommand(string $verb, array $args = []): ?string {
-    $cmd = rootHelperArgv($verb, $args);
-    return $cmd === null ? null : buildShellCommand($cmd);
-}
 
 // Build an HTTP stream context for talking to the local PVE API.
 // We verify the PVE server certificate against PVE's own root CA so that a
@@ -741,8 +737,9 @@ if (isset($_GET['api'])) {
     session_write_close();
     // The session lock used to serialise changes as a side effect. Keep that
     // for POST, now across all logins: configs are read, changed and written.
+    // Registered before the lock, so the cache is gone before the next one starts.
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') register_shutdown_function('cacheDropAll');
     $apiLock = $_SERVER['REQUEST_METHOD'] === 'POST' ? apiWriteLock() : null;
-    if ($_SERVER['REQUEST_METHOD'] === 'POST' && $apiLock !== false) register_shutdown_function('cacheDropAll');
     if ($apiLock === false) {
         http_response_code(409);
         echo json_encode(['ok' => false, 'error' => $lang === 'en'

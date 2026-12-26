@@ -6,14 +6,14 @@
  * neue Versionen, verwaltet PVE-Repos (Enterprise/No-Sub), apt upgrade,
  * Auto-Update Crons fuer App und System.
  *
- * Endpoints: update-check, update-pull, update-pull-status, repo-check, repo-toggle, repo-add-nosub, apt-check, apt-refresh, apt-upgrade, app-auto-update-save, app-auto-update-status, auto-update-save, auto-update-status
+ * Endpoints: update-check, update-pull, update-pull-status, repo-check, repo-toggle, repo-add-nosub, apt-check, apt-refresh, apt-upgrade, apt-upgrade-status, app-auto-update-save, app-auto-update-status, auto-update-save, auto-update-status
  */
 
 /**
  * Self-Update, Repositories, System-Updates (apt) und Auto-Update Crons.
  * Prueft GitHub auf neue Versionen, verwaltet PVE-Repos, apt upgrade.
  *
- * Endpoints: update-check, update-pull, update-pull-status, repo-check, repo-toggle, repo-add-nosub, apt-check, apt-refresh, apt-upgrade, app-auto-update-save, app-auto-update-status, auto-update-save, auto-update-status
+ * Endpoints: update-check, update-pull, update-pull-status, repo-check, repo-toggle, repo-add-nosub, apt-check, apt-refresh, apt-upgrade, apt-upgrade-status, app-auto-update-save, app-auto-update-status, auto-update-save, auto-update-status
  *
  * @param string $action Der API-Action-Name
  * @return bool true wenn behandelt
@@ -171,35 +171,24 @@ function aptUpdateResult(): array {
     return ['ok' => $r['ok'], 'output' => rootHelperText($r)];
 }
 
-function getAptUpgradePaths(): array {
-    // Private directory under data/ (0700, www-data) instead of fixed names in
-    // the shared /tmp, where another local user could pre-create or symlink the
-    // script that gets executed.
-    $dir = dirname(__DIR__) . '/data/apt-upgrade';
-    if (!is_dir($dir)) @mkdir($dir, 0700, true);
-    if (!is_dir($dir) || !is_writable($dir)) $dir = '/tmp';
-    $prefix = $dir === '/tmp' ? '/tmp/floppyops-lite-apt-upgrade' : $dir . '/apt-upgrade';
-    return [
-        'state' => $prefix . '-state.json',
-        'log' => $prefix . '.log',
-        'script' => $prefix . '.sh',
-    ];
+// State of the upgrade that runs as its own systemd unit (root helper
+// apt-upgrade-start). "running" without a living unit means it was cut off
+// (host rebooted, killed), so a new run must be possible again.
+function aptUpgradeView(array $state, bool $unitActive, int $now): array {
+    $state += ['running' => false, 'ok' => null, 'output' => '', 'started_at' => 0];
+    if ($state['running'] && !$unitActive && $now - (int)$state['started_at'] > 15) {
+        $state['running'] = false;
+        $state['ok'] = false;
+        $state['output'] = 'Update wurde abgebrochen. Bitte erneut starten. Meldet apt danach einen Fehler, auf dem Host einmal „dpkg --configure -a“ ausführen.';
+    }
+    return $state;
 }
 
 function readAptUpgradeState(): array {
-    $paths = getAptUpgradePaths();
-    $state = ['running' => false, 'ok' => null, 'finished' => false, 'output' => '', 'autoremove' => ''];
-    if (is_file($paths['state'])) {
-        $data = json_decode((string)file_get_contents($paths['state']), true);
-        if (is_array($data)) {
-            $state = array_merge($state, $data);
-        }
-    }
-    if (is_file($paths['log'])) {
-        $state['log'] = trim((string)shell_exec('tail -n 120 ' . escapeshellarg($paths['log']) . ' 2>/dev/null'));
-    } else {
-        $state['log'] = '';
-    }
+    $data = json_decode((string)@file_get_contents('/var/lib/floppyops-lite/apt-upgrade.json'), true);
+    $unit = trim(shell_exec('systemctl is-active floppyops-lite-apt-upgrade.service 2>/dev/null') ?? '');
+    $state = aptUpgradeView(is_array($data) ? $data : [], in_array($unit, ['active', 'activating', 'deactivating'], true), time());
+    $state['log'] = trim((string)shell_exec('tail -n 120 /var/log/floppyops-lite-apt-upgrade.log 2>/dev/null'));
     return $state;
 }
 
@@ -265,8 +254,8 @@ function handleUpdatesAPI(string $action): bool {
             if (preg_match('/^[^#]*pve-no-subscription/m', $c)) $hasNoSub = true;
         }
 
-        $subStatus = trim(shell_exec('pvesubscription get 2>/dev/null | grep -i status') ?? '');
-        $hasSubscription = str_contains(strtolower($subStatus), 'active');
+        $sub = pveSubscription();
+        $hasSubscription = $sub === null ? null : $sub['active']; // null = not readable
 
         // List all repos in sources.list.d
         $repos = [];
@@ -337,7 +326,7 @@ function handleUpdatesAPI(string $action): bool {
             'enterprise_active' => $hasEnterprise,
             'no_sub_active' => $hasNoSub,
             'has_subscription' => $hasSubscription,
-            'warning' => $hasEnterprise && !$hasSubscription,
+            'warning' => $hasEnterprise && $hasSubscription === false,
             'codename' => $codename,
             'format' => $isTrixie ? 'deb822' : 'list',
             'pve_repos' => array_values($pveRepos),
@@ -365,16 +354,16 @@ function handleUpdatesAPI(string $action): bool {
                 return true;
             }
             $output[] = 'Erstellt: ' . $file;
-        } elseif ($file && preg_match('/^[a-zA-Z0-9._-]+$/', $file)) {
-            $path = '/etc/apt/sources.list.d/' . $file;
-            if (file_exists($path)) {
-                $write = aptRepoHelper('apt-repo-toggle', [$file, $enable ? 'on' : 'off']);
-                if (!$write['ok']) {
-                    echo json_encode(['ok' => false, 'error' => $write['error'], 'output' => $write['output'] ?? '']);
-                    return true;
-                }
-                $output[] = ($enable ? 'Aktiviert' : 'Deaktiviert') . ': ' . $file;
+        } elseif (preg_match('/\A[a-zA-Z0-9._-]+\z/', $file) && file_exists('/etc/apt/sources.list.d/' . $file)) {
+            $write = aptRepoHelper('apt-repo-toggle', [$file, $enable ? 'on' : 'off']);
+            if (!$write['ok']) {
+                echo json_encode(['ok' => false, 'error' => $write['error'], 'output' => $write['output'] ?? '']);
+                return true;
             }
+            $output[] = ($enable ? 'Aktiviert' : 'Deaktiviert') . ': ' . $file;
+        } else {
+            echo json_encode(['ok' => false, 'error' => 'Repository-Datei nicht gefunden']);
+            return true;
         }
 
         $update = aptUpdateResult();
@@ -480,77 +469,22 @@ function handleUpdatesAPI(string $action): bool {
     // POST: apt-get update ausfuehren
     if ($action === 'apt-refresh' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        $out = rootHelperText(runRootHelper('apt-update'));
-        $ok = str_contains($out, 'Reading package lists') || str_contains($out, 'Paketlisten werden gelesen');
-        echo json_encode(['ok' => $ok, 'output' => trim(substr($out, -500))]);
+        // apt also prints "Reading package lists" when a source failed
+        $update = aptUpdateResult();
+        echo json_encode(['ok' => $update['ok'], 'output' => trim(substr($update['output'], -500))]);
         return true;
     }
 
     // POST: apt dist-upgrade + autoremove ausfuehren
     if ($action === 'apt-upgrade' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        $paths = getAptUpgradePaths();
-        $current = readAptUpgradeState();
-        if (!empty($current['running'])) {
-            echo json_encode(['ok' => true, 'started' => false, 'running' => true, 'output' => 'Update laeuft bereits']);
+        $r = runRootHelper('apt-upgrade-start');
+        $res = rootHelperJson($r);
+        if (!$r['ok'] || $res === null) {
+            echo json_encode(['ok' => false, 'error' => rootHelperText($r) ?: 'Update konnte nicht gestartet werden']);
             return true;
         }
-
-        $upgradeCmd = rootHelperShellCommand('apt-dist-upgrade');
-        $autoremoveCmd = rootHelperShellCommand('apt-autoremove');
-        if ($upgradeCmd === null || $autoremoveCmd === null) {
-            echo json_encode(['ok' => false, 'error' => 'apt-get konnte nicht gestartet werden']);
-            return true;
-        }
-        $upgradeCmd .= ' >> ' . escapeshellarg($paths['log']) . ' 2>&1';
-        $autoremoveCmd .= ' >> ' . escapeshellarg($paths['log']) . ' 2>&1';
-
-        @unlink($paths['log']);
-        file_put_contents($paths['state'], json_encode([
-            'running' => true,
-            'finished' => false,
-            'ok' => null,
-            'output' => 'Update gestartet',
-            'autoremove' => '',
-            'started_at' => time(),
-        ], JSON_UNESCAPED_SLASHES));
-
-        $script = <<<SH
-#!/bin/sh
-STATE_FILE={$paths['state']}
-LOG_FILE={$paths['log']}
-{
-  echo "== apt-get dist-upgrade =="
-  {$upgradeCmd}
-  UPGRADE_RC=\$?
-  echo
-  echo "== apt-get autoremove =="
-  {$autoremoveCmd}
-  AUTOREMOVE_RC=\$?
-  php -r '
-\$upgradeRc = (int)(\$argv[1] ?? 1);
-\$autoremoveRc = (int)(\$argv[2] ?? 1);
-\$logFile = \$argv[3] ?? "";
-\$stateFile = \$argv[4] ?? "";
-\$output = trim((string)@shell_exec("tail -n 80 " . escapeshellarg(\$logFile) . " 2>/dev/null"));
-\$state = [
-  "running" => false,
-  "finished" => true,
-  "ok" => (\$upgradeRc === 0),
-  "output" => \$output,
-  "autoremove" => (\$autoremoveRc === 0 ? "done" : "failed"),
-  "finished_at" => time(),
-];
-file_put_contents(\$stateFile, json_encode(\$state, JSON_UNESCAPED_SLASHES));
-' "\$UPGRADE_RC" "\$AUTOREMOVE_RC" "\$LOG_FILE" "\$STATE_FILE"
-} >/dev/null 2>&1
-SH;
-        @unlink($paths['script']);
-        file_put_contents($paths['script'], $script . "\n");
-        @chmod($paths['script'], 0700);
-        shell_exec('nohup /bin/sh ' . escapeshellarg($paths['script']) . ' >/dev/null 2>&1 &');
-
-        echo json_encode(['ok' => true, 'started' => true, 'running' => true, 'output' => 'Update gestartet']);
+        echo json_encode(['ok' => true, 'started' => $res['started'], 'running' => true, 'output' => $res['started'] ? 'Update gestartet' : 'Update läuft bereits']);
         return true;
     }
 
@@ -580,7 +514,11 @@ SH;
                 return true;
             }
         } else {
-            runRootHelper('cron-remove', ['app']);
+            $remove = runRootHelper('cron-remove', ['app']);
+            if (!$remove['ok']) {
+                echo json_encode(['ok' => false, 'error' => 'Auto-Update konnte nicht abgeschaltet werden: ' . rootHelperText($remove)]);
+                return true;
+            }
         }
         echo json_encode(['ok' => true, 'enabled' => $enabled, 'day' => $day, 'hour' => $hour]);
         return true;
@@ -616,7 +554,11 @@ SH;
                 return true;
             }
         } else {
-            runRootHelper('cron-remove', ['system']);
+            $remove = runRootHelper('cron-remove', ['system']);
+            if (!$remove['ok']) {
+                echo json_encode(['ok' => false, 'error' => 'Auto-Update konnte nicht abgeschaltet werden: ' . rootHelperText($remove)]);
+                return true;
+            }
         }
         echo json_encode(['ok' => true, 'enabled' => $enabled, 'day' => $day, 'hour' => $hour]);
         return true;

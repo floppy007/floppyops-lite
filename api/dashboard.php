@@ -74,18 +74,9 @@ function handleDashboardAPI(string $action): bool {
         // Fallback: load-based estimate
         $cpuPct = $cpuCores > 0 ? min(100, round($load[0] / $cpuCores * 100, 1)) : 0;
 
-        // PVE Subscription: pvesubscription takes about a second, so it is not run
-        // on every 4 s poll
-        $subCache = dirname(__DIR__) . '/data/subscription.txt';
-        if (is_file($subCache) && time() - filemtime($subCache) < 600) {
-            $subRaw = (string)file_get_contents($subCache);
-        } else {
-            $subRaw = trim(shell_exec('pvesubscription get 2>/dev/null') ?? '');
-            @file_put_contents($subCache, $subRaw, LOCK_EX);
-        }
-        $subActive = (bool)preg_match('/status:\s*active/i', $subRaw);
-        $subLevel = '';
-        if (preg_match('/level:\s*(\S+)/i', $subRaw, $sm)) $subLevel = $sm[1];
+        $sub = pveSubscription();
+        $subActive = $sub['active'] ?? null; // null = not readable
+        $subLevel = $sub['level'] ?? '';
 
         // Network I/O (bytes from /proc/net/dev, first non-lo interface)
         $netRx = 0; $netTx = 0;

@@ -227,7 +227,7 @@ echo "Migration bestehender Installationen"
 rm -rf "$T/etc" "$T/sbin" "$T/state"; mkdir -p "$T/etc"
 make_install "$T/old" 1.5.1
 out="$(bash "$T/old/update.sh" --dir "$T/old" --migrate-only --no-system 2>&1)"; rc=$?
-[[ $rc -eq 0 ]] && cmp -s "$T/etc/allowed_signers" "$REPO/keys/allowed_signers" && pass "Schlüssel beim ersten Lauf übernommen (Fingerabdruck passt)" || failt "Schlüssel-Bootstrap" "$out"
+[[ $rc -eq 0 ]] && [[ "$(grep -v "^#" "$T/etc/allowed_signers")" == "$(grep "^release@" "$REPO/keys/allowed_signers")" ]] && pass "Schlüssel beim ersten Lauf übernommen (Fingerabdruck passt)" || failt "Schlüssel-Bootstrap" "$out"
 [[ -x "$FLOPPYOPS_LITE_SBIN" && "$(stat -c %U "$T/old/index.php")" == root && "$(stat -c %U "$T/old/data")" == www-data ]] && pass "Updater installiert, Code an root übergeben" || failt "Migration Layout" "$out"
 [[ "$(cat "$T/etc/install-dir")" == "$T/old" ]] && pass "Installationsordner gemerkt" || failt "install-dir"
 
@@ -243,6 +243,16 @@ if [[ -f "$T/etc/allowed_signers" ]] && grep -q "$(awk '{print $2}' "$T/other-ke
     failt "fremder Schlüssel beim Bootstrap übernommen" "$out"
 else
     pass "Schlüssel mit falschem Fingerabdruck wird nicht übernommen"
+fi
+
+rm -rf "$T/etc" "$T/sbin"; mkdir -p "$T/etc"
+make_install "$T/old3" 1.5.1
+printf '%s\n' "release@floppyops-lite namespaces=\"floppyops-lite-release\" $(awk '{print $1" "$2}' "$T/other-key.pub")" >> "$T/old3/keys/allowed_signers"
+out="$(bash "$T/old3/update.sh" --dir "$T/old3" --migrate-only --no-system 2>&1)"
+if [[ "$(grep -c '^release@' "$T/etc/allowed_signers")" == 1 ]] && ! grep -q "$(awk '{print $2}' "$T/other-key.pub")" "$T/etc/allowed_signers"; then
+    pass "zusätzlicher Schlüssel in der Datei wird nicht übernommen"
+else
+    failt "zusätzlicher Schlüssel beim Bootstrap" "$out"
 fi
 
 echo "Weitergabe an den root-Updater"

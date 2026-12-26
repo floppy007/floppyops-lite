@@ -46,5 +46,13 @@ check(liteUpdaterRunning($lock) === false, 'nach Ende des Prozesses: läuft nich
 check(liteUpdaterRunning('/nonexistent/update.lock') === false, 'fehlende Lock-Datei: läuft nicht');
 unlink($lock);
 
+echo "aptUpgradeView\n";
+$run = ['running' => true, 'ok' => null, 'output' => '', 'started_at' => $now - 600];
+check(aptUpgradeView($run, true, $now)['running'] === true, 'Unit läuft: bleibt running');
+$cut = aptUpgradeView($run, false, $now);
+check($cut['running'] === false && $cut['ok'] === false && $cut['output'] !== '', 'running ohne Unit: abgebrochen, neuer Lauf möglich');
+check(aptUpgradeView(['started_at' => $now - 3] + $run, false, $now)['running'] === true, 'gerade gestartet: noch nicht abgebrochen');
+check(aptUpgradeView([], false, $now)['running'] === false, 'noch nie gelaufen');
+
 echo "\n$pass ok, $fail fehlgeschlagen\n";
 exit($fail === 0 ? 0 : 1);

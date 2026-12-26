@@ -453,9 +453,11 @@ function handleFirewallAPI(string $action): bool {
             $res = pveDo('create', "$basePath/rules", $opts);
             if (!$res['ok']) {
                 // Take back what this run added; those rules are on top
-                for ($i = 0; $i < $added; $i++) pveDeleteRule("$basePath/rules", 0);
+                $left = $added;
+                while ($left > 0 && pveDeleteRule("$basePath/rules", 0)['ok']) $left--;
                 $what = $opts['macro'] ?? $opts['dport'] ?? $opts['action'];
-                echo json_encode(['ok' => false, 'error' => "Regel $what abgelehnt, nichts geändert", 'output' => $res['output']]);
+                $state = $left ? "$left neue Regel(n) blieben stehen, bitte prüfen" : 'nichts geändert';
+                echo json_encode(['ok' => false, 'error' => "Regel $what abgelehnt, $state", 'output' => $res['output']]);
                 return true;
             }
             $added++;

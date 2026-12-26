@@ -149,6 +149,8 @@ async function loadUpdates() {
         if (repo.has_subscription) {
             subBadge.style.display = ''; subBadge.textContent = T.updates_repo_subscription_active;
             subBadge.style.background = 'rgba(95,202,142,.1)'; subBadge.style.color = 'var(--green)';
+        } else if (repo.has_subscription === null) { // nicht lesbar
+            subBadge.style.display = 'none';
         } else {
             subBadge.style.display = ''; subBadge.textContent = T.updates_repo_no_subscription;
             subBadge.style.background = 'rgba(227,182,79,.1)'; subBadge.style.color = 'var(--yellow)';
@@ -158,7 +160,7 @@ async function loadUpdates() {
         if (repo.enterprise_active && repo.no_sub_active) {
             warnEl.style.display = 'flex';
             warnText.textContent = UPD_TEXT.repoWarnBoth;
-        } else if (repo.enterprise_active && !repo.has_subscription) {
+        } else if (repo.enterprise_active && repo.has_subscription === false) {
             warnEl.style.display = 'flex';
             warnText.textContent = UPD_TEXT.repoWarnNoSub;
         } else if (repo.has_subscription && !repo.enterprise_active) {
@@ -187,7 +189,7 @@ async function loadUpdates() {
             html += '<div style="flex:1;min-width:0">';
             html += '<div style="font-size:.8rem;font-weight:600;display:flex;align-items:center;gap:6px">' + escapeHtml(label);
             if (r._standard) html += ' <span style="font-size:.8rem;padding:1px 5px;border-radius:3px;background:rgba(255,89,0,.08);color:var(--accent)">' + T.updates_repo_pve_badge + '</span>';
-            if (isEnt && !hasSub && r.active) html += ' <span style="font-size:.8rem;padding:1px 5px;border-radius:3px;background:rgba(240,107,116,.1);color:var(--red)">' + T.updates_repo_no_license + '</span>';
+            if (isEnt && hasSub === false && r.active) html += ' <span style="font-size:.8rem;padding:1px 5px;border-radius:3px;background:rgba(240,107,116,.1);color:var(--red)">' + T.updates_repo_no_license + '</span>';
             if (isTest && r.active) html += ' <span style="font-size:.8rem;padding:1px 5px;border-radius:3px;background:rgba(227,182,79,.1);color:var(--yellow)">' + T.updates_repo_caution + '</span>';
             if (missing) html += ' <span style="font-size:.8rem;padding:1px 5px;border-radius:3px;background:var(--surface-solid);color:var(--text3)">' + T.updates_repo_missing + '</span>';
             html += '</div>';
@@ -246,7 +248,8 @@ async function aptRefresh() {
     const btn = document.getElementById('btnAptRefresh');
     btn.disabled = true; btn.innerHTML = '<span class="spinner-small"></span> ' + UPD_TEXT.checking;
     try {
-        await api('apt-refresh', 'POST');
+        const res = await api('apt-refresh', 'POST');
+        if (!res.ok) toast(res.output || UPD_TEXT.checkFailed, 'error');
         await loadUpdates();
     } catch(e) { toast('Fehler: ' + e.message, 'error'); }
     btn.disabled = false; btn.textContent = UPD_TEXT.checkForUpdates;
@@ -273,10 +276,17 @@ async function aptUpgrade() {
 }
 
 async function monitorAptUpgrade(btn, outEl) {
-    for (;;) {
+    for (let failed = 0; ;) {
         await new Promise(r => setTimeout(r, 2000));
-        const res = await api('apt-upgrade-status');
-        outEl.textContent = res.log || res.output || UPD_TEXT.aptRunning;
+        let res;
+        try {
+            res = await api('apt-upgrade-status');
+            failed = 0;
+        } catch (e) { // der Lauf startet PHP und nginx evtl. selbst neu
+            if (++failed < 60) continue;
+            throw e;
+        }
+        outEl.textContent = [res.log, res.output].filter(Boolean).join('\n\n') || UPD_TEXT.aptRunning;
         if (!res.running) {
             if (res.ok) toast(UPD_TEXT.updatesInstalled);
             else toast(UPD_TEXT.systemUpdateFailed, 'error');
@@ -353,9 +363,10 @@ async function repoToggle(file, enable, component) {
         const data = { enable: enable ? '1' : '0' };
         if (file) data.file = file; else data.component = component;
         const res = await api('repo-toggle', 'POST', data);
-        if (res.ok) { toast(res.output || (enable ? 'Aktiviert' : 'Deaktiviert')); loadUpdates(); }
-        else toast(res.error || 'Fehler', 'error');
+        if (res.ok) toast(res.output || (enable ? 'Aktiviert' : 'Deaktiviert'));
+        else toast([res.error || 'Fehler', res.output].filter(Boolean).join(': '), 'error');
     } catch(e) { toast('Fehler: ' + e.message, 'error'); }
+    loadUpdates(); // echten Zustand zeigen
 }
 
 // Alias für HTML onclick="repoFix()"
@@ -365,7 +376,7 @@ async function repoAddNoSub() {
     try {
         const res = await api('repo-add-nosub', 'POST');
         if (res.ok) { toast('No-Subscription Repository hinzugefügt'); loadUpdates(); }
-        else toast(res.error || 'Fehler', 'error');
+        else { toast([res.error || 'Fehler', res.output].filter(Boolean).join(': '), 'error'); loadUpdates(); }
     } catch(e) { toast('Fehler: ' + e.message, 'error'); }
 }
 
@@ -389,8 +400,12 @@ async function saveAppAutoUpdate() {
         if (res.ok) {
             _appAutoDirty = false;
             toast(enabled ? 'App Auto-Update gespeichert' : 'App Auto-Update deaktiviert');
+            return;
         }
+        toast([res.error || 'Fehler', res.output].filter(Boolean).join(': '), 'error');
     } catch(e) { toast('Fehler: ' + e.message, 'error'); }
+    _appAutoDirty = false;
+    loadUpdates(); // Schalter wieder auf den echten Stand
 }
 
 let _autoUpdateTimer = null;
@@ -416,6 +431,10 @@ async function saveAutoUpdate() {
             const dayNames = ['täglich','Mo','Di','Mi','Do','Fr','Sa','So'];
             document.getElementById('autoUpdateStatus').textContent = enabled ? dayNames[res.day] + ' ' + String(res.hour).padStart(2,'0') + ':00' : '';
             toast(enabled ? 'Auto-Update gespeichert' : 'Auto-Update deaktiviert');
+            return;
         }
+        toast([res.error || 'Fehler', res.output].filter(Boolean).join(': '), 'error');
     } catch(e) { toast('Fehler: ' + e.message, 'error'); }
+    _autoUpdateDirty = false;
+    loadUpdates(); // Schalter wieder auf den echten Stand
 }

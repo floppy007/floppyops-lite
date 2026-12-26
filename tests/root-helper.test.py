@@ -77,7 +77,7 @@ sys.exit(rc)
 '''
 
 BINS = ['apt-get', 'certbot', 'fail2ban-client', 'iptables', 'journalctl', 'nginx', 'pct', 'pvesh',
-        'sysctl', 'systemctl', 'wg', 'zfs', 'zpool']
+        'sysctl', 'systemctl', 'systemd-run', 'wg', 'zfs', 'zpool']
 
 
 class Root:
@@ -225,9 +225,10 @@ def t_cron():
     ok(not R.exists('/etc/cron.daily/floppyops-lite-app-update'), 'cron-set app: altes cron.daily entfernt')
     rc, out, err = h('cron-set', 'system', '23', '7')
     content = R.read('/etc/cron.d/floppyops-lite-update') if rc == 0 else ''
-    ok(content == '# FloppyOps Lite Auto-Update\n0 23 * * 7 root apt-get update -qq && '
-       'DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y -qq && apt-get autoremove -y -qq > '
-       '/var/log/floppyops-lite-update.log 2>&1\n', 'cron-set system: exakte Zeile', content + err)
+    ok(content == '# FloppyOps Lite Auto-Update\n0 23 * * 7 root ( apt-get update -qq && '
+       'DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y -qq -o Dpkg::Options::=--force-confdef '
+       '-o Dpkg::Options::=--force-confold && apt-get autoremove -y -qq ) > '
+       '/var/log/floppyops-lite-update.log 2>&1\n', 'cron-set system: exakte Zeile, ganze Kette im Log', content + err)
     rc, _, _ = h('cron-remove', 'system')
     ok(rc == 0 and not R.exists('/etc/cron.d/floppyops-lite-update'), 'cron-remove system')
     rejected('Stunde 24', 'cron-set', 'app', '24', '0')
@@ -248,20 +249,44 @@ def t_apt():
     ok(rc == 0 and argv_of(calls) == [['apt-get', 'update', '-qq']], 'apt-update quiet', calls)
     ok(calls and calls[0]['env']['LC_ALL'] == 'C' and calls[0]['env']['PATH'] == '/usr/sbin:/usr/bin:/sbin:/bin',
        'saubere Umgebung (PATH, LC_ALL)', calls)
-    h('apt-dist-upgrade')
-    h('apt-autoremove')
-    calls = R.calls()
-    ok(argv_of(calls) == [['apt-get', 'dist-upgrade', '-y'], ['apt-get', 'autoremove', '-y']],
-       'apt-dist-upgrade / apt-autoremove feste Argumente', calls)
+    KEEP = ['-o', 'Dpkg::Options::=--force-confdef', '-o', 'Dpkg::Options::=--force-confold']
+    STATE = '/var/lib/floppyops-lite/apt-upgrade.json'
+    os.makedirs(R.p('/var/log'), exist_ok=True)
+    rc, _, err = h('apt-upgrade-run')
+    calls = [c for c in R.calls() if c['argv'][0] == 'apt-get']
+    ok(rc == 0 and argv_of(calls) == [['apt-get', 'dist-upgrade', '-y'] + KEEP, ['apt-get', 'autoremove', '-y']],
+       'apt-upgrade-run: feste Argumente, geänderte Konfig bleibt', [calls, err])
+    ok(calls and calls[0]['env']['DEBIAN_FRONTEND'] == 'noninteractive', 'apt-upgrade-run: noninteractive')
+    state = json.loads(R.read(STATE)) if R.exists(STATE) else {}
+    ok(state.get('running') is False and state.get('ok') is True and mode_of(STATE) == 0o644, 'apt-upgrade-run: Status fertig, lesbar', state)
     R.stub('apt-get', rc=100)
-    rc, _, _ = h('apt-dist-upgrade')
-    ok(rc == 100, 'Exit-Code des Werkzeugs wird durchgereicht')
+    rc, _, _ = h('apt-upgrade-run')
+    state = json.loads(R.read(STATE))
+    ok(rc == 100 and state['ok'] is False and 'dist-upgrade' in state['output'], 'apt-upgrade-run: Fehler im Status', state)
+    ok(len([c for c in R.calls() if c['argv'][0] == 'apt-get']) == 1, 'apt-upgrade-run: nach Fehler kein autoremove')
+    R.clear_stubs()
+    R.stub('systemctl', out='inactive\n', rc=3)
+    rc, out, err = h('apt-upgrade-start')
+    calls = [c['argv'] for c in R.calls()]
+    runs = [c for c in calls if c[0] == 'systemd-run']
+    ok(rc == 0 and json.loads(out)['started'] is True and len(runs) == 1 and runs[0][1:3] == ['--unit', 'floppyops-lite-apt-upgrade']
+       and runs[0][-1] == 'apt-upgrade-run' and not [c for c in calls if c[0] == 'apt-get'],
+       'apt-upgrade-start: eigene systemd-Unit', [calls, err])
+    ok(json.loads(R.read(STATE))['running'] is True, 'apt-upgrade-start: Status läuft')
+    R.stub('systemd-run', out='kaputt', rc=1)
+    rc, _, err = h('apt-upgrade-start')
+    ok(rc == 2 and 'kaputt' in err and json.loads(R.read(STATE))['running'] is False, 'apt-upgrade-start: Startfehler gemeldet', err)
+    R.stub('systemctl', out='active\n')
+    R.calls()
+    rc, out, _ = h('apt-upgrade-start')
+    ok(rc == 0 and json.loads(out)['started'] is False and not [c for c in R.calls() if c['argv'][0] == 'systemd-run'],
+       'apt-upgrade-start: kein zweiter Lauf')
     R.clear_stubs()
     R.calls()
     h('apt-install', 'certbot-nginx')
     ok(argv_of(R.calls()) == [['apt-get', 'install', '-y', 'certbot', 'python3-certbot-nginx']], 'apt-install certbot-nginx')
     rejected('apt-update mit -o', 'apt-update', '-o')
-    rejected('dist-upgrade mit Option', 'apt-dist-upgrade', '-o', 'DPkg::Pre-Invoke=id')
+    rejected('apt-upgrade-run mit Option', 'apt-upgrade-run', '-o', 'DPkg::Pre-Invoke=id')
     rejected('beliebiges Paket', 'apt-install', 'netcat')
     # repos
     R.write('/etc/apt/sources.list.d/pve-enterprise.list', 'deb https://enterprise.proxmox.com/debian/pve bookworm pve-enterprise\n')
@@ -1074,7 +1099,7 @@ def t_php_crosscheck(mod):
             if f.endswith('.php'):
                 with open(os.path.join(REPO, d, f)) as fh:
                     php += fh.read()
-    verbs = set(re.findall(r"(?:runRootHelper|rootHelperShellCommand|nginxSystemRun|aptRepoHelper)\('([a-z0-9-]+)'", php))
+    verbs = set(re.findall(r"(?:runRootHelper|nginxSystemRun|aptRepoHelper)\('([a-z0-9-]+)'", php))
     verbs |= set(re.findall(r"nginxSystemWriteFile\([^;]*?'([a-z0-9-]+)', \[", php))
     missing = sorted(v for v in verbs if v not in mod.VERBS)
     ok(not missing and len(verbs) > 40, 'alle %d Verben aus PHP existieren im Helper' % len(verbs), missing)
