@@ -28,7 +28,12 @@ function handleFail2banAPI(string $action): bool {
             return true;
         }
 
-        $raw = runRootHelper('f2b-status')['out'];
+        $status = runRootHelper('f2b-status');
+        if (!$status['ok']) { // stopped or not readable is not the same as "no jails"
+            echo json_encode(['ok' => false, 'error' => 'Fail2ban antwortet nicht', 'output' => rootHelperText($status)]);
+            return true;
+        }
+        $raw = $status['out'];
         preg_match('/Jail list:\s*(.*)$/m', $raw, $m);
         $names = array_filter(array_map('trim', explode(',', $m[1] ?? '')));
         $jails = [];

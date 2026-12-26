@@ -289,11 +289,11 @@ async function loadWg() {
                                 Logs
                             </button>
                             ${iface.active ? `
-                                <button class="btn btn-sm btn-red" onclick="wgControl('${escapeJsArg(iface.name)}','stop')">
+                                <button class="btn btn-sm btn-red" onclick="wgControlAsk('${escapeJsArg(iface.name)}','stop')">
                                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
                                     Stop
                                 </button>
-                                <button class="btn btn-sm" onclick="wgControl('${escapeJsArg(iface.name)}','restart')">
+                                <button class="btn btn-sm" onclick="wgControlAsk('${escapeJsArg(iface.name)}','restart')">
                                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
                                     Restart
                                 </button>
@@ -493,7 +493,7 @@ async function wgApplyLxcRouteFix(vmid) {
     try {
         const res = await api('wg-lxc-route-fix', 'POST', { vmid, routes, persist });
         if (!res.ok) {
-            toast(res.error || 'Fix fehlgeschlagen', 'error');
+            toast(apiErrorText(res), 'error');
             return;
         }
         toast(res.message || 'Routen angewendet');
@@ -503,12 +503,47 @@ async function wgApplyLxcRouteFix(vmid) {
     }
 }
 
+// Zeilen eines Schlüssels im [Interface]-Block. Kommentare und [Peer]-Blöcke zählen nicht.
+function wgIfaceSection(conf) {
+    const start = conf.search(/^[ \t]*\[Interface\]/im);
+    if (start < 0) return null;
+    const rest = conf.slice(start).split('\n');
+    let end = rest.findIndex((l, i) => i > 0 && /^\s*\[/.test(l));
+    if (end < 0) end = rest.length;
+    return { before: conf.slice(0, start), lines: rest.slice(0, end), after: rest.slice(end) };
+}
+const _wgKeyOf = line => (line.match(/^\s*([A-Za-z]+)\s*=/) || [])[1]?.toLowerCase();
+
+// Wert zum Anzeigen; mehrere Zeilen desselben Schlüssels zusammengefasst
+function wgIfaceGet(conf, key) {
+    const s = wgIfaceSection(conf);
+    if (!s) return '';
+    return s.lines.filter(l => _wgKeyOf(l) === key.toLowerCase()).map(l => l.slice(l.indexOf('=') + 1).trim())
+        .join(/^(Pre|Post)/.test(key) ? '; ' : ', ');
+}
+
+// Setzt nur geänderte Werte. Alles andere (MTU, DNS, Table, Kommentare, Peers) bleibt stehen.
+function wgIfaceSet(conf, values) {
+    for (const [key, value] of Object.entries(values)) {
+        if (wgIfaceGet(conf, key) === value) continue;
+        const s = wgIfaceSection(conf);
+        if (!s) return null;
+        const is = l => _wgKeyOf(l) === key.toLowerCase();
+        let at = s.lines.findIndex(is);
+        if (at < 0) at = s.lines.reduce((last, l, i) => _wgKeyOf(l) ? i + 1 : last, 1);
+        const kept = s.lines.map((l, i) => ({ l, i })).filter(x => !is(x.l));
+        const head = kept.filter(x => x.i < at).map(x => x.l), tail = kept.filter(x => x.i >= at).map(x => x.l);
+        conf = s.before + [...head, ...(value ? [key + ' = ' + value] : []), ...tail, ...s.after].join('\n');
+    }
+    return conf;
+}
+
 async function showWgConfig(iface) {
     try {
         const res = await api('wg-config&iface=' + iface);
         if (!res.ok) { toast(res.error || 'Fehler', 'error'); return; }
         const conf = res.config;
-        const get = (key) => { const m = conf.match(new RegExp(key + '\\s*=\\s*(.+)')); return m ? m[1].trim() : ''; };
+        const get = (key) => wgIfaceGet(conf, key);
 
         document.getElementById('wgEditIfaceTitle').textContent = iface + ' — Interface';
         document.getElementById('wgEditIfaceBody').innerHTML = `
@@ -555,19 +590,11 @@ async function wgEditIfaceSave() {
     if (btn) { btn.disabled = true; btn.innerHTML = '<span class="loading-spinner" style="width:12px;height:12px;border-width:1.5px"></span>'; }
 
     try {
-        // Read current config, keep all [Peer] blocks, replace [Interface]
         const cur = await api('wg-config&iface=' + iface);
-        if (!cur.ok) { toast(cur.error || 'Fehler', 'error'); return; }
+        if (!cur.ok) throw new Error(cur.error || 'Config nicht lesbar');
 
-        const peers = cur.config.split(/(?=\[Peer\])/i).slice(1).join('');
-        let newIface = '[Interface]\n';
-        newIface += 'PrivateKey = ' + privKey + '\n';
-        newIface += 'Address = ' + addr + '\n';
-        if (port) newIface += 'ListenPort = ' + port + '\n';
-        if (postUp) newIface += 'PostUp = ' + postUp + '\n';
-        if (postDown) newIface += 'PostDown = ' + postDown + '\n';
-
-        const res = await api('wg-save', 'POST', { iface, content: newIface + '\n' + peers });
+        const content = wgIfaceSet(cur.config, { Address: addr, ListenPort: port, PostUp: postUp, PostDown: postDown });
+        const res = content === null ? { ok: false, error: '[Interface] nicht gefunden' } : await api('wg-save', 'POST', { iface, content });
         if (res.ok) {
             toast('Interface gespeichert');
             closeModal('wgEditIfaceModal');
@@ -580,36 +607,9 @@ async function wgEditIfaceSave() {
     if (btn) { btn.disabled = false; btn.textContent = 'Speichern'; }
 }
 
-async function showWgConfigFull(iface) {
-    try {
-        const res = await api('wg-config&iface=' + iface);
-        if (res.ok) {
-            _wgConfigViewIface = '';
-            document.getElementById('wgConfigIface').value = iface;
-            document.getElementById('wgConfigTitle').textContent = iface + '.conf';
-            document.getElementById('wgConfigContent').value = res.config;
-            document.getElementById('wgConfigContent').readOnly = false;
-            document.getElementById('wgConfigSaveBtn').style.display = '';
-            document.getElementById('wgConfigEditBtn').style.display = 'none';
-            openModal('wgConfigModal');
-        } else {
-            toast(res.error || 'Config nicht gefunden', 'error');
-        }
-    } catch (e) { toast('Fehler: ' + e.message, 'error'); }
-}
-
-async function saveWgConfig() {
-    const iface = document.getElementById('wgConfigIface').value;
-    const content = document.getElementById('wgConfigContent').value;
-    try {
-        const res = await api('wg-save', 'POST', { iface, content });
-        if (res.ok) {
-            toast('Config gespeichert');
-            closeModal('wgConfigModal');
-        } else {
-            toast(res.error || 'Fehler', 'error');
-        }
-    } catch (e) { toast('Fehler: ' + e.message, 'error'); }
+async function wgControlAsk(iface, cmd) {
+    const text = (cmd === 'stop' ? T.wg_stop_confirm : T.wg_restart_confirm).replace('%s', escapeHtml(iface));
+    if (await appConfirm('WireGuard', text, cmd === 'stop' ? 'danger' : 'warning')) wgControl(iface, cmd);
 }
 
 async function wgControl(iface, cmd) {
@@ -621,7 +621,8 @@ async function wgControl(iface, cmd) {
             toast(iface + ' → ' + res.status);
             setTimeout(loadWg, 1000);
         } else {
-            toast(res.error || res.output || 'Fehler', 'error');
+            toast(apiErrorText(res), 'error');
+            setTimeout(loadWg, 1000);
         }
     } catch (e) { toast('Fehler: ' + e.message, 'error'); }
 }
@@ -649,9 +650,11 @@ async function wgWizardOpen() {
 
     // Generate keys + find next free interface name
     const [keys, ifaces] = await Promise.all([
-        api('wg-genkeys'),
-        api('wg-list-ifaces')
+        apiSafe('wg-genkeys'),
+        apiSafe('wg-list-ifaces')
     ]);
+    const failed = [keys, ifaces].find(r => !r.ok);
+    if (failed) { toast(apiErrorText(failed), 'error'); return; }
 
     _wgWizData.privateKey = keys.private_key || '';
     _wgWizData.publicKey = keys.public_key || '';
@@ -663,9 +666,11 @@ async function wgWizardOpen() {
     while (existing.includes('wg' + nextNum)) nextNum++;
     _wgWizData.iface = 'wg' + nextNum;
 
-    // Find next free subnet (10.10.X0.1/24)
+    // Nächstes freies Netz 10.10.X.0/24
+    const used = (ifaces.addresses || []).join(' ');
     let subnet = 30;
-    while (existing.some(e => { try { return false; } catch(x) { return false; } }) && subnet < 250) subnet++;
+    while (new RegExp('\\b10\\.10\\.' + subnet + '\\.').test(used) && subnet < 250) subnet++;
+    _wgWizData.address = '10.10.' + subnet + '.1/24';
 
     wgWizStep1();
     openModal('wgWizardModal');
@@ -974,6 +979,7 @@ async function wgWizCreate() {
 
         if (res.ok) {
             toast('Tunnel ' + _wgWizData.iface + ' erstellt' + (res.started ? ' und gestartet' : '') + (res.fw_added ? ' + Firewall-Regel' : ''));
+            if (res.fw_failed) toast(T.wg_fw_failed, 'error');
             closeModal('wgWizardModal');
             loadWg();
             if (!res.started) {
@@ -1040,7 +1046,8 @@ async function wgRefreshLogs() {
 // ── WireGuard: Import Config ─────────────────────────
 async function wgImportOpen() {
     // Suggest next free interface name
-    const d = await api('wg-list-ifaces');
+    const d = await apiSafe('wg-list-ifaces');
+    if (!d.ok) { toast(apiErrorText(d), 'error'); return; }
     const existing = d.interfaces || [];
     let n = 0;
     while (existing.includes('wg' + n)) n++;
@@ -1092,6 +1099,7 @@ async function wgImportSave() {
             if (res.started) msg += ' + gestartet';
             if (res.fw_added) msg += ' + Firewall';
             toast(msg);
+            if (res.fw_failed) toast(T.wg_fw_failed, 'error');
             if (Array.isArray(res.warnings)) {
                 res.warnings.filter(Boolean).forEach(w => toast(w, 'error'));
             }

@@ -159,23 +159,23 @@
         return ['builtin' => getBuiltinFwTemplates(), 'custom' => $data['custom'] ?? [], 'assignments' => $data['assignments'] ?? []];
     }
 
-    function saveFwTemplateData(array $data): void {
+    function saveFwTemplateData(array $data): bool {
         $dir = __DIR__ . '/../data';
-        if (!is_dir($dir)) mkdir($dir, 0750, true);
-        file_put_contents($dir . '/firewall-templates.json', json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
+        if (!is_dir($dir)) @mkdir($dir, 0750, true);
+        return false !== @file_put_contents($dir . '/firewall-templates.json', json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
     }
 
-    function saveFwTemplates(array $custom): void {
+    function saveFwTemplates(array $custom): bool {
         $data = loadFwTemplateData();
         $data['custom'] = $custom;
-        saveFwTemplateData($data);
+        return saveFwTemplateData($data);
     }
 
-    function saveFwAssignment(int $vmid, string $type, string $templateId, string $templateName): void {
+    function saveFwAssignment(int $vmid, string $type, string $templateId, string $templateName): bool {
         $data = loadFwTemplateData();
         $data['assignments'] = $data['assignments'] ?? [];
         $data['assignments']["$type:$vmid"] = ['template_id' => $templateId, 'template_name' => $templateName, 'applied_at' => date('Y-m-d H:i:s')];
-        saveFwTemplateData($data);
+        return saveFwTemplateData($data);
     }
 
     function findFwTemplate(string $id): ?array {
@@ -251,10 +251,17 @@ function handleFirewallAPI(string $action): bool {
             $rule = ['action' => in_array($r['action'] ?? '', ['ACCEPT','DROP','REJECT']) ? $r['action'] : 'ACCEPT', 'type' => ($r['type'] ?? 'in') === 'out' ? 'out' : 'in'];
             if (!empty($r['macro'])) { $rule['macro'] = preg_replace('/[^a-zA-Z]/', '', $r['macro']); }
             else {
-                if (!empty($r['dport']) && preg_match('/^\d+([:\-]\d+)?$/', $r['dport'])) $rule['dport'] = $r['dport'];
+                // Dropping a port would turn the rule into "all ports"
+                if (!empty($r['dport'])) {
+                    if (!preg_match('/\A\d+([:\-]\d+)?\z/', $r['dport'])) { echo json_encode(['ok' => false, 'error' => "Ungültiger Port: {$r['dport']} (ein Port oder Bereich je Regel)"]); return true; }
+                    $rule['dport'] = $r['dport'];
+                }
                 $rule['proto'] = in_array($r['proto'] ?? '', ['tcp','udp','icmp']) ? $r['proto'] : 'tcp';
             }
-            if (!empty($r['source']) && preg_match('/^[\d\.\/]+$/', $r['source'])) $rule['source'] = $r['source'];
+            if (!empty($r['source'])) {
+                if (!preg_match('/\A[\d.\/]+\z/', $r['source'])) { echo json_encode(['ok' => false, 'error' => "Ungültige Quelle: {$r['source']}"]); return true; }
+                $rule['source'] = $r['source'];
+            }
             $rule['comment'] = substr(preg_replace('/[^\w\s\-\.\/():,]/', '', $r['comment'] ?? ''), 0, 128);
             $cleanRules[] = $rule;
         }
@@ -272,8 +279,7 @@ function handleFirewallAPI(string $action): bool {
             $id = preg_replace('/[^a-z0-9\-]/', '', strtolower(str_replace(' ', '-', $name))) . '-' . substr(md5(time()), 0, 4);
             $custom[] = ['id' => $id, 'name' => $name, 'description' => $desc, 'icon' => $icon, 'rules' => $cleanRules];
         }
-        saveFwTemplates($custom);
-        echo json_encode(['ok' => true]);
+        echo json_encode(saveFwTemplates($custom) ? ['ok' => true] : ['ok' => false, 'error' => 'Vorlage konnte nicht gespeichert werden (data/ nicht beschreibbar)']);
         return true;
     }
 
@@ -283,8 +289,7 @@ function handleFirewallAPI(string $action): bool {
         $id = $_POST['id'] ?? '';
         $all = loadFwTemplates();
         $custom = array_values(array_filter($all['custom'], fn($t) => $t['id'] !== $id));
-        saveFwTemplates($custom);
-        echo json_encode(['ok' => true]);
+        echo json_encode(saveFwTemplates($custom) ? ['ok' => true] : ['ok' => false, 'error' => 'Vorlage konnte nicht gespeichert werden (data/ nicht beschreibbar)']);
         return true;
     }
 
@@ -477,7 +482,7 @@ function handleFirewallAPI(string $action): bool {
         $res = pveDo('set', "$basePath/options", ['enable' => 1, 'policy_in' => 'DROP']);
         if (!$res['ok']) $errors[] = 'Firewall des Gasts nicht eingeschaltet: ' . $res['output'];
 
-        saveFwAssignment($vmid, $type, $templateId, $tpl['name']);
+        if (!saveFwAssignment($vmid, $type, $templateId, $tpl['name'])) $errors[] = 'Regeln gesetzt, aber die Zuordnung der Vorlage konnte nicht gespeichert werden';
         echo json_encode($errors
             ? ['ok' => false, 'added' => $added, 'error' => implode("\n", $errors)]
             : ['ok' => true, 'added' => $added, 'template' => $tpl['name']]);

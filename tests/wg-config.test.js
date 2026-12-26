@@ -1,0 +1,23 @@
+// Tunnel-Editor ändert nur, was geändert wurde. Aufruf: node tests/wg-config.test.js
+const src = require('fs').readFileSync(__dirname + '/../js/wireguard.js', 'utf8');
+const from = src.indexOf('function wgIfaceSection('), to = src.indexOf('async function showWgConfig(');
+const { get, set } = new Function(src.slice(from, to) + '; return { get: wgIfaceGet, set: wgIfaceSet };')();
+let ok = 0, bad = 0;
+const check = (n, c, i = '') => { c ? ok++ : (bad++, console.log('FEHLER: ' + n, JSON.stringify(i))); };
+const conf = '# Büro\n[Interface]\n# Address = 1.1.1.1/32\nPrivateKey = abc=\nAddress = 10.1.0.1/24\nAddress = fd00::1/64\nMTU = 1380\nDNS = 9.9.9.9\nlistenport=51820\nPostUp = a\nPostUp = b\n\n# Laptop\n[Peer]\nPublicKey = x=\nAllowedIPs = 10.1.0.2/32\n';
+check('Kommentar zählt nicht, mehrere Zeilen zusammen', get(conf, 'Address') === '10.1.0.1/24, fd00::1/64', get(conf, 'Address'));
+check('Schlüssel ohne Rücksicht auf Groß/Klein', get(conf, 'ListenPort') === '51820');
+const same = { Address: get(conf, 'Address'), ListenPort: '51820', PostUp: 'a; b', PostDown: '' };
+check('nichts geändert: Datei bleibt gleich', set(conf, same) === conf, set(conf, same));
+let r = set(conf, { ...same, ListenPort: '51999' });
+check('Port geändert: nur diese Zeile', r === conf.replace('listenport=51820', 'ListenPort = 51999'), r);
+r = set(conf, { ...same, Address: '10.2.0.1/24' });
+check('Address geändert: alte Zeilen ersetzt, MTU/DNS bleiben', r === conf.replace('Address = 10.1.0.1/24\nAddress = fd00::1/64', 'Address = 10.2.0.1/24'), r);
+r = set(conf, { ...same, PostDown: 'c' });
+check('neuer Schlüssel im Interface-Block', r === conf.replace('PostUp = b\n', 'PostUp = b\nPostDown = c\n'), r);
+r = set(conf, { ...same, ListenPort: '' });
+check('geleertes Feld entfernt die Zeile', r === conf.replace('listenport=51820\n', ''), r);
+check('ohne [Interface] nichts schreiben', set('[Peer]\n', { Address: 'x' }) === null);
+r = set('[Peer]\nPublicKey = x\n[Interface]\nPrivateKey = k', { Address: 'a' });
+check('[Interface] nach [Peer], ohne Zeilenende', r === '[Peer]\nPublicKey = x\n[Interface]\nPrivateKey = k\nAddress = a', r);
+console.log(`${ok} bestanden, ${bad} fehlgeschlagen`); process.exit(bad ? 1 : 0);

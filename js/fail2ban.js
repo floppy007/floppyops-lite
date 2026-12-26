@@ -5,7 +5,12 @@
 
 async function loadF2b() {
     try {
-        const [jails, log] = await Promise.all([api('f2b-jails'), api('f2b-log')]);
+        const [jails, log] = await Promise.all([apiSafe('f2b-jails'), apiSafe('f2b-log')]);
+        if (!Array.isArray(jails)) {
+            document.getElementById('jailCount').textContent = '—';
+            showLoadError('jailGrid', jails);
+            return;
+        }
 
         document.getElementById('jailCount').textContent = jails.length;
         const grid = document.getElementById('jailGrid');
@@ -38,6 +43,7 @@ async function loadF2b() {
         // Log
         const logEl = document.getElementById('f2bLog');
         logEl.innerHTML = '';
+        if (!Array.isArray(log)) { showLoadError('f2bLog', log); return; }
         log.forEach(line => {
             let cls = '';
             let hl = escapeHtml(line);

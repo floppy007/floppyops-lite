@@ -719,10 +719,13 @@ function handleWireguardAPI(string $action): bool {
     // GET: Vorhandene WireGuard-Interfaces auflisten
     if ($action === 'wg-list-ifaces') {
         $existing = [];
+        // Addresses in use, so the wizard proposes a free network
+        $used = preg_split('/\s+/', trim(shell_exec("ip -4 -o addr show 2>/dev/null | awk '{print \$4}'") ?? ''));
         foreach (glob('/etc/wireguard/wg*.conf') as $f) {
             $existing[] = basename($f, '.conf');
+            if (preg_match_all('/^\s*Address\s*=\s*(.+)$/mi', (string)@file_get_contents($f), $m)) array_push($used, ...$m[1]);
         }
-        echo json_encode(['ok' => true, 'interfaces' => $existing]);
+        echo json_encode(['ok' => true, 'interfaces' => $existing, 'addresses' => $used]);
         return true;
     }
 
@@ -834,6 +837,7 @@ function handleWireguardAPI(string $action): bool {
             'interface' => $iface,
             'started' => $started,
             'fw_added' => $fwAdded,
+            'fw_failed' => $addFw && !$fwAdded,
             'output' => trim(implode("\n", array_filter([$write['output'] ?? '', $startOutput], static fn($v) => $v !== ''))),
         ]);
         return true;
@@ -879,7 +883,9 @@ function handleWireguardAPI(string $action): bool {
         }
         $out = wgService($cmd, $iface);
         $active = trim(shell_exec("systemctl is-active wg-quick@$iface 2>/dev/null") ?? '');
-        echo json_encode(['ok' => true, 'status' => $active, 'output' => trim($out)]);
+        $ok = $cmd === 'stop' ? $active !== 'active' : $active === 'active';
+        echo json_encode(['ok' => $ok, 'status' => $active, 'output' => trim($out)]
+            + ($ok ? [] : ['error' => "$iface: " . ($cmd === 'stop' ? 'Stoppen' : 'Starten') . ' fehlgeschlagen']));
         return true;
     }
 
@@ -898,7 +904,7 @@ function handleWireguardAPI(string $action): bool {
         $out = wgService($cmd, $iface);
         $bootStatus = trim(shell_exec("systemctl is-enabled wg-quick@$iface 2>/dev/null") ?? '');
         echo json_encode([
-            'ok' => true,
+            'ok' => ($bootStatus === 'enabled') === $enabled,
             'enabled' => $bootStatus === 'enabled',
             'boot_status' => $bootStatus ?: 'unknown',
             'output' => trim($out),
@@ -976,6 +982,7 @@ function handleWireguardAPI(string $action): bool {
             'interface' => $iface,
             'started' => $started,
             'fw_added' => $fwAdded,
+            'fw_failed' => $addFw && !$fwAdded,
             'warnings' => $prepared['warnings'],
             'output' => trim(implode("\n", array_filter([$write['output'] ?? '', $startOutput], static fn($v) => $v !== ''))),
         ]);
@@ -1102,10 +1109,15 @@ function handleWireguardAPI(string $action): bool {
         // The helper builds the same script (ip route replace …, optional
         // post-up lines in /etc/network/interfaces) from checked values and
         // runs it with pct exec.
-        $output = rootHelperText(runRootHelper('lxc-route-fix', array_merge(
+        $fix = runRootHelper('lxc-route-fix', array_merge(
             [$vmid, $target['gateway'], $target['iface'], $persist ? 'persist' : 'runtime'],
             $missingRoutes
-        )));
+        ));
+        $output = rootHelperText($fix);
+        if (!$fix['ok']) {
+            echo json_encode(['ok' => false, 'error' => 'Routen konnten nicht gesetzt werden', 'output' => trim($output)]);
+            return true;
+        }
         $refreshed = wgInspectLxcReachability($vmid, $routes);
 
         echo json_encode([
@@ -1198,9 +1210,10 @@ function handleWireguardAPI(string $action): bool {
         $isActive = trim(shell_exec("systemctl is-active wg-quick@$iface 2>/dev/null") ?? '') === 'active';
         if ($isActive) {
             // PSK goes via stdin; the helper hands it to wg in a private temp file.
-            runRootHelper('wg-peer-add', [$iface, $peerPubKey, $peerAllowedIps, max(0, min(65535, $keepalive))], $peerPsk);
+            $isActive = runRootHelper('wg-peer-add', [$iface, $peerPubKey, $peerAllowedIps, max(0, min(65535, $keepalive))], $peerPsk)['ok'];
         }
 
+        // live false: saved, takes effect with the restart the panel offers
         echo json_encode(['ok' => true, 'live' => $isActive]);
         return true;
     }

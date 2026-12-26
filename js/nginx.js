@@ -14,8 +14,8 @@ async function loadNginxChecks() {
         el.innerHTML = '<div style="color:var(--text3);font-size:.8rem;padding:6px"><span class="loading-spinner" style="width:10px;height:10px;border-width:1.5px;margin-right:6px"></span>Prüfe...</div>';
     }
     try {
-        const d = await api('nginx-checks');
-        if (!d.ok) return;
+        const d = await apiSafe('nginx-checks');
+        if (!d.ok) { showLoadError('nginxChecks', d); return; }
         if (!el) return;
         el.innerHTML = d.checks.map(c => {
             const icon = c.ok
@@ -430,8 +430,8 @@ async function loadSslHealth() {
     el.innerHTML = `<div style="display:flex;align-items:center;gap:8px;padding:4px 0"><span style="width:14px;height:14px;border:2px solid var(--border-subtle);border-top-color:var(--accent);border-radius:50%;animation:spin .6s linear infinite;flex-shrink:0"></span>${T.ssl_scanning}</div>`;
     badge.style.display = 'none';
 
-    const d = await api('ssl-health');
-    if (!d.ok) { el.innerHTML = T.error; return; }
+    const d = await apiSafe('ssl-health');
+    if (!d.ok) { showLoadError('sslHealthResult', d); return; }
 
     const results = d.results;
     // CDN-Match (e.g. Cloudflare proxy) counts as expected setup — not an issue.

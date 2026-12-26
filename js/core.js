@@ -65,7 +65,7 @@ function switchTab(tabName) {
 function switchSubTab(group, sub) {
     const tabs = document.querySelectorAll('#' + group + 'SubTabs .sub-tab, [onclick*="switchSubTab(\'' + group + '\'"] ');
     // Find parent sub-tabs container
-    const container = document.getElementById(group === 'security' ? 'secSubTabs' : group === 'network' ? 'netSubTabs' : 'sysSubTabs');
+    const container = document.getElementById(group === 'security' ? 'secSubTabs' : 'netSubTabs');
     if (container) container.querySelectorAll('.sub-tab').forEach(t => t.classList.remove('active'));
     // Activate clicked tab
     const clicked = document.querySelector('[onclick="switchSubTab(\'' + group + '\',\'' + sub + '\')"]');
@@ -79,8 +79,6 @@ function switchSubTab(group, sub) {
     if (group === 'security' && sub === 'fail2ban') loadF2b();
     if (group === 'security' && sub === 'firewall') { loadFwTemplates(); loadFwVmList(); }
     if (group === 'network') loadNetworkSection(sub);
-    if (group === 'system' && sub === 'zfs') loadZfs();
-    if (group === 'system' && sub === 'updates') loadUpdates();
 }
 
 document.querySelectorAll('.nav-tab').forEach(tab => {
@@ -196,7 +194,8 @@ function filterHelp(query) {
         const body = sec.querySelector('.help-body');
         if (!body) return;
         // Remove old highlights
-        body.querySelectorAll('mark').forEach(m => { m.outerHTML = m.textContent; });
+        body.querySelectorAll('mark').forEach(m => m.replaceWith(m.textContent));
+        body.normalize();
         if (!q) {
             sec.style.display = '';
             body.style.display = 'none';
@@ -216,11 +215,9 @@ function filterHelp(query) {
             nodes.forEach(node => {
                 const idx = node.textContent.toLowerCase().indexOf(q);
                 if (idx === -1) return;
-                const span = document.createElement('span');
-                span.innerHTML = node.textContent.substring(0, idx)
-                    + '<mark>' + node.textContent.substring(idx, idx + q.length) + '</mark>'
-                    + node.textContent.substring(idx + q.length);
-                node.parentNode.replaceChild(span, node);
+                const mark = document.createElement('mark');
+                mark.textContent = node.textContent.substring(idx, idx + q.length);
+                node.replaceWith(node.textContent.substring(0, idx), mark, node.textContent.substring(idx + q.length));
             });
             found++;
         } else {
@@ -290,18 +287,25 @@ function closeModal(id) {
     if (m._dismiss) m._dismiss();
 }
 
-document.querySelectorAll('.modal-overlay').forEach(m => {
-    m.addEventListener('click', e => {
-        if (e.target === m && m.id !== 'wgWizardModal') closeModal(m.id);
-    });
+// Schließen per Klick daneben oder Escape. Fenster ohne sichtbaren Schließen-Knopf
+// (Site wird gerade erstellt) bleiben offen, sonst über den Knopf mit seinen Folgeaktionen.
+function dismissModal(m) {
+    const btn = m.querySelector('.modal-close');
+    if (btn && btn.style.display === 'none') return;
+    if (btn) btn.click(); else closeModal(m.id);
+}
+
+// Am Dokument, damit auch später angelegte Dialoge (Rückfragen, ZFS) dabei sind
+document.addEventListener('click', e => {
+    if (e.target.classList?.contains('modal-overlay') && e.target.id !== 'wgWizardModal') dismissModal(e.target);
 });
 
 document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     // Eine offene Rückfrage liegt über dem Dialog, der sie gestellt hat: nur sie schließen
     const ask = document.querySelector('#appConfirmModal.active, #appPromptModal.active');
-    if (ask) closeModal(ask.id);
-    else document.querySelectorAll('.modal-overlay.active').forEach(m => closeModal(m.id));
+    if (ask) dismissModal(ask);
+    else document.querySelectorAll('.modal-overlay.active').forEach(dismissModal);
 });
 
 // ── Bottom Sheet (Telefon): am Griff nach unten ziehen schließt ──
@@ -335,8 +339,7 @@ document.addEventListener('keydown', e => {
         modal.style.transform = '';
         const overlay = modal.closest('.modal-overlay');
         if (dy > 100 && overlay && overlay.id !== 'wgWizardModal') {
-            const btn = modal.querySelector('.modal-close');
-            if (btn) btn.click(); else closeModal(overlay.id);
+            dismissModal(overlay);
         }
     });
 })();

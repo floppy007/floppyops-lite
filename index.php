@@ -3249,28 +3249,6 @@ foreach ($defaultRules as $i => $r):
     </div>
 </div>
 
-<div class="modal-overlay" id="wgConfigModal">
-    <div class="modal">
-        <div class="modal-head">
-            <div class="modal-title" id="wgConfigTitle">WireGuard Config</div>
-            <button class="modal-close" onclick="closeModal('wgConfigModal')">&times;</button>
-        </div>
-        <div class="modal-body">
-            <input type="hidden" id="wgConfigIface">
-            <div class="form-group">
-                <label class="form-label">Konfiguration</label>
-                <textarea class="form-textarea" id="wgConfigContent" style="min-height:260px"></textarea>
-                <div class="form-hint">Private/Preshared Keys werden beim Laden maskiert. Zum Speichern den echten Key eintragen.</div>
-            </div>
-        </div>
-        <div class="modal-foot">
-            <button class="btn" onclick="closeModal('wgConfigModal')"><?= $lang === 'de' ? 'Schließen' : 'Close' ?></button>
-            <button class="btn" id="wgConfigEditBtn" onclick="wgConfigMakeEditable()" style="display:none"><?= $lang === 'de' ? 'Gesamte Config bearbeiten' : 'Edit full config' ?></button>
-            <button class="btn btn-accent" id="wgConfigSaveBtn" onclick="saveWgConfig()" style="display:none"><?= $lang === 'de' ? 'Speichern' : 'Save' ?></button>
-        </div>
-    </div>
-</div>
-
 <!-- ─ WireGuard Wizard Modal ───────────────────────────── -->
 <div class="modal-overlay" id="wgWizardModal">
     <div class="modal" style="max-width:600px">
