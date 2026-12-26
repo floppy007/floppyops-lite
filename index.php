@@ -11,7 +11,7 @@
 // ║    5. JavaScript Module                      (js/*.js)         ║
 // ╚══════════════════════════════════════════════════════════════════╝
 
-define('APP_VERSION', '1.6.0');
+define('APP_VERSION', '1.6.1');
 require_once __DIR__ . '/config.php';
 // Harden session cookie before the session is started: HttpOnly blocks JS access,
 // Secure pins the cookie to TLS connections (the panel is reachable on :8443 with
@@ -213,8 +213,8 @@ function rootHelperJson(array $r): ?array {
 }
 
 // pvesh through the root helper. It allows only the API paths and options
-// the panel uses (firewall rules/options, guest list/config/status/clone,
-// snapshots, storage, nextid).
+// the panel uses (firewall rules/options, guest list/config/status, nextid,
+// subscription).
 function pveGet(string $path, array $default = []): array {
     return pveTry($path) ?? $default;
 }
@@ -227,15 +227,17 @@ function pveTry(string $path): ?array {
     return is_array($data) ? $data : null;
 }
 
-// PVE subscription (kept for 10 minutes), null if it cannot be read. The
-// pvesubscription tool only works as root, so this goes through the helper.
+// PVE subscription, null if it cannot be read. The pvesubscription tool only
+// works as root, so this goes through the helper. Kept for up to 10 minutes, a
+// failed read for one, because the dashboard polls every few seconds.
 function pveSubscription(): ?array {
     $cached = json_decode(cacheRead('subscription', 600) ?? 'null', true);
     if (is_array($cached)) return $cached;
+    if (cacheRead('subscription-failed', 60) !== null) return null;
     $started = microtime(true);
     $node = trim(shell_exec('hostname 2>/dev/null') ?? '');
     $d = pveTry("/nodes/$node/subscription");
-    if (!isset($d['status'])) return null;
+    if (!isset($d['status'])) { cacheWrite('subscription-failed', '1', $started); return null; }
     $sub = ['active' => strtolower((string)$d['status']) === 'active', 'level' => (string)($d['level'] ?? '')];
     cacheWrite('subscription', json_encode($sub), $started);
     return $sub;
@@ -265,8 +267,6 @@ function pveArgs(string $path, array $opts): array {
     }
     return $args;
 }
-
-// pvesh create; returns the output like "2>&1".
 
 // Build an HTTP stream context for talking to the local PVE API.
 // We verify the PVE server certificate against PVE's own root CA so that a
@@ -671,9 +671,10 @@ $csrf = $_SESSION['csrf'];
 // then returns false. Returns null if the lock file cannot be opened: the
 // action then runs unserialised instead of the panel being unusable.
 function apiWriteLock(?string $file = null, float $wait = 20.0) {
-    $fh = @fopen($file ?? __DIR__ . '/data/action.lock', 'c');
+    $file ??= __DIR__ . '/data/action.lock';
+    $fh = @fopen($file, 'c');
     if (!$fh) {
-        error_log('FloppyOps Lite: data/action.lock cannot be opened, action runs without lock');
+        error_log("FloppyOps Lite: $file cannot be opened, action runs without lock");
         return null;
     }
     $end = microtime(true) + $wait;
@@ -681,7 +682,7 @@ function apiWriteLock(?string $file = null, float $wait = 20.0) {
         if (microtime(true) >= $end) return false;
         usleep(100000);
     }
-    // Unlock explicitly: background jobs (apt, snapshot cleanup) inherit the
+    // Unlock explicitly: background jobs started by an action inherit the
     // descriptor and would keep the lock for as long as they run.
     register_shutdown_function(static function () use ($fh) { flock($fh, LOCK_UN); });
     return $fh;

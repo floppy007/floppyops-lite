@@ -8,6 +8,7 @@
 // pvesh call is reported as ok:false, and that sec-fw-enable never switches
 // the firewall on unless the SSH (22) and 8006 ACCEPT rules exist.
 
+define('SEC_WG_DIR', '/nonexistent'); // not the tunnels of the machine the test runs on
 $CALLS = [];
 $RULES = [];        // what "pvesh get .../rules" returns
 $FAIL = [];         // verb => true: helper call fails

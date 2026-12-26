@@ -184,10 +184,11 @@ function aptUpgradeView(array $state, bool $unitActive, int $now): array {
     return $state;
 }
 
+// Unit states as in v_apt_upgrade_start (root-helper.py)
 function readAptUpgradeState(): array {
     $data = json_decode((string)@file_get_contents('/var/lib/floppyops-lite/apt-upgrade.json'), true);
     $unit = trim(shell_exec('systemctl is-active floppyops-lite-apt-upgrade.service 2>/dev/null') ?? '');
-    $state = aptUpgradeView(is_array($data) ? $data : [], in_array($unit, ['active', 'activating', 'deactivating'], true), time());
+    $state = aptUpgradeView(is_array($data) ? $data : [], in_array($unit, ['active', 'activating', 'deactivating', 'reloading'], true), time());
     $state['log'] = trim((string)shell_exec('tail -n 120 /var/log/floppyops-lite-apt-upgrade.log 2>/dev/null'));
     return $state;
 }

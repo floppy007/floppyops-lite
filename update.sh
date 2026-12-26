@@ -404,7 +404,7 @@ install_self() {
 
 # Added to the status the panel shows: without the rules its root actions fail.
 SUDOERS_NOTE=""
-SUDOERS_FAILED=". ACHTUNG: Sudo-Regeln konnten nicht erneuert werden, Aktionen im Panel können fehlschlagen. Bitte update.sh als root ausführen."
+SUDOERS_FAILED=". ACHTUNG: Sudo-Regeln konnten nicht erneuert werden, Aktionen im Panel können fehlschlagen. Bitte update.sh als root ausführen"
 
 install_sudoers() {
     local tree="$1" helper="$1/helpers/sudoers-rules.sh"
@@ -759,7 +759,7 @@ post_install() {
     fix_nginx_site_perms "$tree"
     [[ "$NO_SYSTEM" == "1" ]] && return 0
     install_pam_helper
-    install_sudoers "$tree" || SUDOERS_NOTE="$SUDOERS_FAILED"
+    install_sudoers "$tree" || { warn "Sudoers unverändert"; SUDOERS_NOTE="$SUDOERS_FAILED"; }
     install_security_headers
     nginx_harden
     refresh_pve_toolbar_js
@@ -893,7 +893,7 @@ if [[ "$MIGRATING" == "1" ]]; then
         # dir that www-data could write until now.
         install_root_helper "$SCRIPT_DIR"
         fix_nginx_site_perms "$SCRIPT_DIR"
-        install_sudoers "$SCRIPT_DIR" || SUDOERS_NOTE="$SUDOERS_FAILED"
+        install_sudoers "$SCRIPT_DIR" || { warn "Sudoers unverändert"; SUDOERS_NOTE="$SUDOERS_FAILED"; }
     fi
 fi
 if [[ "$MODE" == "migrate" ]]; then

@@ -27,9 +27,7 @@ In sudo, `*` matches every character including `/` and spaces, so rules like
   config, Cloudflare token, PSK) goes via stdin, at most 1 MiB.
 - PHP side: `runRootHelper($verb, $args, $stdin)` in `index.php` (proc_open
   with an argv array, no shell). Helpers on top: `rootHelperText`,
-  `rootHelperJson`, `pveGet/pveCreate/pveSet/pveDelete`, and
-  `rootHelperShellCommand` for the two background jobs (apt upgrade log,
-  delayed snapshot delete), which quotes every word with `escapeshellarg`.
+  `rootHelperJson`, `pveGet`/`pveTry` (read) and `pveDo` (create, set, delete).
 - Every verb is a fixed function. Unknown verbs, more than 200 arguments,
   arguments over 4096 bytes and any control character (including newline and
   tab) are refused before the verb runs.
@@ -130,14 +128,14 @@ same test, `PVE` = needs a real Proxmox host to confirm behaviour.
 | `wg-service` | `start\|stop\|restart\|enable\|disable IFACE` | fixed actions, unit `wg-quick@IFACE` | wireguard.php `wgService` | T: `mask` refused |
 | `wg-peer-add` | `IFACE PUBKEY ALLOWED KEEPALIVE` + stdin PSK | key `[A-Za-z0-9+/]{43}=`, CIDR list, keepalive 0-65535; PSK in a private 0600 temp file, removed afterwards | wireguard.php peer add | T: option instead of key, extra words in AllowedIPs, bad PSK |
 | `wg-peer-remove`, `wg-dump`, `wg-log` | `IFACE PUBKEY` / none / `IFACE 10-500` | as above | wireguard.php | T |
-| `pvesh-get` | `PATH [text]` | path from a fixed list (firewall, guest config/status, lists, storage, nextid) | firewall.php, security.php, vms.php, wireguard.php, index.php | T, X: every pvesh call in the PHP code matches the list |
-| `pvesh-create` | `PATH --opt val…` | path list (firewall rules, CT snapshot, clone, status start/stop/reboot/shutdown); options per path, each value validated, no value with leading `-` | firewall.php, security.php, vms.php, wireguard.php | T: `/access/users`, `/nodes/x/execute`, new CT, option in value; X; PVE |
-| `pvesh-set` | `PATH --opt val…` | firewall options (`enable`, `policy_in`), guest config (`cores`, `memory`, `swap`, `onboot`, `delete net0..99`, only `delete` repeats) | firewall.php, security.php, vms.php | T: `hookscript`, `mp0`, `onboot 2`, duplicate option; X; PVE |
-| `pvesh-delete` | `PATH` | firewall rule position, CT snapshot | firewall.php, security.php, vms.php | T, X |
+| `pvesh-get` | `PATH [text]` | path from a fixed list (firewall, guest config/status, lists, nextid, subscription) | firewall.php, security.php, vms.php, wireguard.php, index.php | T, X: every pvesh call in the PHP code matches the list |
+| `pvesh-create` | `PATH --opt val…` | path list (firewall rules, status start/stop/reboot/shutdown); options per path, each value validated, no value with leading `-` | firewall.php, security.php, vms.php, wireguard.php | T: `/access/users`, `/nodes/x/execute`, new CT, option in value; X; PVE |
+| `pvesh-set` | `PATH --opt val…` | firewall options (`enable`, `policy_in`), guest config (`cores`, `memory`, `swap`, `onboot`) | firewall.php, security.php, vms.php | T: `hookscript`, `mp0`, `onboot 2`, duplicate option; X; PVE |
+| `pvesh-delete` | `PATH` | firewall rule position, optional `--digest` | firewall.php, security.php, vms.php | T, X |
 | `guest-conf-clone` | `lxc\|qemu SRC NEW NAME [opts]` | VMIDs, hostname, `--ip/--gw/--ip6/--gw6/--bridge/--dns` validated; same transform as before in vms.php; VMs get a new `smbios1` uuid and `vmgenid`; result without `hookscript`/`lxc.hook.*`; new id must be free | vms.php `snap-clone` | T: newline in name, `,mp0=` in IP, bridge, DNS, unknown option, `../`, hook in source; PVE |
 | `lxc-net-inspect` | `VMID` | fixed commands inside the CT; JSON | wireguard.php route audit | T: only fixed argv |
 | `lxc-route-fix` | `VMID GW IFACE persist\|runtime ROUTE…` | IPv4, iface name, IPv4 CIDR; script text built by the helper | wireguard.php route fix | T: `; id`, quote injection, bad gateway; PVE |
-| `zpool-list`, `zfs-list` | none / `dashboard\|status\|snapshots\|names` | fixed argv | zfs.php, dashboard.php | T |
+| `zpool-list`, `zfs-list` | none / `status\|snapshots\|names` | fixed argv | zfs.php | T |
 | `zfs-snapshots-of` | `DATASET` | dataset name, no leading `-`, no `.`-components | vms.php, zfs.php | T |
 | `zfs-snapshot` | `DATASET NAME` | dataset + snapshot part; not on host system datasets (`ROOT` component) | zfs.php | T: space in dataset, ROOT |
 | `zfs-destroy-snapshot` | `SNAP` | must contain `@` (never a dataset); not on host system datasets (`ROOT` component), so the host's recovery points stay; `/var/lib/vz` and other data datasets are fine | zfs.php | T: dataset, `-r`, ROOT snapshot, `/var/lib/vz` |
@@ -152,12 +150,11 @@ same test, `PVE` = needs a real Proxmox host to confirm behaviour.
 
 `tests/root-helper.test.py` (section "PHP-Abgleich") checks:
 
-- every verb used in PHP (`runRootHelper`, `rootHelperShellCommand`,
-  `nginxSystemRun`, `nginxSystemWriteFile`, `aptRepoHelper`) exists in the
+- every verb used in PHP (`runRootHelper`, `nginxSystemRun`, `nginxSystemWriteFile`, `aptRepoHelper`) exists in the
   helper;
 - no direct `sudo …` tool call is left in PHP (only `buildSudoCommand` for the
   updater and the PAM helper);
-- every `pveGet/pveCreate/pveSet/pveDelete` and `pvesh-*` path in PHP, with
+- every `pveGet`, `pveTry` and `pveDo` and `pvesh-*` path in PHP, with
   sample values for node and VMID, matches the helper's path list.
 
 Checked by reading the code (PHP validation vs. helper validation):

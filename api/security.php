@@ -85,12 +85,14 @@ function secFwEnablePlan(string $tcp, string $udp, array $wgPorts, array $rules,
     return $plan;
 }
 
+defined('SEC_WG_DIR') || define('SEC_WG_DIR', '/etc/wireguard'); // tests set their own
+
 // Plan for this host, null if the listening ports cannot be read.
 function secFwEnablePlanHost(array $rules): ?array {
     $tcp = (string)shell_exec('ss -tlnH 2>/dev/null');
     if (trim($tcp) === '') return null;
     $wg = [];
-    foreach (glob('/etc/wireguard/*.conf') ?: [] as $conf) {
+    foreach (glob(SEC_WG_DIR . '/*.conf') ?: [] as $conf) {
         if (preg_match('/^\s*ListenPort\s*=\s*(\d+)/mi', (string)@file_get_contents($conf), $m)) $wg[] = (int)$m[1];
     }
     return secFwEnablePlan($tcp, (string)shell_exec('ss -ulnH 2>/dev/null'), $wg, $rules, (int)($_SERVER['SERVER_PORT'] ?? 443));
@@ -320,7 +322,9 @@ function handleSecurityAPI(string $action): bool {
                     if (!$res['ok']) { $errors[] = $res['output']; break; }
                 }
             }
-            $effective = $effective || array_filter(pveGet($path), 'secIsPublicPveRule');
+            $after = pveTry($path);
+            if ($after === null) { $errors[] = "$path: Ergebnis nicht lesbar"; continue; }
+            $effective = $effective || array_filter($after, 'secIsPublicPveRule');
         }
         if ($errors || $effective !== $enable) {
             echo json_encode(['ok' => false, 'enabled' => $effective, 'error' => 'Freigabe konnte nicht vollständig geändert werden',

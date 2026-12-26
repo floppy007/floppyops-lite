@@ -582,9 +582,8 @@ async function wgEditIfaceSave() {
     const port = document.getElementById('wgeiPort').value.trim();
     const postUp = document.getElementById('wgeiPostUp').value.trim();
     const postDown = document.getElementById('wgeiPostDown').value.trim();
-    const privKey = document.getElementById('wgeiPriv').value.trim();
 
-    if (!addr || !privKey) { toast('Address und Private Key erforderlich', 'error'); return; }
+    if (!addr) { toast('Address erforderlich', 'error'); return; }
 
     const btn = document.getElementById('wgEditIfaceSaveBtn');
     if (btn) { btn.disabled = true; btn.innerHTML = '<span class="loading-spinner" style="width:12px;height:12px;border-width:1.5px"></span>'; }

@@ -1553,11 +1553,6 @@ N = '(?:' + NODE_RE + ')'
 G = '(?:lxc|qemu)/' + VMID_RE
 RULES = r'(?:/cluster/firewall/rules|/nodes/' + N + r'/firewall/rules|/nodes/' + N + '/' + G + r'/firewall/rules)'
 OPTIONS = r'(?:/cluster/firewall/options|/nodes/' + N + r'/firewall/options|/nodes/' + N + '/' + G + r'/firewall/options)'
-SNAPNAME_RE = r'[A-Za-z][A-Za-z0-9_-]{1,39}'
-
-
-def _desc(v):
-    return len(v) <= 8192 and not v.startswith('-')
 
 
 PVE_OPTS = {
@@ -1570,58 +1565,46 @@ PVE_OPTS = {
     'macro': lambda v: bool(re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,31}', v)),
     'comment': lambda v: len(v) <= 512 and not v.startswith('-'),
     'policy_in': lambda v: v in ('ACCEPT', 'DROP', 'REJECT'),
-    'snapname': lambda v: bool(re.fullmatch(SNAPNAME_RE, v)),
-    'newid': lambda v: bool(re.fullmatch(VMID_RE, v)),
-    'hostname': lambda v: bool(re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?', v)),
-    'name': lambda v: bool(re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?', v)),
-    'full': lambda v: v in ('0', '1'),
-    'storage': lambda v: bool(re.fullmatch(r'[A-Za-z][A-Za-z0-9_.-]{0,63}', v)),
-    'description': _desc,
     'cores': lambda v: bool(re.fullmatch(r'[1-9][0-9]{0,3}', v)),
     'memory': lambda v: bool(re.fullmatch(r'[1-9][0-9]{1,9}', v)),
     'swap': lambda v: bool(re.fullmatch(r'0|[1-9][0-9]{0,9}', v)),
     'onboot': lambda v: v in ('0', '1'),
-    'delete': lambda v: bool(re.fullmatch(r'net[0-9]{1,2}', v)),
     'digest': lambda v: bool(re.fullmatch(r'[0-9a-f]{40,64}', v)),
 }
 RULE_OPTS = ['action', 'type', 'enable', 'proto', 'dport', 'source', 'macro', 'comment']
 
-# (regex for the API path, allowed options, options that may repeat)
+# (regex for the API path, allowed options)
 PVESH_PATHS = {
     'get': [
-        (r'/cluster/firewall/(?:options|rules)', [], []),
-        (r'/cluster/nextid', [], []),
-        (r'/nodes/' + N + r'/firewall/(?:options|rules)', [], []),
-        (r'/nodes/' + N + r'/(?:lxc|qemu)', [], []),
-        (r'/nodes/' + N + '/' + G + r'/(?:config|status/current|firewall/options|firewall/rules)', [], []),
-        (r'/nodes/' + N + r'/(?:storage|subscription)', [], []),
+        (r'/cluster/firewall/(?:options|rules)', []),
+        (r'/cluster/nextid', []),
+        (r'/nodes/' + N + r'/firewall/(?:options|rules)', []),
+        (r'/nodes/' + N + r'/(?:lxc|qemu)', []),
+        (r'/nodes/' + N + '/' + G + r'/(?:config|status/current|firewall/options|firewall/rules)', []),
+        (r'/nodes/' + N + r'/subscription', []),
     ],
     'create': [
-        (RULES, RULE_OPTS, []),
-        (r'/nodes/' + N + r'/lxc/' + VMID_RE + r'/snapshot', ['snapname'], []),
-        (r'/nodes/' + N + '/' + G + r'/clone',
-         ['newid', 'hostname', 'name', 'full', 'storage', 'description', 'snapname'], []),
-        (r'/nodes/' + N + '/' + G + r'/status/(?:start|stop|reboot|shutdown)', [], []),
+        (RULES, RULE_OPTS),
+        (r'/nodes/' + N + '/' + G + r'/status/(?:start|stop|reboot|shutdown)', []),
     ],
     'set': [
-        (OPTIONS, ['enable', 'policy_in'], []),
-        (r'/nodes/' + N + '/' + G + r'/config', ['cores', 'memory', 'swap', 'onboot', 'delete'], ['delete']),
+        (OPTIONS, ['enable', 'policy_in']),
+        (r'/nodes/' + N + '/' + G + r'/config', ['cores', 'memory', 'swap', 'onboot']),
     ],
     'delete': [
-        (RULES + r'/(?:0|[1-9][0-9]{0,4})', ['digest'], []),
-        (r'/nodes/' + N + r'/lxc/' + VMID_RE + r'/snapshot/' + SNAPNAME_RE, [], []),
+        (RULES + r'/(?:0|[1-9][0-9]{0,4})', ['digest']),
     ],
 }
 
 
 def pvesh_match(method, path):
-    for pattern, allowed, repeat in PVESH_PATHS[method]:
+    for pattern, allowed in PVESH_PATHS[method]:
         if re.fullmatch(pattern, path) and '..' not in path:
-            return allowed, repeat
+            return allowed
     reject('API-Pfad nicht erlaubt: %s %s' % (method, path))
 
 
-def pvesh_options(opts, allowed, repeat):
+def pvesh_options(opts, allowed):
     if len(opts) % 2:
         reject('Optionen müssen als --name Wert kommen')
     out = []
@@ -1632,7 +1615,7 @@ def pvesh_options(opts, allowed, repeat):
         if not m or m.group(1) not in allowed:
             reject('Option nicht erlaubt: %s' % flag)
         key = m.group(1)
-        if key in seen and key not in repeat:
+        if key in seen:
             reject('Option doppelt: %s' % flag)
         seen.add(key)
         if not PVE_OPTS[key](value):
@@ -1658,8 +1641,8 @@ def _pvesh_change(method, args):
     if len(args) < 1:
         reject('API-Pfad fehlt')
     path = args[0]
-    allowed, repeat = pvesh_match(method, path)
-    opts = pvesh_options(args[1:], allowed, repeat)
+    allowed = pvesh_match(method, path)
+    opts = pvesh_options(args[1:], allowed)
     rc, out, _ = run([binary('pvesh'), method, path] + opts, timeout=300)
     finish(rc, out)
 
@@ -1882,7 +1865,6 @@ def v_lxc_route_fix(args):
 # ZFS
 # ══════════════════════════════════════════════════════════
 ZFS_LISTS = {
-    'dashboard': ['list', '-Hp', '-o', 'name,used,avail,refer,mountpoint'],
     'status': ['list', '-Hp', '-o', 'name,used,avail,refer,mountpoint,compression,compressratio,com.sun:auto-snapshot'],
     'snapshots': ['list', '-t', 'snapshot', '-Hp', '-o', 'name,used,creation,refer', '-s', 'creation'],
     'names': ['list', '-Hp', '-o', 'name'],

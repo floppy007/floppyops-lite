@@ -598,6 +598,10 @@ def t_sysconf():
                               ['iptables', '-t', 'nat', '-A', 'POSTROUTING', '-s', '10.10.10.0/24', '-o', 'vmbr0', '-j', 'MASQUERADE']],
        'nat-masq: -C, dann -A')
     R.clear_stubs()
+    R.calls()
+    h('nat-list')
+    ok(argv_of(R.calls()) == [['iptables', '-t', 'nat', '-L', 'POSTROUTING', '-n']], 'nat-list liest nur')
+    rejected('nat-list mit Option', 'nat-list', '-F')
     rejected('nat-masq --modprobe', 'nat-masq', '--modprobe=/tmp/x', 'vmbr0')
     rejected('nat-masq Interface mit führendem -', 'nat-masq', '10.10.10.0/24', '-vmbr0')
     rejected('lxc-route-fix Interface mit führendem -', 'lxc-route-fix', '100', '10.10.10.1', '-eth1', 'runtime', '10.8.0.0/24')
@@ -686,19 +690,19 @@ def t_pve():
                  ['pvesh', 'get', '/nodes/pve1/qemu/101/firewall/rules', '--output-format', 'json']], 'pvesh-get', calls)
     h('pvesh-create', '/nodes/pve1/firewall/rules', '--action', 'ACCEPT', '--type', 'in', '--proto', 'udp', '--dport', '51820',
       '--enable', '1', '--comment', 'WireGuard wg0 (auto-added by FloppyOps)')
-    h('pvesh-create', '/nodes/pve1/lxc/100/clone', '--newid', '105', '--hostname', 'web2', '--full', '1', '--storage', 'local-zfs',
-      '--description', 'Clone von web', '--snapname', 'clone-temp-1733300000')
-    h('pvesh-set', '/nodes/pve1/lxc/100/config', '--cores', '2', '--memory', '2048', '--delete', 'net0', '--delete', 'net1')
+    h('pvesh-set', '/nodes/pve1/lxc/100/config', '--cores', '2', '--memory', '2048')
     h('pvesh-delete', '/cluster/firewall/rules/3')
     h('pvesh-create', '/nodes/pve1/qemu/101/status/reboot')
     calls = argv_of(R.calls())
-    ok(len(calls) == 5 and calls[0][:3] == ['pvesh', 'create', '/nodes/pve1/firewall/rules'] and calls[2][-4:] == ['--delete', 'net0', '--delete', 'net1']
-       and calls[3] == ['pvesh', 'delete', '/cluster/firewall/rules/3'], 'pvesh create/set/delete erlaubte Pfade', calls)
+    ok(len(calls) == 4 and calls[0][:3] == ['pvesh', 'create', '/nodes/pve1/firewall/rules'] and calls[1][-4:] == ['--cores', '2', '--memory', '2048']
+       and calls[2] == ['pvesh', 'delete', '/cluster/firewall/rules/3'], 'pvesh create/set/delete erlaubte Pfade', calls)
     d = 'a' * 40
     h('pvesh-delete', '/nodes/pve1/lxc/100/firewall/rules/0', '--digest', d)
     ok(argv_of(R.calls())[-1] == ['pvesh', 'delete', '/nodes/pve1/lxc/100/firewall/rules/0', '--digest', d], 'pvesh-delete mit Prüfsumme')
     rejected('pvesh-delete mit falscher Prüfsumme', 'pvesh-delete', '/cluster/firewall/rules/0', '--digest', 'x; id')
-    rejected('Prüfsumme beim Snapshot-Löschen', 'pvesh-delete', '/nodes/pve1/lxc/100/snapshot/abc', '--digest', d)
+    rejected('Klonen über die PVE-API', 'pvesh-create', '/nodes/pve1/lxc/100/clone', '--newid', '105')
+    rejected('Snapshot-Löschen über die PVE-API', 'pvesh-delete', '/nodes/pve1/lxc/100/snapshot/abc')
+    rejected('pvesh config delete', 'pvesh-set', '/nodes/pve1/lxc/100/config', '--delete', 'net0')
     rejected('pvesh /access/users', 'pvesh-create', '/access/users', '--userid', 'x@pam')
     rejected('pvesh /nodes/x/execute', 'pvesh-create', '/nodes/pve1/execute', '--commands', 'id')
     rejected('pvesh /nodes/x/lxc (neuer CT)', 'pvesh-create', '/nodes/pve1/lxc', '--vmid', '999')
@@ -1057,7 +1061,7 @@ def t_unit(mod):
        'wg: erlaubte Hooks (Allowlist wie PHP)')
     ok(not mod.wg_hook_value_ok('iptables -A INPUT -j ACCEPT'), 'wg: INPUT-Regel nicht auf Allowlist')
     for path in ['/cluster/firewall/rules', '/nodes/pve-01/firewall/options', '/nodes/pve1/lxc/100/status/current',
-                 '/nodes/pve1/qemu/999999999/config', '/nodes/pve1/storage', '/nodes/host.example.com/lxc']:
+                 '/nodes/pve1/qemu/999999999/config', '/nodes/pve1/subscription', '/nodes/host.example.com/lxc']:
         try:
             mod.pvesh_match('get', path)
             good = True
@@ -1134,10 +1138,10 @@ def t_php_crosscheck(mod):
     bad = []
     for method, path in calls:
         sample = path
-        if sample.endswith('/$endpoint'):  # vms.php: $endpoint = "<type>/<vmid>/config|clone"
-            sample = sample[:-len('$endpoint')] + ('lxc/101/clone' if method == 'Create' else 'lxc/101/config')
+        if sample.endswith('/$endpoint'):  # vms.php: $endpoint = "<type>/<vmid>/config"
+            sample = sample[:-len('$endpoint')] + 'lxc/101/config'
         for var, val in (('{$g[\'vmid\']}', '101'), ('$basePath/rules', '/nodes/pve1/lxc/101/firewall/rules'), ('$basePath/options', '/nodes/pve1/lxc/101/firewall/options'), ('$rulesPath', '/cluster/firewall/rules'), ('{$m[1]}', '101'), ('$node', 'pve1'),
-                         ('$prefix', 'lxc'), ('$type', 'qemu'), ('$vmid', '101'), ('$pos', '3'), ('$snapName', 'clone-temp-1'),
+                         ('$prefix', 'lxc'), ('$type', 'qemu'), ('$vmid', '101'), ('$pos', '3'),
                          ('$endpoint', 'lxc/101'), ('$startEndpoint', 'lxc/105/status/start'), ('$statusCmd', 'reboot'),
                          ('$path', '/cluster/firewall/rules/1')):
             sample = sample.replace(var, val)
@@ -1147,7 +1151,7 @@ def t_php_crosscheck(mod):
             mod.pvesh_match(methods[method], sample)
         except mod.Reject:
             bad.append('%s %s -> %s' % (method, path, sample))
-    ok(len(calls) > 20 and not bad, 'alle %d pvesh-Aufrufe aus PHP passen zur Pfad-Liste' % len(calls), '\n'.join(bad))
+    ok(len(calls) > 30 and not bad, 'alle %d pvesh-Aufrufe aus PHP passen zur Pfad-Liste' % len(calls), '\n'.join(bad))
 
 
 def main():
