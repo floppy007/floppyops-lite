@@ -486,6 +486,12 @@ def t_nginx():
     rejected('panel-public off mit 0.0.0.0/0', 'panel-public', 'off', '203.0.113.9', '0.0.0.0/0')
     rejected('panel-public off mit nginx-Text', 'panel-public', 'off', '203.0.113.9', '203.0.113.9;}')
     rejected('panel-public off ohne Aufrufer', 'panel-public', 'off')
+    inner = panel.replace('    location ', '    location /status {\n        allow 127.0.0.1;\n        deny all;\n    }\n    location ', 1)
+    R.write('/etc/nginx/sites-available/server-admin-ssl', inner)
+    rc, out, _ = h('panel-public', 'on')
+    new = R.read('/etc/nginx/sites-available/server-admin-ssl')
+    ok(rc == 0 and inner != panel and new.count('deny all;') == 1 and 'location /status {\n        allow 127.0.0.1;\n        deny all;' in new,
+       'panel-public on: Schutz einzelner Pfade bleibt', new)
     two = panel.replace('    allow 127.0.0.1;\n    allow 10.10.20.0/24;\n    deny all;\n\n', '')
     R.write('/etc/nginx/sites-available/server-admin-ssl', two + '\n' + two)
     rc, out, _ = h('panel-public', 'off', '203.0.113.9', '203.0.113.0/24', '2001:db8::/32')
@@ -720,6 +726,8 @@ def t_pve():
            'net0: name=eth0,bridge=vmbr1,gw=10.10.10.1,hwaddr=BC:24:11:00:00:01,ip=10.10.10.100/24,type=veth\n'
            'rootfs: local-zfs:subvol-100-disk-0,size=8G\n\n[snap1]\nhostname: web\n')
     R.write('/etc/pve/lxc/100.conf', src)
+    R.write('/etc/pve/storage.cfg', 'dir: local\n\tpath /var/lib/vz\n\nzfspool: local-zfs\n\tpool rpool/data\n\tcontent images,rootdir\n\n'
+            'lvmthin: local-lvm\n\tthinpool data\n\tvgname pve\n\nzfspool: tank\n\tpool tank/vms\n')
     R.stub('zfs_list__Hp__o_name', out='rpool/data\nrpool/data/subvol-105-disk-0\nrpool/data/vm-401-disk-0\nrpool/data/vm-501-disk-0\nrpool/data/subvol-601-disk-0\nrpool/data/vm-502-disk-0\nrpool/data/subvol-602-disk-0\n')
     rc, out, err = h('guest-conf-clone', 'lxc', '100', '105', 'web-test', '--ip', '10.10.10.105/24', '--dns', '1.1.1.1')
     new = R.read('/etc/pve/lxc/105.conf') if rc == 0 else ''
@@ -757,7 +765,8 @@ def t_pve():
     ok(rc == 0 and len(set(macs)) == 2 and 'BC:24:11:00:00:03' not in macs, 'Klon: jede Netzkarte bekommt eine eigene MAC', new + err)
     ok(new.count('link_down=1') == 2, 'Klon getrennt: alle Netzkarten getrennt', new)
     ok('parent:' not in new and 'lock:' not in new and 'unused0' not in new and 'x.iso' in new, 'Klon: Reste der Quelle entfernt, CD bleibt', new)
-    for bad in ['scsi1: /dev/disk/by-id/ata-X,size=1T', 'scsi1: local-lvm:vm-500-disk-1,size=1G', 'virtio3: other:shared/data.raw']:
+    for bad in ['scsi1: /dev/disk/by-id/ata-X,size=1T', 'scsi1: local-lvm:vm-500-disk-1,size=1G', 'virtio3: other:shared/data.raw',
+                'scsi1: local-lvm:vm-500-disk-0,size=1G', 'scsi1: tank:vm-500-disk-0,size=1G']:
         R.write('/etc/pve/qemu-server/500.conf', V + bad + '\n')
         rc, out, err = h('guest-conf-clone', 'qemu', '500', '502', 'k')
         ok(rc == 2 and bad.split(':')[0] in err and 'dieselben Daten' in err, 'Klon mit fremder Platte abgelehnt: ' + bad, err)
@@ -768,6 +777,10 @@ def t_pve():
     ok(re.search(r'^net0: name=eth0,hwaddr=[0-9A-F:]{17},ip=10.0.0.9/24,gw=10.0.0.1,bridge=vmbr9$', new, re.M) is not None,
        'Klon: IP ersetzt auch dhcp', new + err)
     ok(re.search(r'^net1: name=eth1,bridge=vmbr1,hwaddr=[0-9A-F:]{17},ip=10.1.1.1/24$', new, re.M) is not None, 'Klon: net1 behält sein Netz', new)
+    os.unlink(R.p('/etc/pve/lxc/601.conf'))
+    R.write('/etc/pve/lxc/600.conf', C.replace('name=eth0,bridge=vmbr0', 'bridge=vmbr0,name=eth0'))
+    h('guest-conf-clone', 'lxc', '600', '601', 'k', '--bridge', 'vmbr9')
+    ok(R.read('/etc/pve/lxc/601.conf').split('net0: ')[1].split('\n')[0].count('bridge=') == 1, 'Klon: Option an erster Stelle wird ersetzt, nicht verdoppelt')
     R.write('/etc/pve/lxc/600.conf', C + 'mp0: /srv/kundendaten,mp=/data\n')
     rc, out, err = h('guest-conf-clone', 'lxc', '600', '602', 'k')
     ok(rc == 2 and 'mp0' in err and 'dieselben Daten' in err, 'Klon mit Bind-Mount abgelehnt', err)

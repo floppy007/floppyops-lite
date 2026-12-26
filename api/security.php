@@ -40,19 +40,40 @@ function secCreateRule(string $path, array $opts): array {
     return ['ok' => $r['ok'], 'output' => rootHelperText($r)];
 }
 
-// Is there an enabled ACCEPT rule for incoming TCP traffic to $port?
-// (dport exactly the port, or the SSH macro for 22).
-function secHasAcceptRule(array $rules, string $port): bool {
-    foreach ($rules as $r) {
-        if (($r['action'] ?? '') !== 'ACCEPT' || ($r['type'] ?? '') !== 'in') continue;
-        if (empty($r['enable'])) continue;
-        $proto = strtolower((string)($r['proto'] ?? ''));
-        if ((string)($r['dport'] ?? '') === $port && in_array($proto, ['tcp', ''], true)) return true;
-        if ($port === '22' && strcasecmp((string)($r['macro'] ?? ''), 'SSH') === 0 && empty($r['dport'])) return true;
+// Macros of PVE for services a host typically offers ("proto:port").
+const SEC_MACROS = [
+    'ssh' => ['tcp:22'], 'http' => ['tcp:80'], 'https' => ['tcp:443'], 'web' => ['tcp:80', 'tcp:443'],
+    'dns' => ['tcp:53', 'udp:53'], 'ntp' => ['udp:123'], 'openvpn' => ['udp:1194'], 'squid' => ['tcp:3128'], 'webcache' => ['tcp:8080'],
+    'smtp' => ['tcp:25'], 'smtps' => ['tcp:465'], 'submission' => ['tcp:587'], 'mail' => ['tcp:25', 'tcp:465', 'tcp:587'],
+    'imap' => ['tcp:143'], 'imaps' => ['tcp:993'], 'pop3' => ['tcp:110'], 'pop3s' => ['tcp:995'],
+];
+
+// Is this an enabled rule for incoming traffic that names $port: as port, list
+// (80,443), range (8000:8100), service name or macro?
+function secRuleCovers(array $r, string $proto, int $port): bool {
+    if (($r['type'] ?? '') !== 'in' || empty($r['enable'])) return false;
+    $dport = (string)($r['dport'] ?? '');
+    if ($dport === '') return in_array("$proto:$port", SEC_MACROS[strtolower((string)($r['macro'] ?? ''))] ?? [], true);
+    if (!in_array(strtolower((string)($r['proto'] ?? '')), [$proto, ''], true)) return false;
+    foreach (explode(',', $dport) as $part) {
+        $ends = array_map(fn($p) => ctype_digit($p) ? (int)$p : (int)getservbyname($p, $proto), preg_split('/[:]/', trim($part)));
+        if ($ends[0] > 0 && $port >= $ends[0] && $port <= end($ends)) return true;
     }
     return false;
 }
 
+function secHasAcceptRule(array $rules, int $port, string $proto = 'tcp'): bool {
+    foreach ($rules as $r) {
+        if (($r['action'] ?? '') === 'ACCEPT' && secRuleCovers($r, $proto, $port)) return true;
+    }
+    return false;
+}
+
+// Is the host firewall filtering? The datacenter switch is the main one. With
+// it on, a node filters unless its own switch is explicitly 0 (PVE default 1).
+function secNodeFirewallOn(array $dcOptions, array $nodeOptions): bool {
+    return !empty($dcOptions['enable']) && (int)($nodeOptions['enable'] ?? 1) !== 0;
+}
 
 // Ports that answer from outside today and would be cut off by switching the
 // firewall on (PVE drops everything without an ACCEPT rule).
@@ -76,10 +97,12 @@ function secFwEnablePlan(string $tcp, string $udp, array $wgPorts, array $rules,
     $plan = ['open' => [], 'blocked' => []];
     foreach (array_keys($found) as $key) {
         [$proto, $port] = explode(':', $key);
-        $has = array_filter($rules, fn($r) => !empty($r['enable']) && ($r['type'] ?? '') === 'in'
-            && (string)($r['dport'] ?? '') === $port && in_array(strtolower((string)($r['proto'] ?? '')), [$proto, ''], true));
-        if (in_array($key, ['tcp:22', 'tcp:8006'], true) ? secHasAcceptRule($rules, $port) : $has) continue;
-        $plan[in_array((int)$port, $risky, true) ? 'blocked' : 'open'][] = ['proto' => $proto, 'port' => (int)$port];
+        $port = (int)$port;
+        // SSH and the web UI must be reachable, a DROP rule is not enough there
+        $has = in_array($key, ['tcp:22', 'tcp:8006'], true) ? secHasAcceptRule($rules, $port)
+            : (bool)array_filter($rules, fn($r) => secRuleCovers($r, $proto, $port));
+        if ($has) continue;
+        $plan[in_array($port, $risky, true) ? 'blocked' : 'open'][] = ['proto' => $proto, 'port' => $port];
     }
     foreach ($plan as &$list) usort($list, fn($a, $b) => $a['port'] <=> $b['port'] ?: strcmp($a['proto'], $b['proto']));
     return $plan;
@@ -142,7 +165,13 @@ function secReadRootFile(string $path): array {
 }
 
 function secHasLiteAppWhitelist(string $content): bool {
-    return (bool)preg_match('/^\s*allow\s+.+;\s*$/m', $content) && (bool)preg_match('/^\s*deny\s+all;\s*$/m', $content);
+    // Per server block and only before its first location: a protected path is
+    // not a protected panel (same rule as server_whitelist in the root helper).
+    foreach (preg_split('/^(?=server[ \t]*\{)/m', $content) as $block) {
+        $head = preg_split('/^\s*location\b/m', $block)[0];
+        if (preg_match('/^\s*allow\s+.+;\s*$/m', $head) && preg_match('/^\s*deny\s+all;\s*$/m', $head)) return true;
+    }
+    return false;
 }
 
 function handleSecurityAPI(string $action): bool {
@@ -230,7 +259,7 @@ function handleSecurityAPI(string $action): bool {
 
         $riskyCount = count(array_filter($unique, fn($p) => $p['risk']));
         $dcOn = !empty($dcFw['enable']);
-        $nodeOn = !empty($nodeFw['enable']);
+        $nodeOn = secNodeFirewallOn($dcFw ?? [], $nodeFw ?? []);
         // PVE: DC firewall is the main switch — if DC is on, firewall is active
         $fwActive = $dcOn;
         echo json_encode(['ok' => true, 'ports' => $unique, 'firewall_unknown' => $fwUnknown, 'firewall' => [
@@ -358,6 +387,18 @@ function handleSecurityAPI(string $action): bool {
             echo json_encode(['ok' => false, 'error' => 'Node-Name nicht ermittelbar']);
             return true;
         }
+        // Already filtering: opening "ports in use" now would open ports the
+        // firewall keeps closed.
+        $dcOptions = pveTry('/cluster/firewall/options');
+        $nodeOptions = $level === 'node' ? pveTry("/nodes/$node/firewall/options") : [];
+        if ($dcOptions === null || $nodeOptions === null) {
+            echo json_encode(['ok' => false, 'error' => 'Firewall-Status nicht lesbar — nichts geändert']);
+            return true;
+        }
+        if ($level === 'dc' ? !empty($dcOptions['enable']) : secNodeFirewallOn($dcOptions, $nodeOptions)) {
+            echo json_encode(['ok' => true, 'created' => [], 'already' => true]);
+            return true;
+        }
         $rulesPath = $level === 'node' ? "/nodes/$node/firewall/rules" : '/cluster/firewall/rules';
         $optionsPath = $level === 'node' ? "/nodes/$node/firewall/options" : '/cluster/firewall/options';
 
@@ -377,7 +418,7 @@ function handleSecurityAPI(string $action): bool {
         }
         $needed = array_filter($plan['open'], fn($p) => $p['proto'] !== 'tcp' || !in_array($p['port'], [22, 8006], true));
         foreach ([22 => 'SSH (auto-added)', 8006 => 'PVE WebUI (auto-added)'] as $port => $comment) {
-            if (!secHasAcceptRule($rules, (string)$port)) $needed[] = ['proto' => 'tcp', 'port' => $port, 'comment' => $comment];
+            if (!secHasAcceptRule($rules, $port)) $needed[] = ['proto' => 'tcp', 'port' => $port, 'comment' => $comment];
         }
         $created = [];
         foreach ($needed as $p) {
@@ -392,9 +433,7 @@ function handleSecurityAPI(string $action): bool {
         // Read back: the rules must really be there before switching on.
         $after = pveGet($rulesPath, []);
         foreach (array_merge([['proto' => 'tcp', 'port' => 22], ['proto' => 'tcp', 'port' => 8006]], $needed) as $p) {
-            $there = $p['proto'] === 'tcp' ? secHasAcceptRule($after, (string)$p['port'])
-                : (bool)array_filter($after, fn($r) => ($r['action'] ?? '') === 'ACCEPT' && ($r['proto'] ?? '') === 'udp' && (string)($r['dport'] ?? '') === (string)$p['port']);
-            if (!$there) {
+            if (!secHasAcceptRule($after, $p['port'], $p['proto'])) {
                 echo json_encode(['ok' => false, 'error' => "ACCEPT-Regel für Port {$p['port']} nicht vorhanden — Firewall NICHT aktiviert", 'created' => $created]);
                 return true;
             }

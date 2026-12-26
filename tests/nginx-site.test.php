@@ -12,6 +12,8 @@ $certbot = "server {\n    listen [::]:443 ssl ipv6only=on; # managed by Certbot\
 check('von certbot ergänzte Zeilen zählen nicht', nginxCustomLines($certbot) === [], nginxCustomLines($certbot));
 $own = "server {\n    listen 10.0.0.1:443 ssl;\n    location /api/ {\n        proxy_set_header X-Mein wert;\n        auth_basic \"x\";\n    }\n    # nur Notiz\n}\n";
 check('eigene Zeilen werden gefunden', count(nginxCustomLines($own)) === 4, nginxCustomLines($own));
+$values = "ssl_certificate /etc/ssl/eigen.pem;\nproxy_pass http://10.0.0.5:80/app/;\nproxy_set_header Host fest.example.com;\nreturn 301 https://shop.example.com/neu;\n";
+check('eigene Werte bekannter Direktiven werden gefunden', count(nginxCustomLines($values)) === 4, nginxCustomLines($values));
 
 $d = sys_get_temp_dir() . '/lite-ng-' . getmypid(); mkdir($d);
 file_put_contents("$d/a", 'ssl_certificate /etc/letsencrypt/live/alt.example.com/fullchain.pem;');

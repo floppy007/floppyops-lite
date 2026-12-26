@@ -139,13 +139,13 @@ function nginxCertInUse(string $lineage, string $exceptFile, array $dirs): bool 
 // Lines of a site config that the form does not know and would drop, because
 // saving the form writes the file anew (hand-made headers, locations, auth …).
 function nginxCustomLines(string $conf): array {
-    $known = '/^(?:server \{|\}|location \/ \{|server_name\s.*|proxy_pass\s.*|http2 on;'
+    $known = '/^(?:server \{|\}|location \/ \{|server_name\s.*|proxy_pass https?:\/\/[^\/\s]+;|http2 on;'
         . '|listen (?:\[::\]:)?(?:80|443 ssl(?: http2)?)(?: ipv6only=on)?;'
         . '|client_max_body_size\s.*|proxy_(?:connect|send|read)_timeout\s.*|proxy_http_version 1\.1;'
-        . '|proxy_set_header (?:Host|X-Real-IP|X-Forwarded-For|X-Forwarded-Proto|Upgrade|Connection)\s.*'
-        . '|ssl_certificate(?:_key)?\s.*|ssl_protocols TLSv1\.2 TLSv1\.3;|ssl_prefer_server_ciphers off;'
+        . '|proxy_set_header (?:Host \$host|X-Real-IP \$remote_addr|X-Forwarded-For \$proxy_add_x_forwarded_for|X-Forwarded-Proto \$scheme|Upgrade \$http_upgrade|Connection ["\']?upgrade["\']?);'
+        . '|ssl_certificate(?:_key)? \/etc\/letsencrypt\/live\/.*|ssl_protocols TLSv1\.2 TLSv1\.3;|ssl_prefer_server_ciphers off;'
         . '|include \/etc\/letsencrypt\/options-ssl-nginx\.conf;|ssl_dhparam \/etc\/letsencrypt\/.*'
-        . '|return 301 https?:.*|return 404;|if \(\$host = .*)$/';
+        . '|return 301 https?:\/\/[^\/\s]+\$request_uri;|return 404;|if \(\$host = .*)$/';
     $out = [];
     foreach (explode("\n", $conf) as $line) {
         $line = trim(preg_replace('/\s+/', ' ', preg_replace('/(?:^|\s)#.*$/', '', $line)));
@@ -1282,7 +1282,7 @@ function handleNginxAPI(string $action): bool {
         if ($withSsl && preg_match('#ssl_certificate\s+/etc/letsencrypt/live/([^/]+)/fullchain\.pem#', $prevConf, $om)) {
             $oldMain = $om[1];
             if ($oldMain !== $mainDomain
-                && !nginxCertInUse($oldMain, $file, [NGINX_SITES_AVAILABLE, NGINX_SITES_DIR, '/etc/nginx/conf.d', '/etc/nginx/snippets'])) {
+                && !nginxCertInUse($oldMain, $file, [NGINX_SITES_AVAILABLE, NGINX_SITES_DIR, '/etc/nginx', '/etc/nginx/conf.d', '/etc/nginx/snippets'])) {
                 runRootHelper('certbot-delete', [$oldMain]);
             }
         }

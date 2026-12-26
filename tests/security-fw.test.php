@@ -174,6 +174,15 @@ check($names($plan['blocked']) === '111/tcp 3306/tcp', 'Plan: riskante Dienste b
 $plan = secFwEnablePlan($tcp, '', [], [$rule('DROP', '7700'), $rule('ACCEPT', '80'), $rule('ACCEPT', '22'), $rule('ACCEPT', '443', 0), $rule('DROP', '8006')], 443);
 check($names($plan['open']) === '443/tcp 8006/tcp', 'Plan: eigene Regeln bleiben, abgeschaltete zählt nicht', $names($plan['open']));
 
+$own = [['type' => 'in', 'action' => 'ACCEPT', 'enable' => 1, 'macro' => 'Web', 'source' => '10.0.0.0/8'],
+    ['type' => 'in', 'action' => 'ACCEPT', 'enable' => 1, 'proto' => 'tcp', 'dport' => '7000:7800,8443', 'source' => '10.0.0.0/8'],
+    ['type' => 'in', 'action' => 'ACCEPT', 'enable' => 1, 'proto' => 'tcp', 'dport' => '22,8006', 'source' => '10.0.0.0/8']];
+$plan = secFwEnablePlan($tcp, '', [], $own, 8443);
+check($plan['open'] === [], 'Plan: Makro, Liste und Bereich zählen als eigene Regel', $names($plan['open']));
+check(!secHasAcceptRule([$own[1]], 9000) && !secHasAcceptRule([$own[0]], 443, 'udp'), 'Port außerhalb des Bereichs und anderes Protokoll zählen nicht');
+check(secNodeFirewallOn(['enable' => 1], []) && !secNodeFirewallOn(['enable' => 1], ['enable' => 0]) && !secNodeFirewallOn([], ['enable' => 1]),
+    'Node filtert, sobald das Datacenter an ist, außer sie ist ausdrücklich aus');
+
 // ── Login-Bremse: ein Zähler je Konto (Funktionen aus index.php) ──
 $src = file_get_contents(__DIR__ . '/../index.php');
 preg_match('/^function loginThrottleUser.*?^}/ms', $src, $m); eval($m[0]);

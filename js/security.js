@@ -93,7 +93,7 @@ async function loadSecScan() {
             </div>
             <div style="display:flex;align-items:center;gap:12px">
                 <div>${dot(fw.node_enabled)}${T.sec_node_level} (${escapeHtml(fw.node)}): <strong>${fw.node_enabled ? T.sec_fw_enabled : T.sec_fw_disabled}</strong></div>
-                ${!fw.node_enabled ? `<button class="btn btn-sm btn-green" onclick="secEnableFw('node')" style="padding:2px 10px;font-size:.8rem">${T.sec_fw_enable}</button>` : ''}
+                ${fw.dc_enabled && !fw.node_enabled ? `<button class="btn btn-sm btn-green" onclick="secEnableFw('node')" style="padding:2px 10px;font-size:.8rem">${T.sec_fw_enable}</button>` : ''}
             </div>
         </div>`;
     document.getElementById('secAccessToggles').innerHTML = `

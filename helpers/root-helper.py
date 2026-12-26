@@ -1033,6 +1033,14 @@ WHITELIST_RE = re.compile(r'(?:^[ \t]*\n)?^[ \t]*allow[ \t]+[^;\n]+;[ \t]*\n(?:[
 PANEL_INDEX_RE = re.compile(r'^[ \t]*index[ \t]+index\.php;[ \t]*\n', re.M)
 
 
+def server_whitelist(block):
+    """The IP whitelist of a server block. Only before the first location:
+    a location with its own allow/deny is not the panel's whitelist."""
+    m = WHITELIST_RE.search(block)
+    location = re.search(r'^[ \t]*location\b', block, re.M)
+    return m if m and (not location or m.start() < location.start()) else None
+
+
 def panel_networks(values):
     nets = []
     for value in values:
@@ -1060,11 +1068,12 @@ def v_panel_public(args):
     # Per server block: a file often has one for port 80 and one for 443
     blocks = re.split(r'^(?=server[ \t]*\{)', content, flags=re.M)
     if enable:
-        found = re.findall(r'^[ \t]*allow[ \t]+([0-9A-Fa-f.:/]+);', ''.join(WHITELIST_RE.findall(content)), flags=re.M)
+        lists = [server_whitelist(b) for b in blocks]
+        found = re.findall(r'^[ \t]*allow[ \t]+([0-9A-Fa-f.:/]+);', ''.join(m.group(0) for m in lists if m), flags=re.M)
         if found:
             os.makedirs(P(os.path.dirname(PANEL_WHITELIST)), mode=0o755, exist_ok=True)
             atomic_write(P(PANEL_WHITELIST), '\n'.join(dict.fromkeys(found)) + '\n', 0o600)
-        updated = ''.join(WHITELIST_RE.sub('', b) for b in blocks)
+        updated = ''.join(b[:m.start()] + b[m.end():] if m else b for b, m in zip(blocks, lists))
         if updated == content and re.search(r'^[ \t]*deny[ \t]+all;', content, flags=re.M):
             emit_json({'ok': False, 'error': 'IP-Sperre im vHost hat eine unbekannte Form, bitte von Hand entfernen: ' + strip_root(path)}, 1)
     else:
@@ -1084,9 +1093,9 @@ def v_panel_public(args):
         local = ipaddress.ip_network('127.0.0.1')
         block = ''.join('    allow %s;\n' % (n.network_address if n.num_addresses == 1 else n)
                         for n in ([] if local in nets else [local]) + nets) + '    deny all;\n\n'
-        updated = ''.join(b if WHITELIST_RE.search(b) else PANEL_INDEX_RE.sub(lambda m: m.group(0) + '\n' + block, b, count=1)
+        updated = ''.join(b if server_whitelist(b) else PANEL_INDEX_RE.sub(lambda m: m.group(0) + '\n' + block, b, count=1)
                           for b in blocks)
-        if updated == content and not WHITELIST_RE.search(content):
+        if updated == content and not any(server_whitelist(b) for b in blocks):
             emit_json({'ok': False, 'error': 'Stelle für die IP-Sperre im vHost nicht gefunden: ' + strip_root(path)}, 1)
     if updated == content:
         emit_json({'ok': True, 'changed': False})
@@ -1731,11 +1740,13 @@ def clone_guest_config(conf, is_lxc, src, new, name, o):
 
     def net_line(line, options):
         """Set or replace key=value options of one net line."""
+        name, _, rest = line.partition(':')
+        parts = [p.strip() for p in rest.split(',')]
         for key, value in options:
-            line = re.sub(r',%s=[^,\s]*' % key, '', line)
+            parts = [p for p in parts if p.split('=')[0] != key]
             if value is not None:
-                line += ',%s=%s' % (key, value)
-        return line
+                parts.append('%s=%s' % (key, value))
+        return name + ': ' + ','.join(parts)
 
     ip, gw, ip6, gw6 = o.get('ip', ''), o.get('gw', ''), o.get('ip6', ''), o.get('gw6', '')
     bridge, dns = o.get('bridge', ''), o.get('dns', '')
@@ -1761,7 +1772,21 @@ def clone_guest_config(conf, is_lxc, src, new, name, o):
     return conf
 
 
-def clone_own_disks(conf, new, volumes):
+def zfs_storages():
+    """Storage name -> ZFS dataset from /etc/pve/storage.cfg."""
+    pools, current = {}, None
+    for line in read_text(P('/etc/pve/storage.cfg')).split('\n'):
+        head = re.match(r'(\w+):\s*(\S+)\s*$', line)
+        if head:
+            current = head.group(2) if head.group(1) == 'zfspool' else None
+        elif current:
+            m = re.match(r'\s+pool\s+(\S+)\s*$', line)
+            if m:
+                pools[current] = m.group(1)
+    return pools
+
+
+def clone_own_disks(conf, new, datasets, pools):
     """Every disk and mount of the clone must be one of the volumes cloned for
     it. Passed-through disks, bind mounts and disks on another storage would be
     shared with the source, two guests writing to the same data. Unused disks
@@ -1774,8 +1799,10 @@ def clone_own_disks(conf, new, volumes):
             continue
         key, value = m.groups()
         first = re.sub(r'^(?:volume|file)=', '', value.split(',')[0].strip())
-        name = first.split(':', 1)[1].rsplit('/', 1)[-1] if re.match(r'[A-Za-z][A-Za-z0-9_.-]*:', first) else ''
-        if name in volumes and re.match(r'(?:vm|subvol)-%d-disk-\d+$' % new, name):
+        storage, _, volume = first.partition(':')
+        name = volume.rsplit('/', 1)[-1]
+        # Disk names are only unique per storage
+        if '%s/%s' % (pools.get(storage), name) in datasets and re.match(r'(?:vm|subvol)-%d-disk-\d+$' % new, name):
             out.append(line)
         elif key.startswith('unused'):
             continue
@@ -1813,7 +1840,7 @@ def v_guest_conf_clone(args):
     rc, names, err = zfs(ZFS_LISTS['names'], merge=False)
     if rc != 0:
         reject('ZFS-Datasets nicht lesbar: ' + err.strip()[:200])
-    conf = clone_own_disks(conf, new, {n.rsplit('/', 1)[-1] for n in names.split()})
+    conf = clone_own_disks(conf, new, set(names.split()), zfs_storages())
     target = P('%s/%d.conf' % (GUEST_DIRS[kind], new))
     # /etc/pve (pmxcfs) sets owner and mode itself.
     atomic_write(target, conf, set_owner=False)
