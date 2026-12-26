@@ -637,6 +637,26 @@ HTML;
 if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(32));
 $csrf = $_SESSION['csrf'];
 
+// Lock for changing requests. Waits up to 20 s (below the FastCGI timeout),
+// then returns false. Returns null if the lock file cannot be opened: the
+// action then runs unserialised instead of the panel being unusable.
+function apiWriteLock(?string $file = null, float $wait = 20.0) {
+    $fh = @fopen($file ?? __DIR__ . '/data/action.lock', 'c');
+    if (!$fh) {
+        error_log('FloppyOps Lite: data/action.lock cannot be opened, action runs without lock');
+        return null;
+    }
+    $end = microtime(true) + $wait;
+    while (!flock($fh, LOCK_EX | LOCK_NB)) {
+        if (microtime(true) >= $end) return false;
+        usleep(100000);
+    }
+    // Unlock explicitly: background jobs (apt, snapshot cleanup) inherit the
+    // descriptor and would keep the lock for as long as they run.
+    register_shutdown_function(static function () use ($fh) { flock($fh, LOCK_UN); });
+    return $fh;
+}
+
 function csrf_check(): void {
     $token = $_POST['_csrf'] ?? '';
     if (!is_string($token) || empty($_SESSION['csrf']) || !hash_equals($_SESSION['csrf'], $token)) {
@@ -665,7 +685,22 @@ require_once __DIR__ . '/api/firewall.php';    // VM/CT Firewall Templates
 // Die erste die true zurueckgibt hat den Request behandelt.
 if (isset($_GET['api'])) {
     header('Content-Type: application/json');
-    $action = $_GET['api'];
+    $action = is_string($_GET['api']) ? $_GET['api'] : '';
+
+    // Release the session lock: without this every request of a login waits
+    // for the slowest one (pvesh, zfs, apt) and the panel stalls. The session
+    // stays readable, no API handler writes to it.
+    session_write_close();
+    // The session lock used to serialise changes as a side effect. Keep that
+    // for POST, now across all logins: configs are read, changed and written.
+    $apiLock = $_SERVER['REQUEST_METHOD'] === 'POST' ? apiWriteLock() : null;
+    if ($apiLock === false) {
+        http_response_code(409);
+        echo json_encode(['ok' => false, 'error' => $lang === 'en'
+            ? 'Another action is still running. Please try again in a moment.'
+            : 'Eine andere Aktion läuft noch. Bitte gleich noch einmal versuchen.']);
+        exit;
+    }
 
     if (handleDashboardAPI($action)) exit;
     if (handleFail2banAPI($action)) exit;

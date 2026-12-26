@@ -6,7 +6,7 @@
 const _chartOpts = {responsive:true,maintainAspectRatio:false,animation:{duration:300},plugins:{legend:{display:false}},scales:{x:{display:false},y:{display:false,beginAtZero:true}}};
 const _chartLen = 30; // data points
 const _chartData = {cpu:[],mem:[],netRx:[],netTx:[],diskR:[],diskW:[]};
-let _prevNet = null, _prevDisk = null, _prevCpu = null;
+let _prevNet = null, _prevDisk = null, _prevCpu = null, _prevStatsAt = 0;
 let _cpuChart, _memChart, _netChart, _diskChart;
 
 function initDashCharts() {
@@ -99,9 +99,12 @@ async function loadStats() {
         _memChart.update('none');
 
         // Network rate (delta between polls)
+        const now = performance.now();
+        const secs = Math.max(1, (now - _prevStatsAt) / 1000); // tatsächlicher Abstand zur letzten Messung
+        _prevStatsAt = now;
         if (_prevNet !== null) {
-            const rxRate = Math.max(0, (d.net_rx - _prevNet.rx) / 4); // 4s interval
-            const txRate = Math.max(0, (d.net_tx - _prevNet.tx) / 4);
+            const rxRate = Math.max(0, (d.net_rx - _prevNet.rx) / secs);
+            const txRate = Math.max(0, (d.net_tx - _prevNet.tx) / secs);
             pushChart(_netChart, 0, rxRate);
             pushChart(_netChart, 1, txRate);
             document.getElementById('chartNetVal').textContent = '↓' + fmtBytes(rxRate) + '/s  ↑' + fmtBytes(txRate) + '/s';
@@ -111,8 +114,8 @@ async function loadStats() {
 
         // Disk I/O rate
         if (_prevDisk !== null) {
-            const rRate = Math.max(0, (d.disk_read - _prevDisk.r) / 4);
-            const wRate = Math.max(0, (d.disk_write - _prevDisk.w) / 4);
+            const rRate = Math.max(0, (d.disk_read - _prevDisk.r) / secs);
+            const wRate = Math.max(0, (d.disk_write - _prevDisk.w) / secs);
             pushChart(_diskChart, 0, rRate);
             pushChart(_diskChart, 1, wRate);
             document.getElementById('chartDiskVal').textContent = 'R:' + fmtBytes(rRate) + '/s  W:' + fmtBytes(wRate) + '/s';

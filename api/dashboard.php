@@ -63,25 +63,6 @@ function handleDashboardAPI(string $action): bool {
         // PVE Firewall
         $fwRules = trim(shell_exec('grep -c "^IN " /etc/pve/firewall/cluster.fw 2>/dev/null') ?? '0');
 
-        // ZFS datasets
-        $zfsRaw = runRootHelper('zfs-list', ['dashboard'])['out'];
-        $zfsDatasets = [];
-        foreach (array_filter(explode("\n", trim($zfsRaw))) as $line) {
-            $cols = preg_split('/\t/', $line);
-            if (count($cols) >= 4) {
-                $used = (int)$cols[1];
-                $avail = (int)$cols[2];
-                $zfsDatasets[] = [
-                    'name' => $cols[0],
-                    'used' => $used,
-                    'avail' => $avail,
-                    'total' => $used + $avail,
-                    'refer' => (int)$cols[3],
-                    'mount' => $cols[4] ?? '-',
-                ];
-            }
-        }
-
         // CPU usage % — from /proc/stat (cumulative values, delta calculated client-side)
         $cpuStat = trim(shell_exec("head -1 /proc/stat") ?? '');
         $cpuIdle = 0; $cpuTotal = 0;
@@ -93,8 +74,15 @@ function handleDashboardAPI(string $action): bool {
         // Fallback: load-based estimate
         $cpuPct = $cpuCores > 0 ? min(100, round($load[0] / $cpuCores * 100, 1)) : 0;
 
-        // PVE Subscription
-        $subRaw = trim(shell_exec('pvesubscription get 2>/dev/null') ?? '');
+        // PVE Subscription: pvesubscription takes about a second, so it is not run
+        // on every 4 s poll
+        $subCache = dirname(__DIR__) . '/data/subscription.txt';
+        if (is_file($subCache) && time() - filemtime($subCache) < 600) {
+            $subRaw = (string)file_get_contents($subCache);
+        } else {
+            $subRaw = trim(shell_exec('pvesubscription get 2>/dev/null') ?? '');
+            @file_put_contents($subCache, $subRaw, LOCK_EX);
+        }
         $subActive = (bool)preg_match('/status:\s*active/i', $subRaw);
         $subLevel = '';
         if (preg_match('/level:\s*(\S+)/i', $subRaw, $sm)) $subLevel = $sm[1];

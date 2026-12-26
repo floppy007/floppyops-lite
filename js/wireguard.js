@@ -141,18 +141,20 @@ async function pollWgTraffic() {
 
 function startWgGraph() {
     if (wgGraphTimer) return;
+    // Platzhalter: verhindert einen zweiten Start und lässt stopWgGraph() auch
+    // die Anlaufphase abbrechen
+    const start = wgGraphTimer = setTimeout(() => {
+        pollWgTraffic();
+        if (wgGraphTimer === start) wgGraphTimer = pollEvery(pollWgTraffic, 5000);
+    }, 2000);
     initWgChart();
     wgPollCount = 0;
     wgLastBytes = null;
     // Fast start: poll immediately, then at 2s, then every 5s
     pollWgTraffic();
-    setTimeout(() => {
-        pollWgTraffic();
-        wgGraphTimer = setInterval(pollWgTraffic, 5000);
-    }, 2000);
     // Auto-refresh peer status every 10s
     if (!wgStatusTimer) {
-        wgStatusTimer = setInterval(loadWg, 10000);
+        wgStatusTimer = pollEvery(loadWg, 10000);
     }
 }
 

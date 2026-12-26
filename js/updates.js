@@ -39,8 +39,8 @@ const UPD_TEXT = {
 // ── Init: App-Start ─────────────────────────────────
 loadStats();
 loadDashboardVms();
-setInterval(loadStats, 4000);
-setInterval(loadDashboardVms, 30000);
+pollEvery(loadStats, 4000);
+pollEvery(loadDashboardVms, 30000);
 // Restore tab from URL hash (after all functions are defined)
 if (location.hash && location.hash.length > 1) {
     const h = location.hash.substring(1);

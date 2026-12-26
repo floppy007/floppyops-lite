@@ -62,10 +62,6 @@ function switchTab(tabName) {
     if (tabName === 'system') loadUpdates();
 }
 
-// Legacy hash support: map old tab names to grouped tabs
-const _tabHashMap = { fail2ban: ['security','fail2ban'], firewall: ['security','firewall'], portscan: ['security','portscan'],
-    nginx: ['network','nginx'], wireguard: ['network','wireguard'] };
-
 function switchSubTab(group, sub) {
     const tabs = document.querySelectorAll('#' + group + 'SubTabs .sub-tab, [onclick*="switchSubTab(\'' + group + '\'"] ');
     // Find parent sub-tabs container
@@ -90,20 +86,6 @@ function switchSubTab(group, sub) {
 document.querySelectorAll('.nav-tab').forEach(tab => {
     tab.addEventListener('click', () => switchTab(tab.dataset.tab));
 });
-
-// Hash-based deep-link: jumping to /#network on page load opens that tab
-// and triggers its data load (including loadSslHealth via loadNginx).
-(function initFromHash() {
-    const h = (location.hash || '').replace(/^#/, '');
-    if (!h) return;
-    const mapped = _tabHashMap[h];
-    const targetTab = mapped ? mapped[0] : h;
-    if (document.querySelector('.nav-tab[data-tab="' + targetTab + '"]')) {
-        switchTab(targetTab);
-        if (mapped) switchSubTab(mapped[0], mapped[1]);
-    }
-})();
-
 
 // ── Toast Benachrichtigungen ─────────────────────────
 // Stapel unten rechts, neutrale Karte mit kleinem Status-Icon, max. 3 sichtbar,
@@ -160,6 +142,18 @@ async function api(endpoint, method = 'GET', data = null) {
         return {};
     }
     return res.json();
+}
+
+// Ruft fn regelmäßig auf, aber nie überlappend: Ist der letzte Aufruf noch
+// unterwegs, fällt dieser Takt aus. Sonst stapeln sich Anfragen auf langsamen
+// Hosts. Rückgabe wie setInterval (für clearInterval).
+function pollEvery(fn, ms) {
+    let busy = false;
+    return setInterval(async () => {
+        if (busy) return;
+        busy = true;
+        try { await fn(); } finally { busy = false; }
+    }, ms);
 }
 
 // ── Formatierungs-Hilfsfunktionen ───────────────────
