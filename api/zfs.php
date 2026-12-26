@@ -6,14 +6,27 @@
  * Snapshots erstellen/loeschen/rollback/klonen, Auto-Snapshot installieren
  * und konfigurieren (Retention pro Intervall).
  *
- * Endpoints: zfs-status, zfs-install-auto, zfs-snapshot, zfs-destroy-snap, zfs-rollback, zfs-clone, zfs-auto-config, zfs-auto-toggle, zfs-set-retention
+ * Endpoints: zfs-status, zfs-install-auto, zfs-snapshot, zfs-destroy-snap, zfs-rollback, zfs-clone, zfs-auto-toggle, zfs-set-retention
  */
+
+// Why a rollback of this dataset is refused because of its guest, or null.
+function zfsRunningGuest(string $dataset, string $pve = '/etc/pve'): ?string {
+    if (!preg_match('#(?:^|/)(?:vm|subvol|base|basevol)-(\d+)-#', $dataset, $m)) return null;
+    foreach (['lxc' => 'lxc', 'qemu' => 'qemu-server'] as $type => $dir) {
+        if (!is_file("$pve/$dir/{$m[1]}.conf")) continue;
+        $node = trim(shell_exec('hostname 2>/dev/null') ?? '');
+        $status = pveTry("/nodes/$node/$type/{$m[1]}/status/current")['status'] ?? null;
+        if ($status === null) return "Status von Gast {$m[1]} nicht lesbar, kein Rollback";
+        if ($status !== 'stopped') return "Gast {$m[1]} läuft. Bitte zuerst herunterfahren, sonst wird seine Platte beschädigt.";
+    }
+    return null;
+}
 
 /**
  * ZFS Verwaltung: Pools/Datasets/Snapshots anzeigen, Snapshots erstellen/
  * loeschen/rollback/klonen, Auto-Snapshot installieren und konfigurieren.
  *
- * Endpoints: zfs-status, zfs-install-auto, zfs-snapshot, zfs-destroy-snap, zfs-rollback, zfs-clone, zfs-auto-config, zfs-auto-toggle, zfs-set-retention
+ * Endpoints: zfs-status, zfs-install-auto, zfs-snapshot, zfs-destroy-snap, zfs-rollback, zfs-clone, zfs-auto-toggle, zfs-set-retention
  *
  * @param string $action Der API-Action-Name
  * @return bool true wenn behandelt
@@ -45,7 +58,9 @@ function handleZfsAPI(string $action): bool {
             $c = explode("\t", $line);
             if (count($c) >= 5) {
                 $used = (int)$c[1]; $avail = (int)$c[2];
-                $datasets[] = ['name' => $c[0], 'used' => $used, 'avail' => $avail, 'total' => $used + $avail, 'refer' => (int)$c[3], 'mount' => $c[4] ?? '-', 'compression' => $c[5] ?? '-', 'ratio' => $c[6] ?? '-'];
+                $datasets[] = ['name' => $c[0], 'used' => $used, 'avail' => $avail, 'total' => $used + $avail, 'refer' => (int)$c[3], 'mount' => $c[4] ?? '-', 'compression' => $c[5] ?? '-', 'ratio' => $c[6] ?? '-',
+                    // like zfs-auto-snapshot: everything but "false" takes part
+                    'auto' => ($c[7] ?? '-') !== 'false'];
             }
         }
 
@@ -92,9 +107,8 @@ function handleZfsAPI(string $action): bool {
     // POST: zfs-auto-snapshot Paket installieren
     if ($action === 'zfs-install-auto' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
-        $out = rootHelperText(runRootHelper('apt-install', ['zfs-auto-snapshot']));
-        $ok = str_contains($out, 'is already') || str_contains($out, 'newly installed') || str_contains($out, 'wird eingerichtet');
-        echo json_encode(['ok' => $ok, 'output' => trim($out)]);
+        $r = runRootHelper('apt-install', ['zfs-auto-snapshot']);
+        echo json_encode(['ok' => $r['ok'], 'output' => rootHelperText($r)]);
         return true;
     }
 
@@ -137,6 +151,13 @@ function handleZfsAPI(string $action): bool {
             echo json_encode(['ok' => false, 'error' => 'Ungültiger Snapshot-Name']);
             return true;
         }
+        // ZFS rolls back under a running guest without complaint; the guest then
+        // writes its old state over the restored disk.
+        $running = zfsRunningGuest(explode('@', $snap)[0]);
+        if ($running !== null) {
+            echo json_encode(['ok' => false, 'output' => $running]);
+            return true;
+        }
         // -r flag to destroy newer snapshots
         $r = runRootHelper('zfs-rollback', [$snap]);
         $out = rootHelperText($r);
@@ -165,20 +186,6 @@ function handleZfsAPI(string $action): bool {
         $r = runRootHelper('zfs-clone', [$snap, $target]);
         $out = rootHelperText($r);
         echo json_encode(['ok' => $r['ok'] && $out === '', 'output' => $out]);
-        return true;
-    }
-
-    // GET: Auto-Snapshot Konfiguration pro Dataset
-    if ($action === 'zfs-auto-config') {
-        $dsRaw = runRootHelper('zfs-list', ['names'])['out'];
-        $datasets = array_filter(explode("\n", trim($dsRaw)));
-        $config = [];
-        foreach ($datasets as $ds) {
-            $val = trim(runRootHelper('zfs-get-autosnap', [$ds])['out']);
-            if ($val === '') $val = '-';
-            $config[] = ['dataset' => $ds, 'auto_snapshot' => $val !== 'false'];
-        }
-        echo json_encode(['ok' => true, 'config' => $config]);
         return true;
     }
 

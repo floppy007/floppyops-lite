@@ -137,7 +137,7 @@ same test, `PVE` = needs a real Proxmox host to confirm behaviour.
 | `lxc-net-inspect` | `VMID` | fixed commands inside the CT; JSON | wireguard.php route audit | T: only fixed argv |
 | `lxc-route-fix` | `VMID GW IFACE persist\|runtime ROUTE…` | IPv4, iface name, IPv4 CIDR; script text built by the helper | wireguard.php route fix | T: `; id`, quote injection, bad gateway; PVE |
 | `zpool-list`, `zfs-list` | none / `dashboard\|status\|snapshots\|names` | fixed argv | zfs.php, dashboard.php | T |
-| `zfs-snapshots-of`, `zfs-get-autosnap` | `DATASET` | dataset name, no leading `-`, no `.`-components | vms.php, zfs.php | T |
+| `zfs-snapshots-of` | `DATASET` | dataset name, no leading `-`, no `.`-components | vms.php, zfs.php | T |
 | `zfs-snapshot` | `DATASET NAME` | dataset + snapshot part; not on host system datasets (`ROOT` component) | zfs.php | T: space in dataset, ROOT |
 | `zfs-destroy-snapshot` | `SNAP` | must contain `@` (never a dataset); not on host system datasets (`ROOT` component), so the host's recovery points stay; `/var/lib/vz` and other data datasets are fine | zfs.php | T: dataset, `-r`, ROOT snapshot, `/var/lib/vz` |
 | `zfs-destroy-clone` | `DATASET` | guest disk name only, host/system guard (see above), only if `origin` is not `-` | vms.php cleanup | T: non-guest dataset, ROOT |

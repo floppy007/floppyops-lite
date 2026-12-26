@@ -25,8 +25,8 @@ async function loadZfs() {
     if (poolsEl && !poolsEl.innerHTML) poolsEl.innerHTML = '<div style="padding:12px;color:var(--text3);font-size:.8rem"><span class="loading-spinner" style="width:12px;height:12px;border-width:1.5px;margin-right:6px"></span>Laden...</div>';
 
     try {
-        const d = await api('zfs-status');
-        if (!d.ok) return;
+        const d = await apiSafe('zfs-status');
+        if (!d.ok) { if (!_zfsData) showLoadError('zfsPools', d); return; }
         _zfsData = d;
 
         // Pools
@@ -98,7 +98,7 @@ async function loadZfs() {
                 const vmMatch = ds.name.match(/subvol-(\d+)/);
                 const label = vmMatch ? 'CT ' + vmMatch[1] : short;
                 autoHtml += '<label style="display:flex;align-items:center;gap:5px;padding:4px 8px;background:var(--surface);border:1px solid var(--border-subtle);border-radius:4px;cursor:pointer;font-size:.8rem">' +
-                    '<input type="checkbox" onchange="zfsToggleAuto(\'' + escapeJsArg(ds.name) + '\',this.checked)" checked style="accent-color:var(--accent);width:13px;height:13px">' +
+                    '<input type="checkbox" onchange="zfsToggleAuto(\'' + escapeJsArg(ds.name) + '\',this.checked)"' + (ds.auto ? ' checked' : '') + ' style="accent-color:var(--accent);width:13px;height:13px">' +
                     '<span>' + escapeHtml(label) + '</span></label>';
             });
             autoHtml += '</div>';
@@ -224,8 +224,9 @@ async function zfsToggleAuto(dataset, enabled) {
     try {
         const res = await api('zfs-auto-toggle', 'POST', { dataset, enabled: enabled ? '1' : '0' });
         if (res.ok) toast('Auto-Snapshot ' + (enabled ? 'aktiviert' : 'deaktiviert') + ': ' + dataset.split('/').pop());
-        else toast(res.output || 'Fehler', 'error');
+        else toast(res.output || res.error || 'Fehler', 'error');
     } catch (e) { toast('Fehler: ' + e.message, 'error'); }
+    loadZfs(); // echten Zustand zeigen
 }
 
 async function zfsSetRetention(label, value) {
@@ -284,7 +285,11 @@ async function zfsDeleteSnap(snap) {
 
 async function zfsRollback(snap) {
     const parts = snap.split('@');
-    if (!await appConfirm('Rollback', '<strong>Achtung:</strong> Rollback auf <strong>' + escapeHtml(parts[1]) + '</strong>?<br><br>Alle neueren Snapshots werden gelöscht.<br>Dataset: <code>' + escapeHtml(parts[0]) + '</code>')) return;
+    // Hat der Gast weitere Platten, bleibt deren Stand unverändert
+    const guest = (parts[0].match(/(?:vm|subvol)-(\d+)-/) || [])[1];
+    const others = guest ? _zfsData.datasets.filter(d => d.name !== parts[0] && d.name.match(new RegExp('(?:vm|subvol)-' + guest + '-'))).map(d => d.name.split('/').pop()) : [];
+    const othersHint = others.length ? '<br><br>Weitere Platten dieses Gasts bleiben unverändert: <code>' + others.map(escapeHtml).join(', ') + '</code>' : '';
+    if (!await appConfirm('Rollback', '<strong>Achtung:</strong> Rollback auf <strong>' + escapeHtml(parts[1]) + '</strong>?<br><br>Alle neueren Snapshots werden gelöscht.<br>Dataset: <code>' + escapeHtml(parts[0]) + '</code>' + othersHint)) return;
     try {
         const res = await api('zfs-rollback', 'POST', { snapshot: snap });
         if (res.ok) { toast('Rollback erfolgreich auf ' + parts[1]); loadZfs(); }
@@ -298,17 +303,18 @@ async function zfsSnapCloneVm(snap) {
     const snapName = parts[1];
     const vmMatch = dataset.match(/(subvol|vm|base)-(\d+)/);
     const sourceVmid = vmMatch ? vmMatch[2] : '?';
-    const isLxc = vmMatch && (vmMatch[1] === 'subvol' || vmMatch[1] === 'base');
+    const isLxc = vmMatch && (vmMatch[1] === 'subvol');
     const typeLabel = isLxc ? 'CT' : 'VM';
 
     // Get next free VMID
-    const nextId = await api('pve-nextid');
+    const nextId = await apiSafe('pve-nextid');
     const newId = nextId.ok && nextId.vmid ? nextId.vmid : '';
 
     // Get source config for defaults
     const srcType = isLxc ? 'lxc' : 'qemu';
-    const config = await api('pve-config&vmid=' + sourceVmid + '&type=' + srcType);
-    const cfg = config.ok ? config.config : {};
+    const config = await apiSafe('pve-config&vmid=' + sourceVmid + '&type=' + srcType);
+    if (!config.ok) { toast(apiErrorText(config), 'error'); return; }
+    const cfg = config.config;
     const cores = cfg.cores || 1;
     const memory = cfg.memory || 2048;
     const swap = cfg.swap || 0;
@@ -495,7 +501,9 @@ async function zfsSnapCloneSubmit() {
         if (res.ok) {
             toast(res.message || 'Clone erstellt');
             closeModal('zfsSnapCloneModal');
-            loadPveVms && loadPveVms();
+            (res.warnings || []).forEach(w => toast(w, 'error'));
+            loadDashboardVms();
+            loadZfs();
         } else {
             toast(res.error || 'Fehler', 'error');
             btn.disabled = false; btn.textContent = 'Clone starten';

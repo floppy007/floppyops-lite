@@ -1641,10 +1641,15 @@ def clone_guest_config(conf, is_lxc, src, new, name, o):
     else:
         conf = re.sub(r'^name:.*', lambda m: 'name: ' + name, conf, flags=re.M)
     rnd = random.SystemRandom()
-    mac = 'BC:24:11:%02X:%02X:%02X' % (rnd.randint(0, 255), rnd.randint(0, 255), rnd.randint(0, 255))
-    conf = re.sub(r'hwaddr=[0-9A-Fa-f:]{17}', lambda m: 'hwaddr=' + mac, conf, flags=re.I)
-    conf = re.sub(r'(virtio|e1000)=[0-9A-Fa-f:]{17}', lambda m: m.group(1) + '=' + mac, conf, flags=re.I)
+
+    def new_mac():
+        return 'BC:24:11:%02X:%02X:%02X' % (rnd.randint(0, 255), rnd.randint(0, 255), rnd.randint(0, 255))
+    # A new address for every NIC: two NICs with the same MAC do not work
+    conf = re.sub(r'^(net\d+:.*?\b(?:hwaddr|virtio|e1000e?|vmxnet3|rtl8139)=)[0-9A-Fa-f:]{17}',
+                  lambda m: m.group(1) + new_mac(), conf, flags=re.I | re.M)
     conf = re.sub(r'^\[.*\]\n(?:(?!\[).*\n)*', '', conf, flags=re.M)
+    # State of the source that makes no sense in the clone
+    conf = re.sub(r'^(?:parent|lock|template):.*\n?', '', conf, flags=re.M)
     if not is_lxc:
         # New VM identity like `qm clone`: the guest must not see the source's
         # SMBIOS UUID or VM generation ID (Windows activation, cloud-init,
@@ -1653,44 +1658,62 @@ def clone_guest_config(conf, is_lxc, src, new, name, o):
         conf = re.sub(r'^(smbios1:.*?\buuid=)[0-9A-Fa-f-]{36}', lambda m: m.group(1) + str(uuid.uuid4()), conf, flags=re.M)
         conf = re.sub(r'^vmgenid:[ \t]*\S+[ \t]*$', lambda m: 'vmgenid: ' + str(uuid.uuid4()), conf, flags=re.M)
 
-    def append_net0(text, suffix):
-        return re.sub(r'(^net0:.*)$', lambda m: m.group(1) + suffix, text, flags=re.M)
+    def net_line(line, options):
+        """Set or replace key=value options of one net line."""
+        for key, value in options:
+            line = re.sub(r',%s=[^,\s]*' % key, '', line)
+            if value is not None:
+                line += ',%s=%s' % (key, value)
+        return line
 
     ip, gw, ip6, gw6 = o.get('ip', ''), o.get('gw', ''), o.get('ip6', ''), o.get('gw6', '')
     bridge, dns = o.get('bridge', ''), o.get('dns', '')
     if o['net-disconnect']:
-        if 'link_down=' in conf:
-            conf = re.sub(r'link_down=[01]', 'link_down=1', conf)
-        else:
-            conf = append_net0(conf, ',link_down=1')
+        conf = re.sub(r'^net\d+:.*$', lambda m: net_line(m.group(0), [('link_down', '1')]), conf, flags=re.M)
     elif ip or gw or ip6 or gw6 or bridge or dns:
+        # The dialog shows and changes net0 only
+        options = [('link_down', None)]
         if is_lxc:
-            if ip:
-                conf = re.sub(r'ip=[0-9./]+', lambda m: 'ip=' + ip, conf)
-            if gw:
-                if re.search(r'gw=[0-9.]+', conf):
-                    conf = re.sub(r'gw=[0-9.]+', lambda m: 'gw=' + gw, conf)
-                else:
-                    conf = append_net0(conf, ',gw=' + gw)
-            if ip6:
-                if re.search(r'ip6=[^,]+', conf):
-                    conf = re.sub(r'ip6=[^,]+', lambda m: 'ip6=' + ip6, conf)
-                else:
-                    conf = append_net0(conf, ',ip6=' + ip6)
-            if gw6:
-                if re.search(r'gw6=[^,\s]+', conf):
-                    conf = re.sub(r'gw6=[^,\s]+', lambda m: 'gw6=' + gw6, conf)
-                else:
-                    conf = append_net0(conf, ',gw6=' + gw6)
+            options += [(k, v) for k, v in (('ip', ip), ('gw', gw), ('ip6', ip6), ('gw6', gw6)) if v]
+            if ip in ('dhcp', 'manual') and not gw:
+                options.append(('gw', None))
+            if ip6 in ('dhcp', 'auto', 'manual') and not gw6:
+                options.append(('gw6', None))
             if dns:
                 if re.search(r'^nameserver[: ]', conf, flags=re.M):
                     conf = re.sub(r'^nameserver[: ]+.*', lambda m: 'nameserver: ' + dns, conf, flags=re.M)
                 else:
                     conf += '\nnameserver: ' + dns
         if bridge:
-            conf = re.sub(r'bridge=[a-zA-Z0-9._-]+', lambda m: 'bridge=' + bridge, conf)
-        conf = re.sub(r',?link_down=[01]', '', conf)
+            options.append(('bridge', bridge))
+        conf = re.sub(r'^net0:.*$', lambda m: net_line(m.group(0), options), conf, flags=re.M)
     return conf
+
+
+def clone_own_disks(conf, new, volumes):
+    """Every disk and mount of the clone must be one of the volumes cloned for
+    it. Passed-through disks, bind mounts and disks on another storage would be
+    shared with the source, two guests writing to the same data. Unused disks
+    are dropped, CD-ROM and cloud-init drives stay."""
+    out = []
+    for line in conf.split('\n'):
+        m = re.match(r'(rootfs|mp\d+|(?:ide|sata|scsi|virtio|efidisk|tpmstate|unused)\d+):\s*(.*)$', line)
+        if not m:
+            out.append(line)
+            continue
+        key, value = m.groups()
+        first = re.sub(r'^(?:volume|file)=', '', value.split(',')[0].strip())
+        name = first.split(':', 1)[1].rsplit('/', 1)[-1] if re.match(r'[A-Za-z][A-Za-z0-9_.-]*:', first) else ''
+        if name in volumes and re.match(r'(?:vm|subvol)-%d-disk-\d+$' % new, name):
+            out.append(line)
+        elif key.startswith('unused'):
+            continue
+        elif first in ('none', 'cdrom') or re.search(r',media=cdrom(?:,|$)', value):
+            out.append(line)
+        else:
+            reject('%s (%s) hat keinen passenden ZFS-Snapshot oder ist durchgereicht. '
+                   'Der Klon würde dieselben Daten beschreiben, daher nicht möglich.' % (key, first[:80]))
+    return '\n'.join(out)
 
 
 FORBIDDEN_GUEST_LINE = re.compile(r'^\s*(?:hookscript\s*:|lxc\.hook\.)', re.M)
@@ -1716,6 +1739,10 @@ def v_guest_conf_clone(args):
     conf = clone_guest_config(read_text(src_path), kind == 'lxc', src, new, name, opts)
     if FORBIDDEN_GUEST_LINE.search(conf):
         reject('Quell-Config enthält hookscript/lxc.hook-Zeilen, Klonen über das Panel nicht erlaubt')
+    rc, names, err = zfs(ZFS_LISTS['names'], merge=False)
+    if rc != 0:
+        reject('ZFS-Datasets nicht lesbar: ' + err.strip()[:200])
+    conf = clone_own_disks(conf, new, {n.rsplit('/', 1)[-1] for n in names.split()})
     target = P('%s/%d.conf' % (GUEST_DIRS[kind], new))
     # /etc/pve (pmxcfs) sets owner and mode itself.
     atomic_write(target, conf, set_owner=False)
@@ -1768,7 +1795,7 @@ def v_lxc_route_fix(args):
 # ══════════════════════════════════════════════════════════
 ZFS_LISTS = {
     'dashboard': ['list', '-Hp', '-o', 'name,used,avail,refer,mountpoint'],
-    'status': ['list', '-Hp', '-o', 'name,used,avail,refer,mountpoint,compression,compressratio'],
+    'status': ['list', '-Hp', '-o', 'name,used,avail,refer,mountpoint,compression,compressratio,com.sun:auto-snapshot'],
     'snapshots': ['list', '-t', 'snapshot', '-Hp', '-o', 'name,used,creation,refer', '-s', 'creation'],
     'names': ['list', '-Hp', '-o', 'name'],
 }
@@ -1850,13 +1877,6 @@ def v_zfs_snapshots_of(args):
     nargs(args, 1)
     ds = dataset(args[0])
     rc, out, err = zfs(['list', '-t', 'snapshot', '-o', 'name', '-H', '-r', ds], merge=False)
-    finish(rc, out, err)
-
-
-def v_zfs_get_autosnap(args):
-    nargs(args, 1)
-    ds = dataset(args[0])
-    rc, out, err = zfs(['get', '-H', '-o', 'value', 'com.sun:auto-snapshot', ds], merge=False)
     finish(rc, out, err)
 
 
@@ -2262,7 +2282,6 @@ VERBS = {
     'zpool-list': v_zpool_list,
     'zfs-list': v_zfs_list,
     'zfs-snapshots-of': v_zfs_snapshots_of,
-    'zfs-get-autosnap': v_zfs_get_autosnap,
     'zfs-snapshot': v_zfs_snapshot,
     'zfs-destroy-snapshot': v_zfs_destroy_snapshot,
     'zfs-destroy-clone': v_zfs_destroy_clone,

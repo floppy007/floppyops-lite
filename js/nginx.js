@@ -305,6 +305,15 @@ async function addSite() {
     }
 }
 
+// Stand des Dialogs beim Öffnen: zeigt beim Speichern, ob Formular oder
+// Roh-Config geändert wurde (nur eines von beiden kann gespeichert werden)
+let _editSiteStart = null;
+function _editSiteState() {
+    const form = ['editDomains', 'editAlias', 'editTargetIp', 'editTargetPort', 'editMaxUpload', 'editTimeout', 'editSslMethod', 'editCfToken'].map(id => document.getElementById(id).value)
+        .concat(['editWs', 'editForceSsl', 'editSsl'].map(id => document.getElementById(id).checked));
+    return { form: JSON.stringify(form), raw: document.getElementById('editSiteContent').value };
+}
+
 function editSite(index) {
     const s = sitesData[index];
     document.getElementById('editSiteFile').value = s.file;
@@ -313,7 +322,7 @@ function editSite(index) {
     document.getElementById('editAlias').value = (s.aliases || []).join(', ');
     const m = (s.target || '').match(/^https?:\/\/([a-zA-Z0-9.\-]+)(?::(\d+))?/);
     document.getElementById('editTargetIp').value = m ? m[1] : '';
-    document.getElementById('editTargetPort').value = m && m[2] ? m[2] : '80';
+    document.getElementById('editTargetPort').value = m && m[2] ? m[2] : (/^https:/.test(s.target || '') ? '443' : '80');
     document.getElementById('editWs').checked = /proxy_set_header Upgrade/.test(s.content);
     document.getElementById('editForceSsl').checked = /return 301 https:\/\/\$host/.test(s.content);
     document.getElementById('editSsl').checked = !!s.ssl;
@@ -328,18 +337,21 @@ function editSite(index) {
     document.getElementById('editTimeout').value = timeoutM ? timeoutM[1] : '';
     document.getElementById('editSiteContent').value = s.content;
     document.getElementById('editConfigWrap').style.display = 'none';
+    _editSiteStart = _editSiteState();
     openModal('editSiteModal');
 }
 
 async function saveSite() {
     const file = document.getElementById('editSiteFile').value;
-    const configWrap = document.getElementById('editConfigWrap');
+    const now = _editSiteState();
+    const rawChanged = now.raw !== _editSiteStart.raw;
 
-    if (configWrap.style.display !== 'none') {
+    if (rawChanged && now.form !== _editSiteStart.form) { toast(T.nginx_form_or_raw, 'error'); return; }
+    if (rawChanged) {
         const content = document.getElementById('editSiteContent').value;
         try {
             const res = await api('nginx-save', 'POST', { file, content });
-            if (res.ok) { toast('OK'); closeModal('editSiteModal'); loadNginx(); }
+            if (res.ok) { toast(res.warning || 'OK', res.warning ? 'error' : 'success'); closeModal('editSiteModal'); loadNginx(); }
             else { toast(res.error || 'Fehler', 'error'); }
         } catch (e) { toast('Fehler: ' + e.message, 'error'); }
         return;
@@ -361,8 +373,14 @@ async function saveSite() {
 
     try {
         toast('Wird gespeichert…');
-        const res = await api('nginx-update', 'POST', { file, domains, alias_domains: aliasDomains, ip, port, ws, force_ssl: forceSsl, ssl, ssl_method: sslMethod, cf_token: cfToken, max_upload: maxUpload, timeout });
-        if (res.ok) { toast('OK'); closeModal('editSiteModal'); loadNginx(); }
+        const data = { file, domains, alias_domains: aliasDomains, ip, port, ws, force_ssl: forceSsl, ssl, ssl_method: sslMethod, cf_token: cfToken, max_upload: maxUpload, timeout };
+        let res = await api('nginx-update', 'POST', data);
+        if (res.custom_lines) {
+            const list = '<pre style="max-height:200px;overflow:auto;font-size:.8rem;margin-top:8px">' + escapeHtml(res.custom_lines.join('\n')) + '</pre>';
+            if (!await appConfirm(T.nginx_custom_title, escapeHtml(T.nginx_custom_text) + list)) return;
+            res = await api('nginx-update', 'POST', { ...data, replace_custom: '1' });
+        }
+        if (res.ok) { toast(res.warning || 'OK', res.warning ? 'error' : 'success'); closeModal('editSiteModal'); loadNginx(); }
         else {
             let msg = (res.error || 'Fehler') + (res.output ? ': ' + res.output.split('\n').slice(-3).join(' ') : '');
             if (res.restored === false) msg += ' | Vorherige Config NICHT wiederhergestellt' + (res.restore_error ? ': ' + res.restore_error : '') + ', bitte Site prüfen';

@@ -676,6 +676,7 @@ def t_pve():
            'net0: name=eth0,bridge=vmbr1,gw=10.10.10.1,hwaddr=BC:24:11:00:00:01,ip=10.10.10.100/24,type=veth\n'
            'rootfs: local-zfs:subvol-100-disk-0,size=8G\n\n[snap1]\nhostname: web\n')
     R.write('/etc/pve/lxc/100.conf', src)
+    R.stub('zfs_list__Hp__o_name', out='rpool/data\nrpool/data/subvol-105-disk-0\nrpool/data/vm-401-disk-0\nrpool/data/vm-501-disk-0\nrpool/data/subvol-601-disk-0\nrpool/data/vm-502-disk-0\nrpool/data/subvol-602-disk-0\n')
     rc, out, err = h('guest-conf-clone', 'lxc', '100', '105', 'web-test', '--ip', '10.10.10.105/24', '--dns', '1.1.1.1')
     new = R.read('/etc/pve/lxc/105.conf') if rc == 0 else ''
     ok(rc == 0 and 'hostname: web-test\n' in new and 'subvol-105-disk-0' in new and 'ip=10.10.10.105/24' in new
@@ -704,7 +705,31 @@ def t_pve():
     ok(rc == 0 and smb and gen and U1 not in new and U2 not in new and smb.group(1) != gen.group(1)
        and 'vm-401-disk-0' in new and 'name: win-clone' in new,
        'guest-conf-clone qemu: neue smbios1-UUID und vmgenid', new + err)
+    V = 'name: vm\nparent: vorher\nlock: backup\nnet0: virtio=BC:24:11:00:00:03,bridge=vmbr0\nnet1: virtio=BC:24:11:00:00:03,bridge=vmbr1\nide2: local:iso/x.iso,media=cdrom\nscsi0: local-zfs:vm-500-disk-0,size=2G\nunused0: local-zfs:vm-500-disk-7\n'
+    R.write('/etc/pve/qemu-server/500.conf', V)
+    rc, out, err = h('guest-conf-clone', 'qemu', '500', '501', 'k', '--net-disconnect')
+    new = R.read('/etc/pve/qemu-server/501.conf') if rc == 0 else ''
+    macs = re.findall(r'virtio=([0-9A-F:]{17})', new)
+    ok(rc == 0 and len(set(macs)) == 2 and 'BC:24:11:00:00:03' not in macs, 'Klon: jede Netzkarte bekommt eine eigene MAC', new + err)
+    ok(new.count('link_down=1') == 2, 'Klon getrennt: alle Netzkarten getrennt', new)
+    ok('parent:' not in new and 'lock:' not in new and 'unused0' not in new and 'x.iso' in new, 'Klon: Reste der Quelle entfernt, CD bleibt', new)
+    for bad in ['scsi1: /dev/disk/by-id/ata-X,size=1T', 'scsi1: local-lvm:vm-500-disk-1,size=1G', 'virtio3: other:shared/data.raw']:
+        R.write('/etc/pve/qemu-server/500.conf', V + bad + '\n')
+        rc, out, err = h('guest-conf-clone', 'qemu', '500', '502', 'k')
+        ok(rc == 2 and bad.split(':')[0] in err and 'dieselben Daten' in err, 'Klon mit fremder Platte abgelehnt: ' + bad, err)
+    C = 'hostname: c\nnet0: name=eth0,bridge=vmbr0,hwaddr=BC:24:11:00:00:04,ip=dhcp,link_down=1\nnet1: name=eth1,bridge=vmbr1,hwaddr=BC:24:11:00:00:05,ip=10.1.1.1/24\nrootfs: local-zfs:subvol-600-disk-0,size=2G\n'
+    R.write('/etc/pve/lxc/600.conf', C)
+    rc, out, err = h('guest-conf-clone', 'lxc', '600', '601', 'k', '--ip', '10.0.0.9/24', '--gw', '10.0.0.1', '--bridge', 'vmbr9')
+    new = R.read('/etc/pve/lxc/601.conf') if rc == 0 else ''
+    ok(re.search(r'^net0: name=eth0,hwaddr=[0-9A-F:]{17},ip=10.0.0.9/24,gw=10.0.0.1,bridge=vmbr9$', new, re.M) is not None,
+       'Klon: IP ersetzt auch dhcp', new + err)
+    ok(re.search(r'^net1: name=eth1,bridge=vmbr1,hwaddr=[0-9A-F:]{17},ip=10.1.1.1/24$', new, re.M) is not None, 'Klon: net1 behält sein Netz', new)
+    R.write('/etc/pve/lxc/600.conf', C + 'mp0: /srv/kundendaten,mp=/data\n')
+    rc, out, err = h('guest-conf-clone', 'lxc', '600', '602', 'k')
+    ok(rc == 2 and 'mp0' in err and 'dieselben Daten' in err, 'Klon mit Bind-Mount abgelehnt', err)
+    ok(not R.exists('/etc/pve/lxc/602.conf') and not R.exists('/etc/pve/qemu-server/502.conf'), 'abgelehnter Klon: keine Config')
     # pct
+    R.calls()
     R.stub('pct_config', out='net0: name=eth1,bridge=vmbr1,ip=10.10.10.5/24,gw=10.10.10.1\n')
     rc, out, err = h('lxc-net-inspect', '100')
     calls = argv_of(R.calls())
@@ -1061,6 +1086,7 @@ def t_php_crosscheck(mod):
     paths = set(re.findall(r'pve(?:Get|Create|Set|Delete)\("([^"]+)"', php))
     paths |= set(re.findall(r"pve(?:Get|Create|Set|Delete)\('([^']+)'", php))
     paths |= set(re.findall(r"'pvesh-(?:get|create|set|delete)', (?:pveArgs\()?\[?\"([^\"]+)\"", php))
+    php = re.sub(r"pveDo\('(create|set|delete)', ", lambda m: 'pve' + m.group(1).capitalize() + '(', php).replace('pveTry(', 'pveGet(')
     methods = {'Get': 'get', 'Create': 'create', 'Set': 'set', 'Delete': 'delete'}
     calls = re.findall(r'pve(Get|Create|Set|Delete)\("((?:[^"\\]|\\.)+)"', php)
     calls += re.findall(r"pve(Get|Create|Set|Delete)\('([^']+)'", php)
@@ -1070,7 +1096,7 @@ def t_php_crosscheck(mod):
         sample = path
         if sample.endswith('/$endpoint'):  # vms.php: $endpoint = "<type>/<vmid>/config|clone"
             sample = sample[:-len('$endpoint')] + ('lxc/101/clone' if method == 'Create' else 'lxc/101/config')
-        for var, val in (('{$g[\'vmid\']}', '101'), ('$basePath', '/nodes/pve1/lxc/101/firewall'), ('$node', 'pve1'),
+        for var, val in (('{$g[\'vmid\']}', '101'), ('$basePath/rules', '/nodes/pve1/lxc/101/firewall/rules'), ('$basePath/options', '/nodes/pve1/lxc/101/firewall/options'), ('$rulesPath', '/cluster/firewall/rules'), ('{$m[1]}', '101'), ('$node', 'pve1'),
                          ('$prefix', 'lxc'), ('$type', 'qemu'), ('$vmid', '101'), ('$pos', '3'), ('$snapName', 'clone-temp-1'),
                          ('$endpoint', 'lxc/101'), ('$startEndpoint', 'lxc/105/status/start'), ('$statusCmd', 'reboot'),
                          ('$path', '/cluster/firewall/rules/1')):
@@ -1081,7 +1107,7 @@ def t_php_crosscheck(mod):
             mod.pvesh_match(methods[method], sample)
         except mod.Reject:
             bad.append('%s %s -> %s' % (method, path, sample))
-    ok(len(calls) > 30 and not bad, 'alle %d pvesh-Aufrufe aus PHP passen zur Pfad-Liste' % len(calls), '\n'.join(bad))
+    ok(len(calls) > 20 and not bad, 'alle %d pvesh-Aufrufe aus PHP passen zur Pfad-Liste' % len(calls), '\n'.join(bad))
 
 
 def main():

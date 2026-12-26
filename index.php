@@ -227,7 +227,12 @@ function pveTry(string $path): ?array {
 
 // pvesh create/set/delete with its real result.
 function pveDo(string $verb, string $path, array $opts = []): array {
-    $r = runRootHelper('pvesh-' . $verb, pveArgs($path, $opts));
+    $args = pveArgs($path, $opts);
+    $r = match ($verb) {
+        'create' => runRootHelper('pvesh-create', $args),
+        'set' => runRootHelper('pvesh-set', $args),
+        'delete' => runRootHelper('pvesh-delete', $args),
+    };
     return ['ok' => $r['ok'], 'output' => rootHelperText($r)];
 }
 
@@ -2592,16 +2597,14 @@ select { color-scheme: dark; }
                     <p>Verwaltung aller virtuellen Maschinen und LXC-Container auf diesem PVE-Host.</p>
                     <h4>Funktionen:</h4>
                     <ul>
-                        <li><strong>Clone</strong>: Erstellt eine Kopie einer bestehenden VM/CT mit anpassbarer Hardware (CPU, RAM, Disk, Netzwerk)</li>
-                        <li><strong>Hardware anpassen</strong>: CPU-Kerne, RAM und Swap direkt ändern (erfordert Neustart)</li>
-                        <li><strong>Start/Stop/Reboot</strong>: VMs und Container steuern</li>
-                        <li><strong>Netzwerk</strong>: Bridge, VLAN, IP-Konfiguration beim Klonen anpassen</li>
+                        <li><strong>Start/Stop/Restart</strong>: VMs und Container auf dem Dashboard steuern. „Stop“ schaltet sofort aus, ohne herunterzufahren.</li>
+                        <li><strong>Clone</strong>: Neue VM/CT aus einem ZFS-Snapshot (Reiter ZFS, Snapshots), mit eigener CPU-, RAM- und Netzwerk-Einstellung</li>
                     </ul>
                     <h4>Hinweise:</h4>
                     <ul>
-                        <li>Hardware-Änderungen an laufenden VMs erfordern einen Neustart</li>
-                        <li>Beim Klonen wird die nächste freie VMID automatisch vergeben</li>
-                        <li>Full Clone erstellt eine unabhängige Kopie, Linked Clone teilt die Basis-Disk</li>
+                        <li>Beim Klonen wird die nächste freie VMID vorgeschlagen</li>
+                        <li>Der Klon hängt am Snapshot: Solange es ihn gibt, lässt sich der Snapshot nicht löschen</li>
+                        <li>Gäste mit durchgereichten Platten oder Bind-Mounts lassen sich so nicht klonen</li>
                     </ul>
                 '],
                 ['id' => 'h-firewall', 'title' => 'Firewall Templates', 'content' => '
@@ -2803,16 +2806,14 @@ select { color-scheme: dark; }
                     <p>Management of all virtual machines and LXC containers on this PVE host.</p>
                     <h4>Features:</h4>
                     <ul>
-                        <li><strong>Clone</strong>: Create a copy of an existing VM/CT with customizable hardware (CPU, RAM, Disk, Network)</li>
-                        <li><strong>Hardware Adjust</strong>: Change CPU cores, RAM and swap directly (requires restart)</li>
-                        <li><strong>Start/Stop/Reboot</strong>: Control VMs and containers</li>
-                        <li><strong>Network</strong>: Configure bridge, VLAN, IP when cloning</li>
+                        <li><strong>Start/Stop/Restart</strong>: Control VMs and containers on the dashboard. "Stop" switches off at once, without a shutdown.</li>
+                        <li><strong>Clone</strong>: New VM/CT from a ZFS snapshot (tab ZFS, Snapshots) with its own CPU, RAM and network settings</li>
                     </ul>
                     <h4>Notes:</h4>
                     <ul>
-                        <li>Hardware changes on running VMs require a restart</li>
-                        <li>When cloning, the next free VMID is assigned automatically</li>
-                        <li>Full Clone creates an independent copy, Linked Clone shares the base disk</li>
+                        <li>When cloning, the next free VMID is suggested</li>
+                        <li>The clone depends on the snapshot: as long as it exists, the snapshot cannot be deleted</li>
+                        <li>Guests with passed-through disks or bind mounts cannot be cloned this way</li>
                     </ul>
                 '],
                 ['id' => 'h-firewall', 'title' => 'Firewall Templates', 'content' => '

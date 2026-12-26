@@ -114,8 +114,44 @@ function nginxSystemRun(string $verb, array $args, string $label): array {
 function nginxTestReload(): array {
     $test = rootHelperText(runRootHelper('nginx-test'));
     $ok = strpos($test, 'successful') !== false;
-    if ($ok) runRootHelper('nginx-reload');
-    return ['ok' => $ok, 'out' => $test];
+    // Valid config but reload failed (nginx stopped, port taken): the files are
+    // fine, so nothing is rolled back, but it must be said.
+    $warning = '';
+    if ($ok) {
+        $reload = runRootHelper('nginx-reload');
+        if (!$reload['ok']) $warning = 'nginx konnte nicht neu laden: ' . rootHelperText($reload);
+    }
+    return ['ok' => $ok, 'out' => $test, 'warning' => $warning];
+}
+
+// Is the certificate still used by another nginx config? Unreadable counts as yes.
+function nginxCertInUse(string $lineage, string $exceptFile, array $dirs): bool {
+    foreach ($dirs as $dir) {
+        foreach (glob($dir . '/*') ?: [] as $path) {
+            if (!is_file($path) || basename($path) === $exceptFile) continue;
+            $content = @file_get_contents($path);
+            if ($content === false || str_contains($content, "/live/$lineage/")) return true;
+        }
+    }
+    return false;
+}
+
+// Lines of a site config that the form does not know and would drop, because
+// saving the form writes the file anew (hand-made headers, locations, auth …).
+function nginxCustomLines(string $conf): array {
+    $known = '/^(?:server \{|\}|location \/ \{|server_name\s.*|proxy_pass\s.*|http2 on;'
+        . '|listen (?:\[::\]:)?(?:80|443 ssl(?: http2)?)(?: ipv6only=on)?;'
+        . '|client_max_body_size\s.*|proxy_(?:connect|send|read)_timeout\s.*|proxy_http_version 1\.1;'
+        . '|proxy_set_header (?:Host|X-Real-IP|X-Forwarded-For|X-Forwarded-Proto|Upgrade|Connection)\s.*'
+        . '|ssl_certificate(?:_key)?\s.*|ssl_protocols TLSv1\.2 TLSv1\.3;|ssl_prefer_server_ciphers off;'
+        . '|include \/etc\/letsencrypt\/options-ssl-nginx\.conf;|ssl_dhparam \/etc\/letsencrypt\/.*'
+        . '|return 301 https?:.*|return 404;|if \(\$host = .*)$/';
+    $out = [];
+    foreach (explode("\n", $conf) as $line) {
+        $line = trim(preg_replace('/\s+/', ' ', preg_replace('/(?:^|\s)#.*$/', '', $line)));
+        if ($line !== '' && !preg_match($known, $line)) $out[] = $line;
+    }
+    return $out;
 }
 
 // Write a site file through the root helper (it refuses the panel vhost and
@@ -920,11 +956,14 @@ function handleNginxAPI(string $action): bool {
 
         $availPath  = NGINX_SITES_AVAILABLE . "/$safeFile";
         $enablePath = NGINX_SITES_DIR . "/$safeFile";
+        // Adding writes the file anew and removes it if nginx refuses it
+        if (file_exists($availPath) || file_exists($enablePath)) {
+            echo json_encode(['ok' => false, 'error' => "Site $mainDomain gibt es schon. Bitte dort „Bearbeiten“ benutzen."]);
+            return true;
+        }
 
         $writeConf = function (string $conf) use ($safeFile): bool {
-            if (!nginxWriteSite($safeFile, $conf)['ok']) return false;
-            runRootHelper('nginx-site-enable', [$safeFile]);
-            return true;
+            return nginxWriteSite($safeFile, $conf)['ok'] && runRootHelper('nginx-site-enable', [$safeFile])['ok'];
         };
         $testReload = 'nginxTestReload';
 
@@ -953,6 +992,7 @@ function handleNginxAPI(string $action): bool {
             ? nginxBuildSiteConfig($confOpts + ['stage' => true])
             : nginxBuildSiteConfig($confOpts + ['ssl' => false]);
         if (!$writeConf($stageConf)) {
+            runRootHelper('nginx-site-delete', [$safeFile]);
             echo json_encode(['ok' => false, 'error' => 'Konnte Config nicht schreiben (Berechtigungen)']);
             return true;
         }
@@ -963,6 +1003,7 @@ function handleNginxAPI(string $action): bool {
             echo json_encode(['ok' => false, 'error' => 'Nginx-Config ungültig', 'steps' => $steps]);
             return true;
         }
+        if ($tr['warning'] !== '') $steps[] = ['id' => 'nginx-reload', 'label' => 'nginx neu laden', 'ok' => false, 'output' => $tr['warning']];
         $steps[] = ['id' => 'config', 'label' => 'Nginx-Config geschrieben', 'ok' => true, 'output' => "$availPath\n(symlink: $enablePath)"];
 
         // DNS-Pre-Flight nur für HTTP-01 sinnvoll (Domain muss auf Server zeigen).
@@ -1000,8 +1041,7 @@ function handleNginxAPI(string $action): bool {
             if ($acq['ok']) {
                 // Phase 3: finale Config mit 443-Blöcken + Alias-301.
                 $finalConf = nginxBuildSiteConfig($confOpts + ['ssl' => true]);
-                $writeConf($finalConf);
-                $tr2 = $testReload();
+                $tr2 = $writeConf($finalConf) ? $testReload() : ['ok' => false, 'out' => 'SSL-Config konnte nicht geschrieben werden'];
                 $steps[] = ['id' => 'ssl-config', 'label' => 'SSL-Config aktiviert', 'ok' => $tr2['ok'], 'output' => $tr2['out']];
                 if (!$tr2['ok']) {
                     // SSL-Config kaputt → auf saubere HTTP-Config (mit Alias-301) zurück,
@@ -1081,7 +1121,6 @@ function handleNginxAPI(string $action): bool {
         }
 
         $maxUpload   = $maxUploadRaw === '' ? -1 : (int)$maxUploadRaw;
-        $target      = "http://$ip:$port";
         $mainDomain  = $domains[0];
         if (str_starts_with($mainDomain, '*.')) {
             echo json_encode(['ok' => false, 'error' => 'Die erste Domain darf kein Wildcard sein (sie bestimmt den Zertifikatspfad).']);
@@ -1096,12 +1135,6 @@ function handleNginxAPI(string $action): bool {
             echo json_encode(['ok' => false, 'error' => 'Wildcard-Domains brauchen die SSL-Validierung „Cloudflare DNS".']);
             return true;
         }
-        $confOpts = [
-            'domains' => $domains, 'aliases' => $aliases, 'target' => $target,
-            'ws' => $withWs, 'forceSsl' => $forceSsl, 'maxUpload' => $maxUpload,
-            'timeout' => $timeout, 'mainDomain' => $mainDomain,
-        ];
-
         $availPath = NGINX_SITES_AVAILABLE . "/$file";
         $enablePath = NGINX_SITES_DIR . "/$file";
         $targetPath = file_exists($availPath) ? $availPath : (file_exists($enablePath) ? $enablePath : $availPath);
@@ -1110,6 +1143,19 @@ function handleNginxAPI(string $action): bool {
         // removes the new file and the dead link instead of keeping the new file.
         $existedBefore = file_exists($availPath) || file_exists($enablePath);
         $prevConf = $existedBefore ? nginxReadSite($file, $targetPath) : '';
+
+        // The form has no field for the scheme: keep https backends
+        $scheme = preg_match('/^\s*proxy_pass\s+https:/m', $prevConf) ? 'https' : 'http';
+        $confOpts = [
+            'domains' => $domains, 'aliases' => $aliases, 'target' => "$scheme://$ip:$port",
+            'ws' => $withWs, 'forceSsl' => $forceSsl, 'maxUpload' => $maxUpload,
+            'timeout' => $timeout, 'mainDomain' => $mainDomain,
+        ];
+        $custom = nginxCustomLines($prevConf);
+        if ($custom && ($_POST['replace_custom'] ?? '') !== '1') {
+            echo json_encode(['ok' => false, 'custom_lines' => $custom, 'error' => 'Die Site enthält eigene Zeilen, die das Formular nicht kennt']);
+            return true;
+        }
 
         // The helper picks the same target (sites-available, else a plain file in sites-enabled).
         // The helper validates every write and can refuse it; nothing here may
@@ -1235,11 +1281,12 @@ function handleNginxAPI(string $action): bool {
         // Erst NACH erfolgreichem Reload, damit nichts mehr den alten Pfad referenziert.
         if ($withSsl && preg_match('#ssl_certificate\s+/etc/letsencrypt/live/([^/]+)/fullchain\.pem#', $prevConf, $om)) {
             $oldMain = $om[1];
-            if ($oldMain !== '' && $oldMain !== $mainDomain) {
+            if ($oldMain !== $mainDomain
+                && !nginxCertInUse($oldMain, $file, [NGINX_SITES_AVAILABLE, NGINX_SITES_DIR, '/etc/nginx/conf.d', '/etc/nginx/snippets'])) {
                 runRootHelper('certbot-delete', [$oldMain]);
             }
         }
-        echo json_encode(['ok' => true]);
+        echo json_encode(['ok' => true, 'warning' => $tr['warning']]);
         return true;
     }
 
@@ -1295,8 +1342,8 @@ function handleNginxAPI(string $action): bool {
             ]);
             return true;
         }
-        runRootHelper('nginx-reload');
-        echo json_encode(['ok' => true]);
+        $reload = runRootHelper('nginx-reload');
+        echo json_encode(['ok' => true, 'warning' => $reload['ok'] ? '' : 'nginx konnte nicht neu laden: ' . rootHelperText($reload)]);
         return true;
     }
 
@@ -1322,8 +1369,10 @@ function handleNginxAPI(string $action): bool {
         if (is_file($credFile)) {
             runRootHelper('cf-cred-delete', [$file]);
         }
-        runRootHelper('nginx-reload');
-        if ($errors) {
+        $reload = runRootHelper('nginx-reload');
+        if (!$reload['ok'] && !$errors) {
+            echo json_encode(['ok' => true, 'warning' => 'nginx konnte nicht neu laden: ' . rootHelperText($reload)]);
+        } elseif ($errors) {
             echo json_encode(['ok' => false, 'error' => 'Konnte nicht löschen: ' . implode(', ', $errors)]);
         } else {
             echo json_encode(['ok' => true]);

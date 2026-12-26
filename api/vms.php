@@ -3,17 +3,16 @@
  * FloppyOps Lite — API: VMs & Container
  *
  * PVE VMs und Container (Liste, Clone, Control) — Auflisten aller VMs/CTs,
- * Klonen (inkl. aus ZFS-Snapshots), Start/Stop/Restart, Config lesen/setzen,
- * Storages auflisten.
+ * Klonen aus ZFS-Snapshots, Start/Stop/Restart, Config lesen.
  *
- * Endpoints: pve-vms, pve-nextid, pve-clone, pve-config, pve-setconfig, pve-snap-clone, pve-control, pve-storages
+ * Endpoints: pve-vms, pve-nextid, pve-config, pve-snap-clone, pve-control
  */
 
 /**
- * PVE VM/CT Verwaltung: Auflisten, Klonen (inkl. aus ZFS-Snapshots),
- * Start/Stop/Restart, Config lesen/setzen, Storages auflisten.
+ * PVE VM/CT Verwaltung: Auflisten, Klonen aus ZFS-Snapshots,
+ * Start/Stop/Restart, Config lesen.
  *
- * Endpoints: pve-vms, pve-nextid, pve-clone, pve-config, pve-setconfig, pve-snap-clone, pve-control, pve-storages
+ * Endpoints: pve-vms, pve-nextid, pve-config, pve-snap-clone, pve-control
  *
  * @param string $action Der API-Action-Name
  * @return bool true wenn behandelt
@@ -130,72 +129,6 @@ function handleVmsAPI(string $action): bool {
         return true;
     }
 
-    // POST: VM/CT klonen (Full/Linked, mit Temp-Snapshot fuer laufende CTs)
-    if ($action === 'pve-clone' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-        csrf_check();
-        $vmid = (int)($_POST['vmid'] ?? 0);
-        $type = $_POST['type'] ?? '';
-        $newid = (int)($_POST['newid'] ?? 0);
-        $name = trim($_POST['name'] ?? '');
-        $full = ($_POST['full'] ?? '1') === '1';
-        $storage = trim($_POST['storage'] ?? '');
-        $description = trim($_POST['description'] ?? '');
-        // One line, no leading '-' (the root helper refuses control characters and option-like values).
-        $description = trim(ltrim(trim((string)preg_replace('/\s+/', ' ', $description)), '-'));
-
-        if (!$vmid || !$newid || !$name || !in_array($type, ['lxc', 'qemu'])) {
-            echo json_encode(['ok' => false, 'error' => 'VMID, Name und Typ erforderlich']);
-            return true;
-        }
-
-        $node = trim(shell_exec('hostname 2>/dev/null') ?? '');
-        $endpoint = $type === 'qemu' ? "qemu/$vmid/clone" : "lxc/$vmid/clone";
-        $nameParam = $type === 'qemu' ? 'name' : 'hostname';
-
-        // For running CTs with full clone: create temp snapshot first
-        $snapName = '';
-        if ($type === 'lxc' && $full) {
-            $status = pveGet("/nodes/$node/lxc/$vmid/status/current");
-            if (($status['status'] ?? '') === 'running') {
-                $snapName = 'clone-temp-' . time();
-                $snapOut = pveCreate("/nodes/$node/lxc/$vmid/snapshot", ['snapname' => $snapName]);
-                if (str_contains($snapOut, 'error') || str_contains($snapOut, 'ERROR')) {
-                    echo json_encode(['ok' => false, 'output' => 'Snapshot fehlgeschlagen: ' . trim($snapOut)]);
-                    return true;
-                }
-                // Wait for snapshot
-                sleep(2);
-            }
-        }
-
-        $opts = ['newid' => $newid, $nameParam => $name, 'full' => $full ? '1' : '0'];
-        if ($storage) $opts['storage'] = $storage;
-        if ($description) $opts['description'] = $description;
-        if ($snapName) $opts['snapname'] = $snapName;
-        $r = runRootHelper('pvesh-create', pveArgs("/nodes/$node/$endpoint", $opts));
-        $out = rootHelperText($r);
-        $ok = $r['ok'] && !str_contains($out, 'ERROR') && !str_contains(strtolower($out), 'error') && !str_contains($out, 'only possible from');
-
-        // Cleanup temp snapshot after clone started (background)
-        if ($snapName && $ok) {
-            // Delete in the background once the clone no longer needs it:
-            // first try after 60 s, then every 60 s (the snapshot can't be
-            // deleted while the clone still reads it), at most 30 tries. All
-            // output and stdin are redirected so exec() returns at once and
-            // the PHP worker is not held for the sleep.
-            $later = rootHelperShellCommand('pvesh-delete', ["/nodes/$node/lxc/$vmid/snapshot/$snapName"]);
-            if ($later !== null) {
-                exec('(i=0; while [ $i -lt 30 ]; do sleep 60; ' . $later . ' && break; i=$((i+1)); done) > /dev/null 2>&1 < /dev/null &');
-            }
-        } elseif ($snapName && !$ok) {
-            // Clone failed — delete snapshot immediately
-            pveDelete("/nodes/$node/lxc/$vmid/snapshot/$snapName");
-        }
-
-        echo json_encode(['ok' => $ok, 'output' => trim($out), 'message' => $ok ? ($type === 'qemu' ? 'VM' : 'CT') . " $vmid → $newid ($name) Clone gestartet" : trim($out)]);
-        return true;
-    }
-
     // GET: VM/CT Konfiguration lesen
     if ($action === 'pve-config') {
         $vmid = (int)($_GET['vmid'] ?? 0);
@@ -203,39 +136,9 @@ function handleVmsAPI(string $action): bool {
         if (!$vmid) { echo json_encode(['ok' => false]); return true; }
         $node = trim(shell_exec('hostname 2>/dev/null') ?? '');
         $endpoint = $type === 'qemu' ? "qemu/$vmid/config" : "lxc/$vmid/config";
-        $config = pveGet("/nodes/$node/$endpoint");
-        echo json_encode(['ok' => true, 'config' => $config]);
-        return true;
-    }
-
-    // POST: VM/CT Hardware aendern (CPU, RAM, Swap, Onboot, Netzwerk)
-    if ($action === 'pve-setconfig' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-        csrf_check();
-        $vmid = (int)($_POST['vmid'] ?? 0);
-        $type = $_POST['type'] ?? 'lxc';
-        if (!$vmid) { echo json_encode(['ok' => false, 'error' => 'Keine VMID']); return true; }
-        $node = trim(shell_exec('hostname 2>/dev/null') ?? '');
-        $endpoint = $type === 'qemu' ? "qemu/$vmid/config" : "lxc/$vmid/config";
-
-        $params = [];
-        if (isset($_POST['cores']) && $_POST['cores'] !== '') $params['cores'] = (int)$_POST['cores'];
-        if (isset($_POST['memory']) && $_POST['memory'] !== '') $params['memory'] = (int)$_POST['memory'];
-        if ($type === 'lxc' && isset($_POST['swap']) && $_POST['swap'] !== '') $params['swap'] = (int)$_POST['swap'];
-        if (isset($_POST['onboot'])) $params['onboot'] = (int)$_POST['onboot'];
-
-        // Network disconnect: delete all netX interfaces
-        if (($_POST['net_disconnect'] ?? '') === '1') {
-            $params['delete'] = [];
-            for ($i = 0; $i < 10; $i++) {
-                $params['delete'][] = "net$i";
-            }
-        }
-
-        if (empty($params)) { echo json_encode(['ok' => true, 'message' => 'Keine Änderungen']); return true; }
-
-        $r = runRootHelper('pvesh-set', pveArgs("/nodes/$node/$endpoint", $params));
-        $out = rootHelperText($r);
-        echo json_encode(['ok' => $r['ok'] && !str_contains($out, 'ERROR'), 'output' => $out]);
+        $config = pveTry("/nodes/$node/$endpoint");
+        echo json_encode($config ? ['ok' => true, 'config' => $config]
+            : ['ok' => false, 'error' => "Config von Gast $vmid nicht lesbar"]);
         return true;
     }
 
@@ -283,7 +186,7 @@ function handleVmsAPI(string $action): bool {
         $diskPrefix = $m[2];
         $sourceVmid = (int)$m[3];
         $snapName = $m[5];
-        $isLxc = in_array($diskPrefix, ['subvol', 'base']);
+        $isLxc = $diskPrefix === 'subvol'; // base-… is the disk of a VM template
         $configDir = $isLxc ? '/etc/pve/lxc' : '/etc/pve/qemu-server';
         $newDiskPrefix = $isLxc ? 'subvol' : 'vm';
 
@@ -351,22 +254,25 @@ function handleVmsAPI(string $action): bool {
         $node = trim(shell_exec('hostname 2>/dev/null') ?? '');
         $endpoint = $isLxc ? "lxc/{$newVmid}/config" : "qemu/{$newVmid}/config";
         $hwParams = [];
+        $warnings = [];
         if ($cores) $hwParams['cores'] = (int)$cores;
         if ($memory) $hwParams['memory'] = (int)$memory;
         if ($isLxc && $swap !== '') $hwParams['swap'] = (int)$swap;
         if ($onboot !== '') $hwParams['onboot'] = (int)$onboot;
         if (!empty($hwParams)) {
-            pveSet("/nodes/$node/$endpoint", $hwParams);
+            $res = pveDo('set', "/nodes/$node/$endpoint", $hwParams);
+            if (!$res['ok']) $warnings[] = 'Hardware nicht übernommen: ' . $res['output'];
         }
 
         // Auto-start
-        if ($autoStart) {
+        if ($autoStart && !$warnings) {
             $startEndpoint = $isLxc ? "lxc/{$newVmid}/status/start" : "qemu/{$newVmid}/status/start";
-            pveCreate("/nodes/$node/$startEndpoint");
+            $res = pveDo('create', "/nodes/$node/$startEndpoint");
+            if (!$res['ok']) $warnings[] = 'Nicht gestartet: ' . $res['output'];
         }
 
         $typeLabel = $isLxc ? 'CT' : 'VM';
-        echo json_encode(['ok' => true, 'message' => "{$typeLabel} {$newVmid} ({$newName}) aus Snapshot erstellt"]);
+        echo json_encode(['ok' => true, 'message' => "{$typeLabel} {$newVmid} ({$newName}) aus Snapshot erstellt", 'warnings' => $warnings]);
         return true;
     }
 
@@ -386,21 +292,6 @@ function handleVmsAPI(string $action): bool {
         $r = runRootHelper('pvesh-create', ["/nodes/$node/$endpoint/status/$statusCmd"]);
         $out = rootHelperText($r);
         echo json_encode(['ok' => $r['ok'] && !str_contains($out, 'ERROR'), 'output' => $out]);
-        return true;
-    }
-
-    // GET: Verfuegbare PVE-Storages (fuer Clone-Ziel)
-    if ($action === 'pve-storages') {
-        $node = trim(shell_exec('hostname 2>/dev/null') ?? '');
-        $storages = pveGet("/nodes/$node/storage");
-        $result = [];
-        foreach ($storages as $s) {
-            if (($s['active'] ?? 0) != 1) continue;
-            $content = $s['content'] ?? '';
-            if (!str_contains($content, 'rootdir') && !str_contains($content, 'images')) continue;
-            $result[] = ['name' => $s['storage'], 'type' => $s['type'] ?? '', 'avail' => (int)($s['avail'] ?? 0), 'total' => (int)($s['total'] ?? 0), 'used' => (int)($s['used'] ?? 0)];
-        }
-        echo json_encode(['ok' => true, 'storages' => $result]);
         return true;
     }
 

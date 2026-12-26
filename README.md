@@ -99,12 +99,7 @@ This is a security release with breaking changes to authentication. Read the [CH
 
 ### VMs and containers (on the dashboard)
 - Compact table: status, VMID, name, type, vCPU, RAM, plus start/stop/restart buttons
-- IP column with colored dots: yellow = public IP, gray = internal IP
-- Template column showing which firewall template is assigned to each VM/CT
-- Clone as full or linked clone
-- Adjust hardware: CPU, RAM, swap, onboot
-- Network: keep, customize (IPv4/IPv6 address, gateway, bridge, DNS) or disconnect
-- Auto-start after clone
+- IP addresses and the assigned firewall template of each guest are listed under Security, Firewall
 
 ### Firewall templates
 - 18 built-in templates: Mailcow, Webserver, Database, Proxmox, Docker, DNS, WireGuard, Virtualmin Web, Virtualmin Web+Mail, Nginx Proxy, PostgreSQL, Redis, Elasticsearch, Minecraft, TeamSpeak, Nextcloud, Gitea/GitLab, Monitoring
@@ -340,7 +335,7 @@ js/                 → JavaScript modules (one per feature)
   dashboard.js      → Live charts + stats
   fail2ban.js       → Jails, Unban
   nginx.js          → Sites, SSL Health
-  vms.js            → VM/CT list, Clone, Control
+  vms.js            → VM/CT list, Control
   zfs.js            → Pools, Snapshots, Auto-Snapshot
   wireguard.js      → Tunnels, Wizard, Traffic Graph
   security.js       → Port Scan, Host Firewall
@@ -450,7 +445,7 @@ Das ist ein Security-Release mit Breaking Changes bei der Anmeldung. Vor dem Upg
 | Bereich | Funktionen |
 |---------|-----------|
 | Dashboard | Uptime, CPU, RAM, Disk, Live-Charts, Fail2ban Stats, Nginx Sites, Subscription-Status, VMs/CTs Tabelle |
-| VMs/CTs | Status, Start/Stop/Restart, Clone (Full/Linked), Hardware anpassen, IPv4/IPv6 Netzwerk |
+| VMs/CTs | Status, Start/Stop/Restart (Klonen über ZFS-Snapshots, siehe ZFS) |
 | Firewall Templates | 18 Built-in + Custom Templates, editierbare Ports/Sources, Duplikat-Erkennung, VM/CT Firewall-Tabelle |
 | Fail2ban | Jails, gebannte IPs, Unban, Config-Editor, Ban-Log |
 | Nginx Proxy | Sites, SSL-Ablauf/Renew, Multi-Domain, Alias-Domains (301), SSL-Validierung wählbar (nginx/Cloudflare DNS-01), SSL Health Check, Cloudflare Proxy Support, Setup-Guide |
