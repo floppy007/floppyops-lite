@@ -177,7 +177,14 @@ async function secBlockPort(port, service) {
 }
 
 async function secEnableFw(level) {
-    if (!await appConfirm(T.sec_fw_enable, T.sec_fw_enable_warn, 'warning')) return;
+    const plan = await apiSafe('sec-fw-enable-plan');
+    if (!plan.ok) { toast(apiErrorText(plan), 'error'); return; }
+    const ports = l => l.map(p => p.port + '/' + p.proto).join(', ') || '—';
+    const msg = `<p>${T.sec_fw_enable_warn}</p>
+        <p style="margin-top:10px"><strong>${T.sec_fw_plan_open}</strong><br><span style="font-family:var(--mono)">${ports(plan.open)}</span></p>
+        ${plan.blocked.length ? `<p style="margin-top:10px"><strong>${T.sec_fw_plan_blocked}</strong><br><span style="font-family:var(--mono)">${ports(plan.blocked)}</span></p>` : ''}
+        ${level === 'dc' && plan.guests.length ? `<p style="margin-top:10px"><strong>${T.sec_fw_plan_guests}</strong> ${plan.guests.join(', ')}</p>` : ''}`;
+    if (!await appConfirm(T.sec_fw_enable, msg, 'warning')) return;
     const d = await apiSafe('sec-fw-enable', 'POST', { level });
     if (d.ok) { loadSecScan(); loadSecFwRules(); }
     else { toast(apiErrorText(d), 'error'); loadSecFwRules(); }
@@ -201,7 +208,12 @@ async function secTogglePvePublic(enable) {
 async function secToggleAppPublic(enable) {
     const msg = enable ? T.sec_app_public_enable_warn : T.sec_app_public_disable_warn;
     if (!await appConfirm(T.sec_app_public_title, msg, enable ? 'warning' : 'danger')) return;
-    const d = await apiSafe('sec-app-public-toggle', 'POST', { enable: enable ? '1' : '0' });
+    let d = await apiSafe('sec-app-public-toggle', 'POST', { enable: enable ? '1' : '0' });
+    if (d.need_list) { // keine gemerkte Liste, oder die eigene Adresse fehlt darin
+        const allow = await appPrompt(T.sec_app_public_title, T.sec_app_public_list, d.suggest.join(', '));
+        if (!allow) return;
+        d = await apiSafe('sec-app-public-toggle', 'POST', { enable: '0', allow });
+    }
     if (!d.ok) toast(apiErrorText(d), 'error');
     loadSecScan();
 }

@@ -36,6 +36,14 @@ foreach (['pveGet', 'pveTry', 'pveDo', 'pveDeleteRule', 'pveArgs'] as $fn) {
 function csrf_check(): void {}
 
 require __DIR__ . '/../api/security.php';
+// Listening ports from a stub, not from the machine running the test
+$bin = sys_get_temp_dir() . '/lite-ss-' . getmypid();
+mkdir($bin);
+file_put_contents("$bin/ss", "#!/bin/sh\n[ \"\$1\" = -tlnH ] && echo 'LISTEN 0 1 0.0.0.0:22 0.0.0.0:*'\nexit 0\n");
+chmod("$bin/ss", 0755);
+putenv("PATH=$bin:" . getenv('PATH'));
+$_SERVER['SERVER_PORT'] = '8006';
+register_shutdown_function(static function () use ($bin) { unlink("$bin/ss"); rmdir($bin); });
 
 $pass = 0;
 $fail = 0;
@@ -152,6 +160,25 @@ check(empty($r['ok']) && ($r['added'] ?? -1) === 0, 'defaults: pvesh-Fehler -> o
 reset_state([], ['pvesh-delete' => true]);
 $r = call('sec-fw-delete-rule', ['pos' => '3', 'level' => 'node']);
 check(empty($r['ok']), 'delete-rule: pvesh-Fehler -> ok:false');
+
+// ── Plan vor dem Einschalten ──
+$tcp = "LISTEN 0 4096 0.0.0.0:111 0.0.0.0:*\nLISTEN 0 511 0.0.0.0:80 0.0.0.0:*\nLISTEN 0 1 *:8006 *:*\nLISTEN 0 1 127.0.0.1:85 0.0.0.0:*\n"
+    . "LISTEN 0 1 [::1]:9000 [::]:*\nLISTEN 0 1 [::]:443 [::]:*\nLISTEN 0 1 0.0.0.0:3306 0.0.0.0:*\nLISTEN 0 1 0.0.0.0:7700 0.0.0.0:*\n";
+$udp = "UNCONN 0 0 0.0.0.0%vmbr1:67 0.0.0.0:*\nUNCONN 0 0 127.0.0.1:323 0.0.0.0:*\nUNCONN 0 0 0.0.0.0:45123 0.0.0.0:*\n";
+$rule = fn($a, $p, $e = 1) => ['action' => $a, 'type' => 'in', 'proto' => 'tcp', 'dport' => $p, 'enable' => $e];
+$names = fn(array $l) => implode(' ', array_map(fn($p) => $p['port'] . '/' . $p['proto'], $l));
+$plan = secFwEnablePlan($tcp, $udp, [51820], [], 8443);
+check($names($plan['open']) === '22/tcp 67/udp 80/tcp 443/tcp 7700/tcp 8006/tcp 8443/tcp 51820/udp', 'Plan: genutzte Ports, Panel und WireGuard frei', $names($plan['open']));
+check($names($plan['blocked']) === '111/tcp 3306/tcp', 'Plan: riskante Dienste bleiben zu', $names($plan['blocked']));
+$plan = secFwEnablePlan($tcp, '', [], [$rule('DROP', '7700'), $rule('ACCEPT', '80'), $rule('ACCEPT', '22'), $rule('ACCEPT', '443', 0), $rule('DROP', '8006')], 443);
+check($names($plan['open']) === '443/tcp 8006/tcp', 'Plan: eigene Regeln bleiben, abgeschaltete zählt nicht', $names($plan['open']));
+
+// ── Login-Bremse: ein Zähler je Konto (Funktionen aus index.php) ──
+$src = file_get_contents(__DIR__ . '/../index.php');
+preg_match('/^function loginThrottleUser.*?^}/ms', $src, $m); eval($m[0]);
+check(loginThrottleUser('ROOT') === 'root' && loginThrottleUser('root@pam') === 'root' && loginThrottleUser('root@pve') === 'root@pve', 'root und root@pam teilen einen Zähler');
+preg_match('/^function authenticatePamUser.*?^}/ms', $src, $m); eval($m[0]);
+check(authenticatePamUser('root@a1', 'x')['error'] === 'Linux-Authentifizierung fehlgeschlagen', 'PAM: fremder Realm wird abgelehnt');
 
 echo "\n$pass ok, $fail fehlgeschlagen\n";
 exit($fail ? 1 : 0);

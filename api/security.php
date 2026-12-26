@@ -6,14 +6,14 @@
  * PVE Firewall-Regeln lesen/erstellen/loeschen, Firewall aktivieren
  * mit Safety-Checks, Standard-Regelsatz anwenden.
  *
- * Endpoints: sec-scan, sec-fw-rules, sec-fw-enable, sec-fw-block, sec-fw-add-rule, sec-fw-defaults, sec-fw-delete-rule
+ * Endpoints: sec-scan, sec-fw-rules, sec-fw-enable-plan, sec-fw-enable, sec-fw-block, sec-fw-add-rule, sec-fw-defaults, sec-fw-delete-rule
  */
 
 /**
  * Security-Scanner und PVE Host-Firewall: Port-Scan, Firewall-Regeln
  * lesen/erstellen/loeschen, Firewall aktivieren, Standard-Regeln.
  *
- * Endpoints: sec-scan, sec-fw-rules, sec-fw-enable, sec-fw-block, sec-fw-add-rule, sec-fw-defaults, sec-fw-delete-rule
+ * Endpoints: sec-scan, sec-fw-rules, sec-fw-enable-plan, sec-fw-enable, sec-fw-block, sec-fw-add-rule, sec-fw-defaults, sec-fw-delete-rule
  *
  * @param string $action Der API-Action-Name
  * @return bool true wenn behandelt
@@ -53,6 +53,60 @@ function secHasAcceptRule(array $rules, string $port): bool {
     return false;
 }
 
+
+// Ports that answer from outside today and would be cut off by switching the
+// firewall on (PVE drops everything without an ACCEPT rule).
+//   open:    get an ACCEPT rule
+//   blocked: risky services, stay closed
+// Ports that already have a rule of any kind are left as the admin set them.
+function secFwEnablePlan(string $tcp, string $udp, array $wgPorts, array $rules, int $panelPort): array {
+    $risky = [111, 2049, 3306, 5432, 5900, 6379, 9200, 11211, 27017];
+    $found = ['tcp:22' => true, 'tcp:8006' => true, "tcp:$panelPort" => true];
+    foreach (['tcp' => $tcp, 'udp' => $udp] as $proto => $raw) {
+        foreach (explode("\n", $raw) as $line) {
+            if (!preg_match('/\s(\S+):(\d+)\s+\S+:\*/', $line, $m)) continue;
+            $addr = trim(explode('%', $m[1])[0], '[]');
+            if (str_starts_with($addr, '127.') || $addr === '::1' || str_starts_with($addr, '::ffff:127.')) continue;
+            // UDP above this are short-lived client sockets, not services
+            if ($proto === 'udp' && (int)$m[2] >= 32768) continue;
+            $found["$proto:{$m[2]}"] = true;
+        }
+    }
+    foreach ($wgPorts as $port) $found["udp:$port"] = true;
+    $plan = ['open' => [], 'blocked' => []];
+    foreach (array_keys($found) as $key) {
+        [$proto, $port] = explode(':', $key);
+        $has = array_filter($rules, fn($r) => !empty($r['enable']) && ($r['type'] ?? '') === 'in'
+            && (string)($r['dport'] ?? '') === $port && in_array(strtolower((string)($r['proto'] ?? '')), [$proto, ''], true));
+        if (in_array($key, ['tcp:22', 'tcp:8006'], true) ? secHasAcceptRule($rules, $port) : $has) continue;
+        $plan[in_array((int)$port, $risky, true) ? 'blocked' : 'open'][] = ['proto' => $proto, 'port' => (int)$port];
+    }
+    foreach ($plan as &$list) usort($list, fn($a, $b) => $a['port'] <=> $b['port'] ?: strcmp($a['proto'], $b['proto']));
+    return $plan;
+}
+
+// Plan for this host, null if the listening ports cannot be read.
+function secFwEnablePlanHost(array $rules): ?array {
+    $tcp = (string)shell_exec('ss -tlnH 2>/dev/null');
+    if (trim($tcp) === '') return null;
+    $wg = [];
+    foreach (glob('/etc/wireguard/*.conf') ?: [] as $conf) {
+        if (preg_match('/^\s*ListenPort\s*=\s*(\d+)/mi', (string)@file_get_contents($conf), $m)) $wg[] = (int)$m[1];
+    }
+    return secFwEnablePlan($tcp, (string)shell_exec('ss -ulnH 2>/dev/null'), $wg, $rules, (int)($_SERVER['SERVER_PORT'] ?? 443));
+}
+
+// Guests whose own firewall is on but had no effect while the datacenter
+// firewall was off.
+function secGuestsWithFirewall(string $pve = '/etc/pve'): array {
+    $ids = [];
+    foreach (glob("$pve/firewall/*.fw") ?: [] as $file) {
+        $id = basename($file, '.fw');
+        if (ctype_digit($id) && preg_match('/^\s*enable:\s*1\s*$/m', (string)@file_get_contents($file))) $ids[] = (int)$id;
+    }
+    sort($ids);
+    return $ids;
+}
 
 function secFindLitePublicSitePath(): ?string {
     foreach (glob('/etc/nginx/sites-enabled/*') as $path) {
@@ -226,10 +280,13 @@ function handleSecurityAPI(string $action): bool {
 
         // The helper finds the panel vhost itself, adds/removes the allow/deny
         // block, runs nginx -t (restoring the file on failure) and reloads.
-        $r = runRootHelper('panel-public', [$enable ? 'on' : 'off']);
+        // It refuses to close the panel for the address of this request.
+        $allow = array_slice(preg_split('/[\s,]+/', trim((string)($_POST['allow'] ?? '')), -1, PREG_SPLIT_NO_EMPTY), 0, 50);
+        $r = runRootHelper('panel-public', $enable ? ['on'] : ['off', $_SERVER['REMOTE_ADDR'] ?? '', ...$allow]);
         $res = rootHelperJson($r);
         if (!$r['ok'] || !$res || empty($res['ok'])) {
-            echo json_encode(['ok' => false, 'error' => $res['error'] ?? 'nginx-Site konnte nicht geändert werden', 'details' => $res['details'] ?? rootHelperText($r)]);
+            echo json_encode(['ok' => false, 'error' => $res['error'] ?? rootHelperText($r) ?: 'nginx-Site konnte nicht geändert werden',
+                'details' => $res['details'] ?? '', 'need_list' => $res['need_list'] ?? false, 'suggest' => $res['suggest'] ?? []]);
             return true;
         }
 
@@ -274,10 +331,21 @@ function handleSecurityAPI(string $action): bool {
         return true;
     }
 
+    // GET: Was beim Einschalten der Firewall freigegeben und gesperrt wird
+    if ($action === 'sec-fw-enable-plan') {
+        $node = trim(shell_exec('hostname -s 2>/dev/null') ?? '');
+        $dc = pveTry('/cluster/firewall/rules');
+        $own = pveTry("/nodes/$node/firewall/rules");
+        $plan = $dc === null || $own === null ? null : secFwEnablePlanHost(array_merge($dc, $own));
+        echo json_encode($plan === null ? ['ok' => false, 'error' => 'Regeln oder offene Ports nicht lesbar']
+            : ['ok' => true, 'guests' => secGuestsWithFirewall()] + $plan);
+        return true;
+    }
+
     // POST: PVE Firewall aktivieren (mit SSH/WebUI Safety)
-    // The firewall is only switched on after ACCEPT rules for SSH (22) and the
-    // PVE web UI (8006) exist and were read back from PVE. Node level checks
-    // the node rules, DC level the cluster rules.
+    // The firewall is only switched on after ACCEPT rules for SSH (22), the PVE
+    // web UI (8006), the panel and every other service in use (secFwEnablePlan)
+    // exist and were read back from PVE.
     if ($action === 'sec-fw-enable' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         csrf_check();
         $node = trim(shell_exec('hostname -s 2>/dev/null') ?? '');
@@ -295,26 +363,35 @@ function handleSecurityAPI(string $action): bool {
             echo json_encode(['ok' => false, 'error' => 'Firewall-Regeln konnten nicht gelesen werden — Firewall NICHT aktiviert', 'output' => rootHelperText($listing)]);
             return true;
         }
-        $safety = [
-            '22' => 'SSH (auto-added)',
-            '8006' => 'PVE WebUI (auto-added)',
-        ];
+        // Rules on the other level count too, except for SSH and the web UI:
+        // those two are kept on the level that is switched on.
+        $other = pveTry($level === 'node' ? '/cluster/firewall/rules' : "/nodes/$node/firewall/rules");
+        $plan = $other === null ? null : secFwEnablePlanHost(array_merge($rules, $other));
+        if ($plan === null) {
+            echo json_encode(['ok' => false, 'error' => 'Regeln oder offene Ports nicht lesbar — Firewall NICHT aktiviert']);
+            return true;
+        }
+        $needed = array_filter($plan['open'], fn($p) => $p['proto'] !== 'tcp' || !in_array($p['port'], [22, 8006], true));
+        foreach ([22 => 'SSH (auto-added)', 8006 => 'PVE WebUI (auto-added)'] as $port => $comment) {
+            if (!secHasAcceptRule($rules, (string)$port)) $needed[] = ['proto' => 'tcp', 'port' => $port, 'comment' => $comment];
+        }
         $created = [];
-        foreach ($safety as $port => $comment) {
-            if (secHasAcceptRule($rules, (string)$port)) continue;
-            $res = secCreateRule($rulesPath, ['action' => 'ACCEPT', 'type' => 'in', 'proto' => 'tcp',
-                'dport' => (string)$port, 'enable' => 1, 'comment' => $comment]);
+        foreach ($needed as $p) {
+            $res = secCreateRule($rulesPath, ['action' => 'ACCEPT', 'type' => 'in', 'proto' => $p['proto'],
+                'dport' => (string)$p['port'], 'enable' => 1, 'comment' => $p['comment'] ?? 'In use when firewall was enabled (auto-added)']);
             if (!$res['ok']) {
-                echo json_encode(['ok' => false, 'error' => "ACCEPT-Regel für Port $port konnte nicht angelegt werden — Firewall NICHT aktiviert", 'output' => $res['output'], 'created' => $created]);
+                echo json_encode(['ok' => false, 'error' => "ACCEPT-Regel für Port {$p['port']} konnte nicht angelegt werden — Firewall NICHT aktiviert", 'output' => $res['output'], 'created' => $created]);
                 return true;
             }
-            $created[] = (int)$port;
+            $created[] = $p['port'];
         }
-        // Read back: both rules must really be there before switching on.
+        // Read back: the rules must really be there before switching on.
         $after = pveGet($rulesPath, []);
-        foreach (array_keys($safety) as $port) {
-            if (!secHasAcceptRule($after, (string)$port)) {
-                echo json_encode(['ok' => false, 'error' => "ACCEPT-Regel für Port $port nicht vorhanden — Firewall NICHT aktiviert", 'created' => $created]);
+        foreach (array_merge([['proto' => 'tcp', 'port' => 22], ['proto' => 'tcp', 'port' => 8006]], $needed) as $p) {
+            $there = $p['proto'] === 'tcp' ? secHasAcceptRule($after, (string)$p['port'])
+                : (bool)array_filter($after, fn($r) => ($r['action'] ?? '') === 'ACCEPT' && ($r['proto'] ?? '') === 'udp' && (string)($r['dport'] ?? '') === (string)$p['port']);
+            if (!$there) {
+                echo json_encode(['ok' => false, 'error' => "ACCEPT-Regel für Port {$p['port']} nicht vorhanden — Firewall NICHT aktiviert", 'created' => $created]);
                 return true;
             }
         }

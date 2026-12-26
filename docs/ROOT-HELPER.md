@@ -114,7 +114,7 @@ same test, `PVE` = needs a real Proxmox host to confirm behaviour.
 | `nginx-site-delete` | `NAME` | as above, panel vhost refused; returns `remaining` | nginx.php delete, rollback paths | T |
 | `nginx-site-read` | `NAME` | as above; reads only regular files inside `sites-available` | nginx.php, security.php `secReadRootFile` fallback | T: symlink not followed |
 | `nginx-test`, `nginx-reload`, `nginx-start` | none | fixed | nginx.php, security.php | T |
-| `panel-public` | `on\|off` | helper edits only the panel vhost (`server-admin-ssl`/`server-admin`), runs `nginx -t`, rolls back on failure | security.php `app-public-toggle` | T: on, off, rollback |
+| `panel-public` | `on` or `off CLIENT [NET ...]` | `on` stores the IP list in `/etc/floppyops-lite/panel-whitelist`, `off` restores it or takes the given one; IPs/networks parsed, `/0` refused, refused if CLIENT is not covered; helper edits only the panel vhost (`server-admin-ssl`/`server-admin`), runs `nginx -t`, rolls back on failure | security.php `app-public-toggle` | T: on, off, rollback |
 | `certbot-certonly` | `nginx\|dns NAME keep\|force DOMAIN…` | domains as in nginx.php, no leading `-`, wildcards only with `dns`; credentials path built from NAME | nginx.php `nginxAcquireCert` | T: `--deploy-hook`, `-d…`, wildcard main domain, `manual` |
 | `certbot-renew`, `certbot-nginx` | `NAME [force]` | cert name `(\*\.)?[A-Za-z0-9][A-Za-z0-9._-]*` | nginx.php `nginx-renew`, SSL fix | T: `--pre-hook` refused |
 | `certbot-delete`, `certbot-certificates`, `certbot-plugins` | `NAME` / `[NAME]` / none | as above | nginx.php | T: `/`, `--config-dir` |

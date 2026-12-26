@@ -34,8 +34,10 @@ $authMethod = defined('AUTH_METHOD') ? AUTH_METHOD : 'auto'; // auto, pve, pam, 
 $loginError = '';
 
 function authenticatePamUser(string $user, string $pass): array {
+    // Another realm is another user, not the Linux user of the same name
+    if (str_ends_with($user, '@pam')) $user = substr($user, 0, -4);
     if (str_contains($user, '@')) {
-        $user = explode('@', $user, 2)[0];
+        return ['ok' => false, 'error' => 'Linux-Authentifizierung fehlgeschlagen'];
     }
 
     if (!preg_match('/^[a-zA-Z0-9_.@-]{1,64}$/', $user)) {
@@ -432,6 +434,12 @@ function throttleClientIp(): string {
     return $remote;
 }
 
+// One counter per account: "root", "ROOT" and "root@pam" are the same login.
+function loginThrottleUser(string $user): string {
+    $user = strtolower($user);
+    return str_ends_with($user, '@pam') ? substr($user, 0, -4) : $user;
+}
+
 function loginThrottleFile(): string {
     $dir = session_save_path() ?: '';
     if (str_contains($dir, ';')) $dir = substr($dir, strrpos($dir, ';') + 1);
@@ -452,7 +460,7 @@ function loginThrottle(string $op, string $ip, string $user): int {
         if (!is_array($e) || ($e['last'] ?? 0) < $now - $window && ($e['until'] ?? 0) < $now) unset($db[$k]);
     }
     $ipKey = 'ip:' . $ip;
-    $userKey = 'user:' . strtolower($user);
+    $userKey = 'user:' . loginThrottleUser($user);
     $wait = 0;
     if ($op === 'check') {
         foreach ([$ipKey, $userKey] as $k) {
@@ -491,7 +499,9 @@ if (isset($_POST['_login'])) {
     // AUTH_METHOD to 'pve' or 'pam', the client must not be able to switch it.
     $postRealm = $_POST['realm'] ?? '';
     $realm = ($authMethod === 'auto' && in_array($postRealm, ['pve', 'pam'], true)) ? $postRealm : $authMethod;
-    $loginUser = is_string($_POST['user'] ?? null) ? $_POST['user'] : '';
+    $loginUser = is_string($_POST['user'] ?? null) ? trim($_POST['user']) : '';
+    // No user name has these; keeps the counter file and the log clean
+    if (strlen($loginUser) > 100 || preg_match('/[\s:\/\x00-\x1f]/', $loginUser)) $loginUser = 'invalid';
     $loginPass = is_string($_POST['pass'] ?? null) ? $_POST['pass'] : '';
     $clientIp = throttleClientIp();
     $lockWait = loginThrottle('check', $clientIp, $loginUser);

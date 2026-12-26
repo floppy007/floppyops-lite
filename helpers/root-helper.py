@@ -1028,26 +1028,66 @@ def find_panel_public_site():
     return None
 
 
-def has_panel_whitelist(content):
-    return bool(re.search(r'^\s*allow\s+.+;\s*$', content, flags=re.M)) \
-        and bool(re.search(r'^\s*deny\s+all;\s*$', content, flags=re.M))
+PANEL_WHITELIST = '/etc/floppyops-lite/panel-whitelist'
+WHITELIST_RE = re.compile(r'(?:^[ \t]*\n)?^[ \t]*allow[ \t]+[^;\n]+;[ \t]*\n(?:[ \t]*allow[ \t]+[^;\n]+;[ \t]*\n)*[ \t]*deny[ \t]+all;[ \t]*\n\n?', re.M)
+PANEL_INDEX_RE = re.compile(r'^[ \t]*index[ \t]+index\.php;[ \t]*\n', re.M)
+
+
+def panel_networks(values):
+    nets = []
+    for value in values:
+        try:
+            net = ipaddress.ip_network(value, strict=False)
+        except ValueError:
+            reject('Ungültige Adresse: %s' % value[:60])
+        if net.prefixlen == 0:
+            reject('%s erlaubt alle Adressen, dafür „Öffnen“ benutzen' % value)
+        if net not in nets:
+            nets.append(net)
+    return nets
 
 
 def v_panel_public(args):
-    nargs(args, 1)
-    enable = choice(args[0], ['on', 'off'], 'Zustand') == 'on'
+    """on: remove the IP whitelist of the panel vhost and remember it.
+    off CLIENT [NET ...]: put it back (or the given one). Refused if CLIENT, the
+    address of the logged-in admin, would be locked out."""
+    enable = choice(args[0] if args else '', ['on', 'off'], 'Zustand') == 'on'
+    nargs(args, 1, 1 if enable else 60)
     path = find_panel_public_site()
     if path is None:
         emit_json({'ok': False, 'error': 'Lite-Nginx-Site nicht gefunden'}, 1)
     content = read_text(path)
-    block = '    allow 127.0.0.1;\n    allow 10.10.20.0/24;\n    allow 10.10.10.0/24;\n    deny all;\n\n'
-    updated = content
+    # Per server block: a file often has one for port 80 and one for 443
+    blocks = re.split(r'^(?=server[ \t]*\{)', content, flags=re.M)
     if enable:
-        updated = re.sub(r'^\s*allow\s+.+;\n(?:^\s*allow\s+.+;\n)*^\s*deny\s+all;\n\n', '', content,
-                         count=1, flags=re.M)
-    elif not has_panel_whitelist(content):
-        updated = re.sub(r'(^\s*index\s+index\.php;\s*$\n?)', lambda m: m.group(1) + '\n' + block, content,
-                         count=1, flags=re.M)
+        found = re.findall(r'^[ \t]*allow[ \t]+([0-9A-Fa-f.:/]+);', ''.join(WHITELIST_RE.findall(content)), flags=re.M)
+        if found:
+            os.makedirs(P(os.path.dirname(PANEL_WHITELIST)), mode=0o755, exist_ok=True)
+            atomic_write(P(PANEL_WHITELIST), '\n'.join(dict.fromkeys(found)) + '\n', 0o600)
+        updated = ''.join(WHITELIST_RE.sub('', b) for b in blocks)
+        if updated == content and re.search(r'^[ \t]*deny[ \t]+all;', content, flags=re.M):
+            emit_json({'ok': False, 'error': 'IP-Sperre im vHost hat eine unbekannte Form, bitte von Hand entfernen: ' + strip_root(path)}, 1)
+    else:
+        if len(args) < 2:
+            reject('Adresse des Aufrufers fehlt')
+        try:
+            client = ipaddress.ip_address(args[1])
+        except ValueError:
+            reject('Ungültige Adresse des Aufrufers')
+        saved = args[2:]
+        if not saved and os.path.isfile(P(PANEL_WHITELIST)):
+            saved = read_text(P(PANEL_WHITELIST)).split()
+        nets = panel_networks(saved)
+        if not any(client in net for net in nets):
+            emit_json({'ok': False, 'need_list': True, 'client': str(client), 'suggest': [str(n) for n in nets] + [str(client)],
+                       'error': 'Deine Adresse %s ist nicht in der Liste der erlaubten Adressen, das würde dich aussperren' % client}, 1)
+        local = ipaddress.ip_network('127.0.0.1')
+        block = ''.join('    allow %s;\n' % (n.network_address if n.num_addresses == 1 else n)
+                        for n in ([] if local in nets else [local]) + nets) + '    deny all;\n\n'
+        updated = ''.join(b if WHITELIST_RE.search(b) else PANEL_INDEX_RE.sub(lambda m: m.group(0) + '\n' + block, b, count=1)
+                          for b in blocks)
+        if updated == content and not WHITELIST_RE.search(content):
+            emit_json({'ok': False, 'error': 'Stelle für die IP-Sperre im vHost nicht gefunden: ' + strip_root(path)}, 1)
     if updated == content:
         emit_json({'ok': True, 'changed': False})
     mode = stat.S_IMODE(os.stat(path).st_mode)
@@ -1057,6 +1097,8 @@ def v_panel_public(args):
         atomic_write(path, content, mode)
         emit_json({'ok': False, 'error': 'nginx -t fehlgeschlagen', 'details': out.strip()}, 1)
     rc, rout, _ = run([binary('systemctl'), 'reload', 'nginx'])
+    if rc != 0:
+        emit_json({'ok': False, 'error': 'Gespeichert, aber nginx konnte nicht neu laden', 'details': rout.strip()}, 1)
     emit_json({'ok': True, 'changed': True, 'details': rout.strip()})
 
 
