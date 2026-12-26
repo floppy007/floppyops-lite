@@ -1,5 +1,40 @@
 # Changelog
 
+## v1.6.1 (2026-12-26): fixes from a full audit
+
+No new features. Every page was operated in a real browser against a Proxmox test host, and each finding was checked twice before it was fixed.
+
+### Fixed: could lock you out or damage data
+- **Enabling the firewall** opened only 22 and 8006. Now every port in use (panel, nginx, WireGuard, other services) gets an ACCEPT rule first. The dialog lists what is opened, which risky services will be closed, and which guests have their own firewall that takes effect. Ports already named by a rule (port, list, range or macro) keep that rule.
+- **Node firewall status:** with the datacenter firewall on, a node counts as protected unless it is switched off explicitly, as in PVE. Before, it was shown as off with an enable button.
+- **"Close" for the panel** inserted fixed networks. Now it uses the address list that was configured before, or asks for one, and refuses a list without your own address. All server blocks of the panel vhost are covered; allow/deny rules of single locations stay.
+- **ZFS rollback** is refused while the guest is running.
+- **Clone from snapshot** is refused if a disk or mount is not part of the snapshot (passed-through disks, bind mounts, other storages). Every NIC gets its own MAC address, "disconnected" covers all NICs, and a new IP also replaces DHCP.
+- **System updates** run as their own systemd unit and keep running when the update restarts PHP. Changed config files are kept. An interrupted run no longer blocks the next one.
+- **nginx:** adding a site never overwrites an existing one. Editing keeps `https://` targets and asks before removing lines the form does not know. A certificate that another site uses is not deleted.
+- **WireGuard:** editing a tunnel changes only the edited settings; MTU, DNS, Table and comments stay. Stop and restart ask first.
+- **Guest firewall:** template rules are created before the policy is set to DROP and taken back if one is refused. A rule with an invalid port or source is refused instead of saved without it. Deleting a rule checks that the list has not changed in the meantime.
+
+### Fixed: results
+- Failed actions no longer report success (firewall, repositories, schedules, autostart, container routes, tunnel start, templates), and lists that cannot be loaded show an error instead of "empty".
+- The subscription status is read as root. It was always shown as missing.
+- Auto-snapshot switches show the real setting.
+- The nightly system update logs all steps. `update.sh` renews the cron line.
+- Failed sudo rules appear in the update status.
+
+### Changed
+- Slow requests no longer block the rest of the panel. Changes run one after another across all logins.
+- The guest firewall list reads `/etc/pve` directly and loads in a fraction of the time. Lists are fresh after every change.
+- Stop and restart of a guest ask first. Click outside and Escape close every dialog, except a running site setup.
+- Reloading the page returns to the open tab.
+- Login: one counter per account; a PAM login with another realm is refused.
+- The first run of the signed updater trusts only the pinned release key.
+- The root helper no longer allows cloning, snapshots, storage lists and removing NICs through the PVE API, the panel does not use them.
+- Removed: the VM clone dialog that no button opened, with its endpoints. Cloning works from ZFS snapshots.
+
+### Tests
+- New: `action-lock`, `panel-cache`, `guest-fw`, `nginx-site`, `zfs-guest` (PHP) and `wg-config` (node). More cases in `root-helper`, `security-fw`, `update-status`, `update-signing`.
+
 ## v1.6.0 (2026-12-17): one root helper instead of sudo wildcards
 
 Everything the panel does as root now goes through one root-owned helper that checks every argument. The sudoers file shrinks from about 95 rules to three.

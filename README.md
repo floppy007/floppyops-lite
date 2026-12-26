@@ -7,12 +7,12 @@ FloppyOps Lite is a web UI that runs directly on your Proxmox VE host. It covers
 [![License](https://img.shields.io/badge/License-MIT%20with%20attribution-1f6feb)](LICENSE)
 [![PHP](https://img.shields.io/badge/PHP-8.x-777bb4)](#requirements)
 [![Proxmox VE](https://img.shields.io/badge/Proxmox_VE-8%20%7C%209-e57000)](#requirements)
-[![Version](https://img.shields.io/badge/Version-v1.6.0-0a7f5a)](#whats-new-in-v160)
+[![Version](https://img.shields.io/badge/Version-v1.6.1-0a7f5a)](#whats-new-in-v161)
 [![Issues](https://img.shields.io/badge/GitHub-Issues-111111?logo=github)](https://github.com/floppy007/floppyops-lite/issues)
 
 [Deutsch](#deutsch) | [English](#english)
 
-Current version: `v1.6.0`
+Current version: `v1.6.1`
 
 Quick links:
 - [Installation](#installation)
@@ -32,6 +32,14 @@ On a rented dedicated server with Proxmox VE, many routine tasks still mean logg
 - ZFS and VMs/CTs: snapshots, rollback, clones, guest hardware and network settings
 
 FloppyOps Lite handles these jobs from a self-hosted web UI, without an external SaaS service and without cluster management.
+
+## What's new in v1.6.1?
+
+Fixes from a full audit, no new features. See the [CHANGELOG](CHANGELOG.md) for details.
+
+- Enabling the firewall opens all ports in use first, and closing the panel never locks out your own address.
+- System updates survive a PHP restart. Rollbacks need a stopped guest, and clones never share a disk with the original.
+- Editing nginx sites and WireGuard tunnels keeps your own settings. Failed actions no longer report success.
 
 ## What's new in v1.6.0?
 
@@ -384,6 +392,14 @@ Wer einen Dedicated Server mit Proxmox VE mietet, landet für viele Alltagsaufga
 - ZFS und VMs/CTs: Snapshots, Rollback, Clone, Hardware- und Netzwerk-Anpassungen
 
 FloppyOps Lite erledigt diese Aufgaben in einer selbst gehosteten Weboberfläche auf deinem Proxmox-Host, ohne externe Plattform und ohne Cluster.
+
+### Was ist neu in v1.6.1?
+
+Fehlerbehebungen aus einem vollständigen Audit, keine neuen Funktionen. Details im [CHANGELOG](CHANGELOG.md).
+
+- Firewall einschalten gibt vorher alle genutzten Ports frei, und das Schließen des Panels sperrt nie die eigene Adresse aus.
+- Systemupdates überstehen einen PHP-Neustart. Rollbacks brauchen einen gestoppten Gast, Klone teilen nie eine Platte mit dem Original.
+- Bearbeiten von nginx-Sites und WireGuard-Tunneln lässt eigene Einstellungen stehen. Fehlgeschlagene Aktionen melden keinen Erfolg mehr.
 
 ### Was ist neu in v1.6.0?
 

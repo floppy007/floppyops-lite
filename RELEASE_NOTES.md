@@ -73,6 +73,36 @@ and validates `/etc/sudoers.d/server-admin`.
 
 ---
 
+## v1.6.1 (2026-12-26)
+
+### DE: Deutsch
+
+**Fehlerbehebungen aus einem vollständigen Audit, keine neuen Funktionen.**
+
+- **Firewall einschalten** sperrt nichts mehr aus Versehen: Alle heute genutzten Ports werden vorher freigegeben, der Dialog zeigt die Liste.
+- **Panel „Schließen“** benutzt deine eigene Adressliste und lehnt ab, wenn deine Adresse darin fehlt.
+- **Systemupdates** laufen sauber zu Ende, auch wenn dabei PHP neu gestartet wird.
+- **ZFS:** Rollback nur bei gestopptem Gast. Klone bekommen eigene Netzwerkadressen und teilen nie eine Platte mit dem Original.
+- **nginx und WireGuard:** Bearbeiten lässt eigene Einstellungen stehen oder fragt vorher.
+- Fehlgeschlagene Aktionen melden keinen Erfolg mehr, und das Panel reagiert deutlich schneller.
+
+**Update:** das normale Update genügt.
+
+### EN: English
+
+**Fixes from a full audit, no new features.**
+
+- **Enabling the firewall** no longer cuts anything off by accident: all ports in use are opened first, the dialog shows the list.
+- **"Close" for the panel** uses your own address list and refuses if your address is missing.
+- **System updates** finish cleanly even if they restart PHP.
+- **ZFS:** rollback only while the guest is stopped. Clones get their own network addresses and never share a disk with the original.
+- **nginx and WireGuard:** editing keeps your own settings or asks first.
+- Failed actions no longer report success, and the panel responds much faster.
+
+**Update:** the normal update is enough.
+
+---
+
 ## v1.6.0 (2026-12-17)
 
 ### DE: Deutsch
