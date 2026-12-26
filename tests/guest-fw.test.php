@@ -76,6 +76,13 @@ check('Löschen aus aktueller Liste geht', $r['ok'] && ports() === '');
 $r = call('fw-vm-add-rule', ['rule_action' => 'DROP', 'rule_type' => 'in', 'dport' => ' 80,443 ', 'proto' => 'tcp', 'source' => '10.0.0.0/8 ']);
 check('Port und Quelle bleiben erhalten statt still wegzufallen', $r['ok'] && $RULES[0]['dport'] === '80,443' && $RULES[0]['source'] === '10.0.0.0/8');
 
+foreach (['80,443', '0', 'abc'] as $p) {
+    $r = call('fw-template-save', ['name' => 'x', 'rules' => json_encode([$R('ACCEPT', $p)])]);
+    check("Vorlage mit Port $p abgelehnt statt als offene Regel gespeichert", !$r['ok'] && str_contains($r['error'], 'Port'));
+}
+$RULES = []; $apply([$R('ACCEPT', '0')]);
+check('Port 0 wird nicht zu „alle Ports“', !array_filter($RULES, fn($x) => !isset($x['dport'])));
+
 $P = fn() => $R('ACCEPT', '8006', ['enable' => 1]);
 $RULES = [$P(), $R('ACCEPT', '22'), $P(), $R('ACCEPT', '443')];
 $sec = function (string $a, array $post) { $_POST = $post; ob_start(); handleSecurityAPI($a); return json_decode(ob_get_clean(), true); };

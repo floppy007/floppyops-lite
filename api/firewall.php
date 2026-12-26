@@ -252,13 +252,13 @@ function handleFirewallAPI(string $action): bool {
             if (!empty($r['macro'])) { $rule['macro'] = preg_replace('/[^a-zA-Z]/', '', $r['macro']); }
             else {
                 // Dropping a port would turn the rule into "all ports"
-                if (!empty($r['dport'])) {
-                    if (!preg_match('/\A\d+([:\-]\d+)?\z/', $r['dport'])) { echo json_encode(['ok' => false, 'error' => "Ungültiger Port: {$r['dport']} (ein Port oder Bereich je Regel)"]); return true; }
+                if ((string)($r['dport'] ?? '') !== '') {
+                    if (!preg_match('/\A[1-9]\d*([:\-]\d+)?\z/', $r['dport'])) { echo json_encode(['ok' => false, 'error' => "Ungültiger Port: {$r['dport']} (ein Port oder Bereich je Regel)"]); return true; }
                     $rule['dport'] = $r['dport'];
                 }
                 $rule['proto'] = in_array($r['proto'] ?? '', ['tcp','udp','icmp']) ? $r['proto'] : 'tcp';
             }
-            if (!empty($r['source'])) {
+            if ((string)($r['source'] ?? '') !== '') {
                 if (!preg_match('/\A[\d.\/]+\z/', $r['source'])) { echo json_encode(['ok' => false, 'error' => "Ungültige Quelle: {$r['source']}"]); return true; }
                 $rule['source'] = $r['source'];
             }
@@ -449,10 +449,10 @@ function handleFirewallAPI(string $action): bool {
             if (!empty($rule['macro'])) {
                 $opts['macro'] = (string)$rule['macro'];
             } else {
-                if (!empty($rule['dport'])) $opts['dport'] = (string)$rule['dport'];
+                if ((string)($rule['dport'] ?? '') !== '') $opts['dport'] = (string)$rule['dport'];
                 if (!empty($rule['proto'])) $opts['proto'] = (string)$rule['proto'];
             }
-            if (!empty($rule['source'])) $opts['source'] = (string)$rule['source'];
+            if ((string)($rule['source'] ?? '') !== '') $opts['source'] = (string)$rule['source'];
             $c = trim(ltrim(trim((string)preg_replace('/\s+/', ' ', (string)($rule['comment'] ?? ''))), '-'));
             if ($c !== '') $opts['comment'] = $c;
             $res = pveDo('create', "$basePath/rules", $opts);

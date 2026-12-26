@@ -125,9 +125,10 @@ function nginxTestReload(): array {
 }
 
 // Is the certificate still used by another nginx config? Unreadable counts as yes.
-function nginxCertInUse(string $lineage, string $exceptFile, array $dirs): bool {
-    foreach ($dirs as $dir) {
-        foreach (glob($dir . '/*') ?: [] as $path) {
+// $places: directories or single files.
+function nginxCertInUse(string $lineage, string $exceptFile, array $places): bool {
+    foreach ($places as $place) {
+        foreach (is_dir($place) ? (glob($place . '/*') ?: []) : [$place] as $path) {
             if (!is_file($path) || basename($path) === $exceptFile) continue;
             $content = @file_get_contents($path);
             if ($content === false || str_contains($content, "/live/$lineage/")) return true;
@@ -1282,7 +1283,7 @@ function handleNginxAPI(string $action): bool {
         if ($withSsl && preg_match('#ssl_certificate\s+/etc/letsencrypt/live/([^/]+)/fullchain\.pem#', $prevConf, $om)) {
             $oldMain = $om[1];
             if ($oldMain !== $mainDomain
-                && !nginxCertInUse($oldMain, $file, [NGINX_SITES_AVAILABLE, NGINX_SITES_DIR, '/etc/nginx', '/etc/nginx/conf.d', '/etc/nginx/snippets'])) {
+                && !nginxCertInUse($oldMain, $file, [NGINX_SITES_AVAILABLE, NGINX_SITES_DIR, '/etc/nginx/nginx.conf', '/etc/nginx/conf.d', '/etc/nginx/snippets'])) {
                 runRootHelper('certbot-delete', [$oldMain]);
             }
         }
