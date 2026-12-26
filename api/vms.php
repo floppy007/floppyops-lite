@@ -86,9 +86,13 @@ function handleVmsAPI(string $action): bool {
 
         $node = trim(shell_exec('hostname 2>/dev/null') ?? '');
         // CTs
-        $cts = pveGet("/nodes/$node/lxc");
+        $cts = pveTry("/nodes/$node/lxc");
         // VMs
-        $vms = pveGet("/nodes/$node/qemu");
+        $vms = pveTry("/nodes/$node/qemu");
+        if ($cts === null || $vms === null) {
+            echo json_encode(['ok' => false, 'error' => 'Proxmox antwortet nicht']);
+            return true;
+        }
 
         $result = [];
         foreach ($cts as $ct) {

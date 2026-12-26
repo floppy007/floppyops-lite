@@ -19,8 +19,8 @@ let _fwVmCache = [];
 async function loadFwTemplates() {
     const grid = document.getElementById('fwTemplateGrid');
     if (grid) grid.innerHTML = `<div style="display:flex;align-items:center;gap:8px;padding:8px;grid-column:1/-1"><span style="width:14px;height:14px;border:2px solid var(--border-subtle);border-top-color:var(--accent);border-radius:50%;animation:spin .6s linear infinite;flex-shrink:0"></span><span style="color:var(--text3)">${T.loading}</span></div>`;
-    const d = await api('fw-templates');
-    if (!d.ok) return;
+    const d = await apiSafe('fw-templates');
+    if (!d.ok) { showLoadError('fwTemplateGrid', d); return; }
     _fwTemplates = [...d.builtin.map(t => ({...t, _type: 'builtin'})), ...d.custom.map(t => ({...t, _type: 'custom'}))];
     const assignments = d.assignments || {};
     // Build reverse map: template_id -> [vmid, ...]
@@ -93,8 +93,9 @@ async function fwShowTemplate(id) {
 
     // VM/CT dropdown
     if (!_fwVmCache.length) {
-        const vd = await api('fw-vm-list');
+        const vd = await apiSafe('fw-vm-list');
         if (vd.ok) _fwVmCache = vd.guests;
+        else toast(apiErrorText(vd), 'error');
     }
     const sel = document.getElementById('fwTplTarget');
     sel.innerHTML = `<option value="">${T.fw_select_vm}</option>`;
@@ -123,7 +124,7 @@ async function fwApplyTemplate() {
     const modal = document.getElementById('fwTemplateModal');
     const id = modal.dataset.tplId;
     const target = document.getElementById('fwTplTarget').value;
-    if (!target) return;
+    if (!target) { toast(T.fw_select_vm, 'error'); return; }
     const [vmid, type] = target.split(':');
     const clear = document.getElementById('fwTplClear').checked;
 
@@ -140,22 +141,24 @@ async function fwApplyTemplate() {
         if (srcInput) rule.source = srcInput.value.trim() || undefined;
         editedRules.push(rule);
     });
-    if (editedRules.length === 0) return;
+    if (editedRules.length === 0) { toast(T.sec_no_rules, 'error'); return; }
 
     closeModal('fwTemplateModal');
-    const d = await api('fw-vm-apply-template', 'POST', { vmid, type, template_id: id, clear_existing: clear ? '1' : '', rules_override: JSON.stringify(editedRules) });
-    if (d.ok) {
-        _fwVmCache = [];
-        loadFwTemplates();
-        loadFwVmList();
-    }
+    toast(T.loading + ' ' + vmid);
+    const d = await apiSafe('fw-vm-apply-template', 'POST', { vmid, type, template_id: id, clear_existing: clear ? '1' : '', rules_override: JSON.stringify(editedRules) });
+    if (d.ok) toast(d.template + ' → ' + vmid);
+    else toast(apiErrorText(d), 'error');
+    _fwVmCache = [];
+    loadFwTemplates();
+    loadFwVmList();
 }
 
 async function fwDeleteTemplate(id) {
     if (!await appConfirm(T.fw_delete_template, T.fw_delete_template_confirm)) return;
     closeModal('fwTemplateModal');
-    const d = await api('fw-template-delete', 'POST', { id });
-    if (d.ok) loadFwTemplates();
+    const d = await apiSafe('fw-template-delete', 'POST', { id });
+    if (!d.ok) toast(apiErrorText(d), 'error');
+    loadFwTemplates();
 }
 
 // ── VM/CT Firewall-Liste und Status ─────────────────
@@ -163,8 +166,8 @@ async function loadFwVmList() {
     const el = document.getElementById('fwVmList');
     if (!el) return;
     el.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;gap:8px;padding:14px"><span style="width:14px;height:14px;border:2px solid var(--border-subtle);border-top-color:var(--accent);border-radius:50%;animation:spin .6s linear infinite;flex-shrink:0"></span><span style="color:var(--text3)">${T.loading}</span></div>`;
-    const d = await api('fw-vm-list');
-    if (!d.ok) return;
+    const d = await apiSafe('fw-vm-list');
+    if (!d.ok) { showLoadError('fwVmList', d); return; }
     _fwVmCache = d.guests;
     if (d.guests.length === 0) {
         el.innerHTML = `<div style="padding:14px;text-align:center;color:var(--text3)">${T.fw_vm_no_guests}</div>`;
@@ -213,7 +216,8 @@ async function loadFwVmList() {
 async function fwToggleVm(vmid, type, enable) {
     const msg = enable ? T.fw_vm_enable_confirm : T.fw_vm_disable_confirm;
     if (!await appConfirm(T.fw_vm_firewall, msg, enable ? 'warning' : 'danger')) return;
-    await api('fw-vm-toggle', 'POST', { vmid, type, enable });
+    const d = await apiSafe('fw-vm-toggle', 'POST', { vmid, type, enable });
+    if (!d.ok) toast(apiErrorText(d), 'error');
     _fwVmCache = [];
     loadFwVmList();
 }
@@ -223,8 +227,8 @@ let _fwVmRulesCtx = {};
 async function fwViewVmRules(vmid, type, name) {
     _fwVmRulesCtx = { vmid, type };
     document.getElementById('fwVmRulesTitle').textContent = `${name} (${type === 'qemu' ? 'VM' : 'CT'} ${vmid}) — Firewall`;
-    const d = await api('fw-vm-rules&vmid=' + vmid + '&type=' + type);
-    if (!d.ok) return;
+    const d = await apiSafe('fw-vm-rules&vmid=' + vmid + '&type=' + type);
+    if (!d.ok) { toast(apiErrorText(d), 'error'); return; }
     const el = document.getElementById('fwVmRulesContent');
     if (d.rules.length === 0) {
         el.innerHTML = `<div style="text-align:center;color:var(--text3);padding:14px;font-size:.8rem">${T.sec_no_rules}</div>`;
@@ -248,7 +252,7 @@ async function fwViewVmRules(vmid, type, name) {
                 <td style="padding:4px 8px;font-family:var(--mono)">${escapeHtml(r.source || '*')}</td>
                 <td style="padding:4px 8px;color:var(--text3)">${escapeHtml(r.comment || '')}</td>
                 <td style="padding:4px 8px;text-align:right">
-                    <button class="btn btn-sm btn-red" onclick="fwVmDeleteRule(${r.pos})" style="padding:1px 5px;font-size:.8rem" title="${T.sec_delete_rule}">\u2715</button>
+                    <button class="btn btn-sm btn-red" onclick="fwVmDeleteRule(${r.pos},'${escapeJsArg(r.digest || '')}')" style="padding:1px 5px;font-size:.8rem" title="${T.sec_delete_rule}">\u2715</button>
                 </td>
             </tr>`;
         });
@@ -258,15 +262,19 @@ async function fwViewVmRules(vmid, type, name) {
     openModal('fwVmRulesModal');
 }
 
-async function fwVmDeleteRule(pos) {
+async function fwVmDeleteRule(pos, digest) {
     if (!await appConfirm(T.sec_delete_rule, T.sec_delete_rule_confirm)) return;
-    await api('fw-vm-delete-rule', 'POST', { vmid: _fwVmRulesCtx.vmid, type: _fwVmRulesCtx.type, pos });
+    const d = await apiSafe('fw-vm-delete-rule', 'POST', { vmid: _fwVmRulesCtx.vmid, type: _fwVmRulesCtx.type, pos, digest });
+    if (!d.ok) toast(apiErrorText(d), 'error');
     fwViewVmRules(_fwVmRulesCtx.vmid, _fwVmRulesCtx.type, document.getElementById('fwVmRulesTitle').textContent.split(' —')[0]);
     _fwVmCache = [];
 }
 
+let _fwVmAdding = false;
 async function fwVmAddRule() {
-    const d = await api('fw-vm-add-rule', 'POST', {
+    if (_fwVmAdding) return; // Doppelklick
+    _fwVmAdding = true;
+    const d = await apiSafe('fw-vm-add-rule', 'POST', {
         vmid: _fwVmRulesCtx.vmid, type: _fwVmRulesCtx.type,
         rule_action: document.getElementById('fwVmrAction').value,
         rule_type: 'in',
@@ -275,6 +283,8 @@ async function fwVmAddRule() {
         source: document.getElementById('fwVmrSource').value,
         comment: document.getElementById('fwVmrComment').value,
     });
+    _fwVmAdding = false;
+    if (!d.ok) toast(apiErrorText(d), 'error');
     if (d.ok) {
         document.getElementById('fwVmrPort').value = '';
         document.getElementById('fwVmrComment').value = '';
@@ -327,7 +337,7 @@ async function fwSaveCustom() {
     const name = document.getElementById('fwbName').value.trim();
     const desc = document.getElementById('fwbDesc').value.trim();
     const editId = document.getElementById('fwbEditId').value;
-    if (!name) return;
+    if (!name) { toast(T.fw_template_name, 'error'); return; }
 
     const rules = [];
     document.querySelectorAll('#fwbRules > div').forEach(row => {
@@ -335,12 +345,13 @@ async function fwSaveCustom() {
         row.querySelectorAll('[data-f]').forEach(el => { r[el.dataset.f] = el.value; });
         if (r.dport || r.action) rules.push(r);
     });
-    if (rules.length === 0) return;
+    if (rules.length === 0) { toast(T.sec_no_rules, 'error'); return; }
 
     const payload = { name, description: desc, icon: 'shield', rules: JSON.stringify(rules) };
     if (editId) payload.id = editId;
 
-    const d = await api('fw-template-save', 'POST', payload);
+    const d = await apiSafe('fw-template-save', 'POST', payload);
+    if (!d.ok) toast(apiErrorText(d), 'error');
     if (d.ok) {
         closeModal('fwBuilderModal');
         loadFwTemplates();

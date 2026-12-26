@@ -1494,6 +1494,7 @@ PVE_OPTS = {
     'swap': lambda v: bool(re.fullmatch(r'0|[1-9][0-9]{0,9}', v)),
     'onboot': lambda v: v in ('0', '1'),
     'delete': lambda v: bool(re.fullmatch(r'net[0-9]{1,2}', v)),
+    'digest': lambda v: bool(re.fullmatch(r'[0-9a-f]{40,64}', v)),
 }
 RULE_OPTS = ['action', 'type', 'enable', 'proto', 'dport', 'source', 'macro', 'comment']
 
@@ -1519,7 +1520,7 @@ PVESH_PATHS = {
         (r'/nodes/' + N + '/' + G + r'/config', ['cores', 'memory', 'swap', 'onboot', 'delete'], ['delete']),
     ],
     'delete': [
-        (RULES + r'/(?:0|[1-9][0-9]{0,4})', [], []),
+        (RULES + r'/(?:0|[1-9][0-9]{0,4})', ['digest'], []),
         (r'/nodes/' + N + r'/lxc/' + VMID_RE + r'/snapshot/' + SNAPNAME_RE, [], []),
     ],
 }

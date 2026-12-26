@@ -214,8 +214,27 @@ function rootHelperJson(array $r): ?array {
 // the panel uses (firewall rules/options, guest list/config/status/clone,
 // snapshots, storage, nextid).
 function pveGet(string $path, array $default = []): array {
-    $data = json_decode(runRootHelper('pvesh-get', [$path])['out'] ?: 'null', true);
-    return is_array($data) ? $data : $default;
+    return pveTry($path) ?? $default;
+}
+
+// Like pveGet, but null if PVE could not be asked. For everything where "no
+// answer" must not look like "nothing there".
+function pveTry(string $path): ?array {
+    $r = runRootHelper('pvesh-get', [$path]);
+    $data = $r['ok'] ? json_decode($r['out'] ?: 'null', true) : null;
+    return is_array($data) ? $data : null;
+}
+
+// pvesh create/set/delete with its real result.
+function pveDo(string $verb, string $path, array $opts = []): array {
+    $r = runRootHelper('pvesh-' . $verb, pveArgs($path, $opts));
+    return ['ok' => $r['ok'], 'output' => rootHelperText($r)];
+}
+
+// Delete a firewall rule by position. $digest is the checksum the list was
+// shown with: PVE refuses if the rules changed since, so no other rule is hit.
+function pveDeleteRule(string $rulesPath, int $pos, string $digest = ''): array {
+    return pveDo('delete', "$rulesPath/$pos", preg_match('/^[0-9a-f]{40,64}$/', $digest) ? ['digest' => $digest] : []);
 }
 
 function pveArgs(string $path, array $opts): array {

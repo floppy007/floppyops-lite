@@ -28,18 +28,11 @@ function runRootHelper(string $verb, array $args = [], ?string $stdin = null): a
 }
 function rootHelperText(array $r): string { return trim($r['out'] . $r['err']); }
 function rootHelperJson(array $r): ?array { $d = json_decode(trim($r['out']), true); return is_array($d) ? $d : null; }
-function pveGet(string $path, array $default = []): array {
-    $d = json_decode(runRootHelper('pvesh-get', [$path])['out'] ?: 'null', true);
-    return is_array($d) ? $d : $default;
+$src = file_get_contents(__DIR__ . '/../index.php');
+foreach (['pveGet', 'pveTry', 'pveDo', 'pveDeleteRule', 'pveArgs'] as $fn) {
+    preg_match("/^function $fn\\(.*?^}/ms", $src, $m) or exit("$fn nicht gefunden\n");
+    eval($m[0]);
 }
-function pveArgs(string $path, array $opts): array {
-    $args = [$path];
-    foreach ($opts as $k => $v) foreach ((array)$v as $one) { $args[] = '--' . $k; $args[] = (string)$one; }
-    return $args;
-}
-function pveCreate(string $path, array $opts = []): string { return rootHelperText(runRootHelper('pvesh-create', pveArgs($path, $opts))); }
-function pveSet(string $path, array $opts): string { return rootHelperText(runRootHelper('pvesh-set', pveArgs($path, $opts))); }
-function pveDelete(string $path): string { return rootHelperText(runRootHelper('pvesh-delete', [$path])); }
 function csrf_check(): void {}
 
 require __DIR__ . '/../api/security.php';

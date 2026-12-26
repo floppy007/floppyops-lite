@@ -302,10 +302,16 @@ function handleFirewallAPI(string $action): bool {
 
         $node = trim(shell_exec('hostname 2>/dev/null') ?? '');
         $guests = [];
-        foreach (pveGet("/nodes/$node/lxc") as $ct) {
+        $cts = pveTry("/nodes/$node/lxc");
+        $vms = pveTry("/nodes/$node/qemu");
+        if ($cts === null || $vms === null) {
+            echo json_encode(['ok' => false, 'error' => 'Proxmox antwortet nicht']);
+            return true;
+        }
+        foreach ($cts as $ct) {
             $guests[] = ['vmid' => (int)$ct['vmid'], 'name' => $ct['name'] ?? '', 'type' => 'lxc', 'status' => $ct['status'] ?? 'unknown'];
         }
-        foreach (pveGet("/nodes/$node/qemu") as $vm) {
+        foreach ($vms as $vm) {
             $guests[] = ['vmid' => (int)$vm['vmid'], 'name' => $vm['name'] ?? '', 'type' => 'qemu', 'status' => $vm['status'] ?? 'unknown'];
         }
         usort($guests, fn($a, $b) => $a['vmid'] - $b['vmid']);
@@ -381,8 +387,12 @@ function handleFirewallAPI(string $action): bool {
         $vmid = (int)($_GET['vmid'] ?? 0);
         $type = ($_GET['type'] ?? 'lxc') === 'qemu' ? 'qemu' : 'lxc';
         if ($vmid < 1) { echo json_encode(['error' => 'Invalid VMID']); return true; }
-        $rules = pveGet("/nodes/$node/$type/$vmid/firewall/rules");
-        $opts = pveGet("/nodes/$node/$type/$vmid/firewall/options");
+        $rules = pveTry("/nodes/$node/$type/$vmid/firewall/rules");
+        $opts = pveTry("/nodes/$node/$type/$vmid/firewall/options");
+        if ($rules === null || $opts === null) {
+            echo json_encode(['ok' => false, 'error' => 'Proxmox antwortet nicht']);
+            return true;
+        }
         echo json_encode(['ok' => true, 'rules' => $rules, 'options' => $opts, 'vmid' => $vmid, 'type' => $type]);
         return true;
     }
@@ -402,19 +412,6 @@ function handleFirewallAPI(string $action): bool {
 
         $basePath = "/nodes/$node/$type/$vmid/firewall";
 
-        // Clear existing rules (reverse order to avoid position shifts)
-        if ($clearExisting) {
-            $existing = pveGet("$basePath/rules");
-            $positions = array_column($existing, 'pos');
-            rsort($positions);
-            foreach ($positions as $pos) {
-                pveDelete("$basePath/rules/" . (int)$pos);
-            }
-        }
-
-        // Enable firewall + set policy DROP
-        pveSet("$basePath/options", ['enable' => 1, 'policy_in' => 'DROP']);
-
         // Use overridden rules if provided, otherwise template defaults
         $rulesOverride = $_POST['rules_override'] ?? '';
         $applyRules = $tpl['rules'];
@@ -423,20 +420,25 @@ function handleFirewallAPI(string $action): bool {
             if (is_array($parsed) && !empty($parsed)) $applyRules = $parsed;
         }
 
-        // Fetch existing rules to avoid duplicates
-        $existing = pveGet("$basePath/rules");
-        $existingKeys = [];
-        foreach ($existing as $er) {
-            $key = ($er['action'] ?? '') . ':' . ($er['type'] ?? '') . ':' . ($er['dport'] ?? $er['macro'] ?? '') . ':' . ($er['proto'] ?? $er['macro'] ?? '') . ':' . ($er['source'] ?? '');
-            $existingKeys[$key] = true;
+        $existing = pveTry("$basePath/rules");
+        if ($existing === null) {
+            echo json_encode(['ok' => false, 'error' => 'Vorhandene Regeln nicht lesbar, nichts geändert']);
+            return true;
         }
 
-        // Apply rules (skip duplicates)
+        // Rules first, policy DROP last: if a rule is refused, the guest stays
+        // reachable as before.
+        $ruleKey = fn(array $r) => ($r['action'] ?? '') . ':' . ($r['type'] ?? '') . ':' . ($r['dport'] ?? $r['macro'] ?? '') . ':' . ($r['proto'] ?? $r['macro'] ?? '') . ':' . ($r['source'] ?? '');
+        $existingKeys = [];
+        if (!$clearExisting) {
+            // A switched-off rule does not count as present
+            foreach ($existing as $er) if (!empty($er['enable'])) $existingKeys[$ruleKey($er)] = true;
+        }
+
+        // PVE puts every new rule on top, so create them last to first
         $added = 0;
-        $skipped = 0;
-        foreach ($applyRules as $rule) {
-            $key = ($rule['action'] ?? '') . ':' . ($rule['type'] ?? '') . ':' . ($rule['dport'] ?? $rule['macro'] ?? '') . ':' . ($rule['proto'] ?? $rule['macro'] ?? '') . ':' . ($rule['source'] ?? '');
-            if (isset($existingKeys[$key])) { $skipped++; continue; }
+        foreach (array_reverse($applyRules) as $rule) {
+            if (!is_array($rule) || isset($existingKeys[$ruleKey($rule)])) continue;
 
             $opts = ['action' => (string)($rule['action'] ?? ''), 'type' => (string)($rule['type'] ?? ''), 'enable' => 1];
             if (!empty($rule['macro'])) {
@@ -448,11 +450,35 @@ function handleFirewallAPI(string $action): bool {
             if (!empty($rule['source'])) $opts['source'] = (string)$rule['source'];
             $c = trim(ltrim(trim((string)preg_replace('/\s+/', ' ', (string)($rule['comment'] ?? ''))), '-'));
             if ($c !== '') $opts['comment'] = $c;
-            pveCreate("$basePath/rules", $opts);
+            $res = pveDo('create', "$basePath/rules", $opts);
+            if (!$res['ok']) {
+                // Take back what this run added; those rules are on top
+                for ($i = 0; $i < $added; $i++) pveDeleteRule("$basePath/rules", 0);
+                $what = $opts['macro'] ?? $opts['dport'] ?? $opts['action'];
+                echo json_encode(['ok' => false, 'error' => "Regel $what abgelehnt, nichts geändert", 'output' => $res['output']]);
+                return true;
+            }
             $added++;
         }
+
+        // Now the old rules, which moved down by $added
+        $errors = [];
+        if ($clearExisting) {
+            $positions = array_column($existing, 'pos');
+            rsort($positions);
+            foreach ($positions as $pos) {
+                $res = pveDeleteRule("$basePath/rules", (int)$pos + $added);
+                if (!$res['ok']) { $errors[] = 'Alte Regeln nicht vollständig entfernt: ' . $res['output']; break; }
+            }
+        }
+
+        $res = pveDo('set', "$basePath/options", ['enable' => 1, 'policy_in' => 'DROP']);
+        if (!$res['ok']) $errors[] = 'Firewall des Gasts nicht eingeschaltet: ' . $res['output'];
+
         saveFwAssignment($vmid, $type, $templateId, $tpl['name']);
-        echo json_encode(['ok' => true, 'added' => $added, 'template' => $tpl['name']]);
+        echo json_encode($errors
+            ? ['ok' => false, 'added' => $added, 'error' => implode("\n", $errors)]
+            : ['ok' => true, 'added' => $added, 'template' => $tpl['name']]);
         return true;
     }
 
@@ -466,8 +492,8 @@ function handleFirewallAPI(string $action): bool {
         if ($vmid < 1) { echo json_encode(['error' => 'Invalid VMID']); return true; }
         $opts = ['enable' => $enable ? 1 : 0];
         if ($enable) $opts['policy_in'] = 'DROP';
-        pveSet("/nodes/$node/$type/$vmid/firewall/options", $opts);
-        echo json_encode(['ok' => true]);
+        $res = pveDo('set', "/nodes/$node/$type/$vmid/firewall/options", $opts);
+        echo json_encode($res['ok'] ? ['ok' => true] : ['ok' => false, 'error' => 'Firewall nicht umgeschaltet', 'output' => $res['output']]);
         return true;
     }
 
@@ -479,8 +505,8 @@ function handleFirewallAPI(string $action): bool {
         $type = ($_POST['type'] ?? 'lxc') === 'qemu' ? 'qemu' : 'lxc';
         $pos = (int)($_POST['pos'] ?? -1);
         if ($vmid < 1 || $pos < 0) { echo json_encode(['error' => 'Invalid params']); return true; }
-        pveDelete("/nodes/$node/$type/$vmid/firewall/rules/$pos");
-        echo json_encode(['ok' => true]);
+        $res = pveDeleteRule("/nodes/$node/$type/$vmid/firewall/rules", $pos, (string)($_POST['digest'] ?? ''));
+        echo json_encode($res['ok'] ? ['ok' => true] : ['ok' => false, 'error' => 'Regel konnte nicht gelöscht werden', 'output' => $res['output']]);
         return true;
     }
 
@@ -492,9 +518,9 @@ function handleFirewallAPI(string $action): bool {
         $type = ($_POST['type'] ?? 'lxc') === 'qemu' ? 'qemu' : 'lxc';
         $ruleAction = $_POST['rule_action'] ?? 'ACCEPT';
         $ruleType = $_POST['rule_type'] ?? 'in';
-        $dport = $_POST['dport'] ?? '';
+        $dport = trim((string)($_POST['dport'] ?? ''));
         $proto = $_POST['proto'] ?? 'tcp';
-        $source = $_POST['source'] ?? '';
+        $source = trim((string)($_POST['source'] ?? ''));
         $macro = $_POST['macro'] ?? '';
         $comment = substr(preg_replace('/[^\w\s\-\.\/():,]/', '', $_POST['comment'] ?? ''), 0, 128);
         // One line, no leading '-' (the root helper refuses option-like values).
@@ -508,13 +534,15 @@ function handleFirewallAPI(string $action): bool {
         $opts = ['action' => $ruleAction, 'type' => $ruleType, 'enable' => 1];
         if ($macro !== '') { $opts['macro'] = $macro; }
         else {
-            if ($dport !== '' && preg_match('/^\d+([:\-]\d+)?$/', $dport)) $opts['dport'] = $dport;
+            // Never drop an odd value: a rule without port or source covers everything.
+            // Helper and PVE check the format and refuse the rule.
+            if ($dport !== '') $opts['dport'] = $dport;
             if (in_array($proto, ['tcp','udp','icmp'])) $opts['proto'] = $proto;
         }
-        if ($source !== '' && preg_match('/^[\d\.\/]+$/', $source)) $opts['source'] = $source;
+        if ($source !== '') $opts['source'] = $source;
         if ($comment !== '') $opts['comment'] = $comment;
-        pveCreate($basePath, $opts);
-        echo json_encode(['ok' => true]);
+        $res = pveDo('create', $basePath, $opts);
+        echo json_encode($res['ok'] ? ['ok' => true] : ['ok' => false, 'error' => 'Regel konnte nicht angelegt werden', 'output' => $res['output']]);
         return true;
     }
 

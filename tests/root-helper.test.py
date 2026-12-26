@@ -654,6 +654,11 @@ def t_pve():
     calls = argv_of(R.calls())
     ok(len(calls) == 5 and calls[0][:3] == ['pvesh', 'create', '/nodes/pve1/firewall/rules'] and calls[2][-4:] == ['--delete', 'net0', '--delete', 'net1']
        and calls[3] == ['pvesh', 'delete', '/cluster/firewall/rules/3'], 'pvesh create/set/delete erlaubte Pfade', calls)
+    d = 'a' * 40
+    h('pvesh-delete', '/nodes/pve1/lxc/100/firewall/rules/0', '--digest', d)
+    ok(argv_of(R.calls())[-1] == ['pvesh', 'delete', '/nodes/pve1/lxc/100/firewall/rules/0', '--digest', d], 'pvesh-delete mit Prüfsumme')
+    rejected('pvesh-delete mit falscher Prüfsumme', 'pvesh-delete', '/cluster/firewall/rules/0', '--digest', 'x; id')
+    rejected('Prüfsumme beim Snapshot-Löschen', 'pvesh-delete', '/nodes/pve1/lxc/100/snapshot/abc', '--digest', d)
     rejected('pvesh /access/users', 'pvesh-create', '/access/users', '--userid', 'x@pam')
     rejected('pvesh /nodes/x/execute', 'pvesh-create', '/nodes/pve1/execute', '--commands', 'id')
     rejected('pvesh /nodes/x/lxc (neuer CT)', 'pvesh-create', '/nodes/pve1/lxc', '--vmid', '999')

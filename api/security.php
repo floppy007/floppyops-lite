@@ -30,10 +30,6 @@ function secIsPublicPveRule(array $rule): bool {
     return $source === '';
 }
 
-function secDeleteFirewallRule(string $path): void {
-    pveDelete($path);
-}
-
 // Create a PVE firewall rule and report the real result (exit code of
 // pvesh via the root helper). PVE refuses a dport without proto.
 function secCreateRule(string $path, array $opts): array {
@@ -154,10 +150,13 @@ function handleSecurityAPI(string $action): bool {
         usort($unique, fn($a, $b) => ($b['risk'] ? 1 : 0) - ($a['risk'] ? 1 : 0) ?: $a['port'] - $b['port']);
 
         // PVE Firewall status
-        $dcFw = pveGet('/cluster/firewall/options');
-        $nodeFw = pveGet("/nodes/$node/firewall/options");
-        $dcRules = pveGet('/cluster/firewall/rules');
-        $nodeRules = pveGet("/nodes/$node/firewall/rules");
+        $dcFw = pveTry('/cluster/firewall/options');
+        $nodeFw = pveTry("/nodes/$node/firewall/options");
+        $dcRules = pveTry('/cluster/firewall/rules');
+        $nodeRules = pveTry("/nodes/$node/firewall/rules");
+        $fwUnknown = in_array(null, [$dcFw, $nodeFw, $dcRules, $nodeRules], true);
+        $dcRules ??= [];
+        $nodeRules ??= [];
         $publicDc = array_values(array_filter($dcRules, 'secIsPublicPveRule'));
         $publicNode = array_values(array_filter($nodeRules, 'secIsPublicPveRule'));
         $liteSitePath = secFindLitePublicSitePath();
@@ -178,7 +177,7 @@ function handleSecurityAPI(string $action): bool {
         $nodeOn = !empty($nodeFw['enable']);
         // PVE: DC firewall is the main switch — if DC is on, firewall is active
         $fwActive = $dcOn;
-        echo json_encode(['ok' => true, 'ports' => $unique, 'firewall' => [
+        echo json_encode(['ok' => true, 'ports' => $unique, 'firewall_unknown' => $fwUnknown, 'firewall' => [
             'dc_enabled' => $dcOn,
             'node_enabled' => $nodeOn,
             'dc_policy_in' => $dcFw['policy_in'] ?? 'ACCEPT',
@@ -205,8 +204,12 @@ function handleSecurityAPI(string $action): bool {
     // GET: PVE Firewall-Regeln lesen (Node + Datacenter)
     if ($action === 'sec-fw-rules') {
         $node = trim(shell_exec('hostname -s 2>/dev/null') ?? '');
-        $nodeRules = pveGet("/nodes/$node/firewall/rules");
-        $dcRules = pveGet('/cluster/firewall/rules');
+        $nodeRules = pveTry("/nodes/$node/firewall/rules");
+        $dcRules = pveTry('/cluster/firewall/rules');
+        if ($nodeRules === null || $dcRules === null) {
+            echo json_encode(['ok' => false, 'error' => 'Proxmox antwortet nicht']);
+            return true;
+        }
         echo json_encode(['ok' => true, 'node_rules' => $nodeRules, 'cluster_rules' => $dcRules, 'node' => $node]);
         return true;
     }
@@ -240,37 +243,33 @@ function handleSecurityAPI(string $action): bool {
         $node = trim(shell_exec('hostname -s 2>/dev/null') ?? '');
         $enable = ($_POST['enable'] ?? '') === '1';
 
-        $dcRules = pveGet('/cluster/firewall/rules');
-        $nodeRules = pveGet("/nodes/$node/firewall/rules");
-
-        if ($enable) {
-            $hasDc = !empty(array_filter($dcRules, 'secIsPublicPveRule'));
-            $hasNode = !empty(array_filter($nodeRules, 'secIsPublicPveRule'));
-            $rule = ['action' => 'ACCEPT', 'type' => 'in', 'proto' => 'tcp', 'dport' => '8006', 'enable' => 1,
-                'comment' => 'PVE WebUI public access (FloppyOps Lite)'];
-
-            if (!$hasDc) {
-                pveCreate('/cluster/firewall/rules', $rule);
-            }
-            if (!$hasNode) {
-                pveCreate("/nodes/$node/firewall/rules", $rule);
-            }
-        } else {
-            foreach ($dcRules as $rule) {
-                if (secIsPublicPveRule($rule) && isset($rule['pos'])) {
-                    secDeleteFirewallRule("/cluster/firewall/rules/" . (int)$rule['pos']);
+        $rule = ['action' => 'ACCEPT', 'type' => 'in', 'proto' => 'tcp', 'dport' => '8006', 'enable' => 1,
+            'comment' => 'PVE WebUI public access (FloppyOps Lite)'];
+        $errors = [];
+        $effective = false;
+        foreach (['/cluster/firewall/rules', "/nodes/$node/firewall/rules"] as $path) {
+            $rules = pveTry($path);
+            if ($rules === null) { $errors[] = "$path: nicht lesbar"; continue; }
+            $public = array_filter($rules, 'secIsPublicPveRule');
+            if ($enable && !$public) {
+                $res = secCreateRule($path, $rule);
+                if (!$res['ok']) $errors[] = $res['output'];
+            } elseif (!$enable) {
+                // Highest position first: PVE renumbers after every delete
+                $positions = array_column($public, 'pos');
+                rsort($positions);
+                foreach ($positions as $pos) {
+                    $res = pveDeleteRule($path, (int)$pos);
+                    if (!$res['ok']) { $errors[] = $res['output']; break; }
                 }
             }
-            foreach ($nodeRules as $rule) {
-                if (secIsPublicPveRule($rule) && isset($rule['pos'])) {
-                    secDeleteFirewallRule("/nodes/$node/firewall/rules/" . (int)$rule['pos']);
-                }
-            }
+            $effective = $effective || array_filter(pveGet($path), 'secIsPublicPveRule');
         }
-
-        $dcRulesAfter = pveGet('/cluster/firewall/rules');
-        $nodeRulesAfter = pveGet("/nodes/$node/firewall/rules");
-        $effective = !empty(array_filter($dcRulesAfter, 'secIsPublicPveRule')) || !empty(array_filter($nodeRulesAfter, 'secIsPublicPveRule'));
+        if ($errors || $effective !== $enable) {
+            echo json_encode(['ok' => false, 'enabled' => $effective, 'error' => 'Freigabe konnte nicht vollständig geändert werden',
+                'output' => implode("\n", $errors)]);
+            return true;
+        }
         echo json_encode(['ok' => true, 'enabled' => $effective]);
         return true;
     }
@@ -443,10 +442,10 @@ function handleSecurityAPI(string $action): bool {
         $pos = (int)($_POST['pos'] ?? -1);
         $level = $_POST['level'] ?? 'node';
         if ($pos < 0) { echo json_encode(['error' => 'Invalid position']); return true; }
-        $path = $level === 'dc' ? "/cluster/firewall/rules/$pos" : "/nodes/$node/firewall/rules/$pos";
-        $r = runRootHelper('pvesh-delete', [$path]);
-        echo json_encode($r['ok'] ? ['ok' => true, 'output' => rootHelperText($r)]
-            : ['ok' => false, 'error' => 'Regel konnte nicht gelöscht werden', 'output' => rootHelperText($r)]);
+        $path = $level === 'dc' ? '/cluster/firewall/rules' : "/nodes/$node/firewall/rules";
+        $res = pveDeleteRule($path, $pos, (string)($_POST['digest'] ?? ''));
+        echo json_encode($res['ok'] ? ['ok' => true, 'output' => $res['output']]
+            : ['ok' => false, 'error' => 'Regel konnte nicht gelöscht werden', 'output' => $res['output']]);
         return true;
     }
 

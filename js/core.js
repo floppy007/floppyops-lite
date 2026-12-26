@@ -144,6 +144,18 @@ async function api(endpoint, method = 'GET', data = null) {
     return res.json();
 }
 
+// Wie api(), aber ohne Ausnahme: Netzfehler oder keine JSON-Antwort (502) kommen
+// als { ok: false, error } zurück.
+async function apiSafe(endpoint, method = 'GET', data = null) {
+    try { return await api(endpoint, method, data); }
+    catch (e) { return { ok: false, error: e.message }; }
+}
+const apiErrorText = d => (d.error || T.error) + (d.output ? ': ' + d.output : '');
+function showLoadError(id, d) {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = '<div role="alert" style="padding:14px;text-align:center;color:var(--red);font-size:.8rem">' + escapeHtml(T.load_failed + ' ' + apiErrorText(d)) + '</div>';
+}
+
 // Ruft fn regelmäßig auf, aber nie überlappend: Ist der letzte Aufruf noch
 // unterwegs, fällt dieser Takt aus. Sonst stapeln sich Anfragen auf langsamen
 // Hosts. Rückgabe wie setInterval (für clearInterval).

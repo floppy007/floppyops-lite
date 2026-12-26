@@ -8,8 +8,8 @@ const SEC_RISK_COLORS = { critical: 'var(--red)', high: '#f39a4f', medium: 'var(
 async function loadSecScan() {
     const sp = `<div style="display:flex;align-items:center;justify-content:center;gap:8px;padding:14px"><span style="width:14px;height:14px;border:2px solid var(--border-subtle);border-top-color:var(--accent);border-radius:50%;animation:spin .6s linear infinite;flex-shrink:0"></span><span style="color:var(--text3)">${T.sec_scanning}</span></div>`;
     ['secSummary','secPortList','secFwStatus'].forEach(id => { const e = document.getElementById(id); if (e) e.innerHTML = sp; });
-    const d = await api('sec-scan');
-    if (!d.ok) return;
+    const d = await apiSafe('sec-scan');
+    if (!d.ok) { ['secSummary','secPortList','secFwStatus'].forEach(id => showLoadError(id, d)); return; }
     const s = d.summary;
 
     // Badge
@@ -19,8 +19,8 @@ async function loadSecScan() {
     document.getElementById('secRiskCount').textContent = s.risky_ports;
 
     // Summary cards
-    const fwColor = s.fw_active ? 'var(--green)' : 'var(--red)';
-    const fwText = s.fw_active ? T.sec_fw_enabled : T.sec_fw_disabled;
+    const fwColor = d.firewall_unknown ? 'var(--text3)' : s.fw_active ? 'var(--green)' : 'var(--red)';
+    const fwText = d.firewall_unknown ? '?' : s.fw_active ? T.sec_fw_enabled : T.sec_fw_disabled;
     document.getElementById('secSummary').innerHTML = `
         <div style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius);padding:12px 14px;text-align:center">
             <div style="font-size:1.3rem;font-weight:600;color:var(--text)">${s.total_ports}</div>
@@ -75,6 +75,11 @@ async function loadSecScan() {
     }
 
     // Firewall status
+    if (d.firewall_unknown) { // kein Einschalten anbieten, wenn der Zustand unbekannt ist
+        showLoadError('secFwStatus', { error: 'Proxmox' });
+        document.getElementById('secAccessToggles').innerHTML = '';
+        return;
+    }
     const fw = d.firewall;
     const dot = (on) => `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${on ? 'var(--green)' : 'var(--red)'};margin-right:6px"></span>`;
     const policyBadge = fw.dc_enabled ? `<span style="background:rgba(255,255,255,.06);padding:1px 8px;border-radius:4px;font-size:.8rem;font-family:var(--mono);margin-left:6px">Input: ${escapeHtml(fw.dc_policy_in || 'ACCEPT')}</span>` : '';
@@ -119,8 +124,8 @@ async function loadSecScan() {
 async function loadSecFwRules() {
     const rl = document.getElementById('secRuleList');
     if (rl) rl.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;gap:8px;padding:14px"><span style="width:14px;height:14px;border:2px solid var(--border-subtle);border-top-color:var(--accent);border-radius:50%;animation:spin .6s linear infinite;flex-shrink:0"></span><span style="color:var(--text3)">${T.loading}</span></div>`;
-    const d = await api('sec-fw-rules');
-    if (!d.ok) return;
+    const d = await apiSafe('sec-fw-rules');
+    if (!d.ok) { showLoadError('secRuleList', d); return; }
     const all = [
         ...d.node_rules.map(r => ({...r, _level: 'node'})),
         ...d.cluster_rules.map(r => ({...r, _level: 'dc'}))
@@ -153,7 +158,7 @@ async function loadSecFwRules() {
             <td style="padding:6px 12px;color:var(--text3);font-size:.8rem">${escapeHtml(r.comment ?? '')}</td>
             <td style="padding:6px 12px">${levelBadge}</td>
             <td style="padding:6px 12px;text-align:right">
-                <button class="btn btn-sm btn-red" onclick="secDeleteRule(${r.pos},'${r._level}')" style="padding:1px 6px;font-size:.8rem" title="${T.sec_delete_rule}">
+                <button class="btn btn-sm btn-red" onclick="secDeleteRule(${r.pos},'${r._level}','${escapeJsArg(r.digest || '')}')" style="padding:1px 6px;font-size:.8rem" title="${T.sec_delete_rule}">
                     <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg>
                 </button>
             </td>
@@ -166,37 +171,39 @@ async function loadSecFwRules() {
 async function secBlockPort(port, service) {
     const msg = T.sec_block_confirm.replace('%d', port).replace('%s', escapeHtml(service));
     if (!await appConfirm(T.sec_block_port, msg)) return;
-    const d = await api('sec-fw-block', 'POST', { port });
+    const d = await apiSafe('sec-fw-block', 'POST', { port });
     if (d.ok) { loadSecScan(); loadSecFwRules(); }
-    else toast((d.error || 'Fehler') + (d.output ? ': ' + d.output : ''), 'error');
+    else toast(apiErrorText(d), 'error');
 }
 
 async function secEnableFw(level) {
     if (!await appConfirm(T.sec_fw_enable, T.sec_fw_enable_warn, 'warning')) return;
-    const d = await api('sec-fw-enable', 'POST', { level });
+    const d = await apiSafe('sec-fw-enable', 'POST', { level });
     if (d.ok) { loadSecScan(); loadSecFwRules(); }
-    else { toast((d.error || 'Fehler') + (d.output ? ': ' + d.output : ''), 'error'); loadSecFwRules(); }
+    else { toast(apiErrorText(d), 'error'); loadSecFwRules(); }
 }
 
-async function secDeleteRule(pos, level) {
+async function secDeleteRule(pos, level, digest) {
     if (!await appConfirm(T.sec_delete_rule, T.sec_delete_rule_confirm)) return;
-    const d = await api('sec-fw-delete-rule', 'POST', { pos, level });
-    if (d.ok) loadSecFwRules();
-    else toast((d.error || 'Fehler') + (d.output ? ': ' + d.output : ''), 'error');
+    const d = await apiSafe('sec-fw-delete-rule', 'POST', { pos, level, digest });
+    if (!d.ok) toast(apiErrorText(d), 'error');
+    loadSecFwRules();
 }
 
 async function secTogglePvePublic(enable) {
     const msg = enable ? T.sec_pve_public_enable_warn : T.sec_pve_public_disable_warn;
     if (!await appConfirm(T.sec_pve_public_title, msg, enable ? 'warning' : 'danger')) return;
-    const d = await api('sec-pve-public-toggle', 'POST', { enable: enable ? '1' : '0' });
-    if (d.ok) { loadSecScan(); loadSecFwRules(); }
+    const d = await apiSafe('sec-pve-public-toggle', 'POST', { enable: enable ? '1' : '0' });
+    if (!d.ok) toast(apiErrorText(d), 'error');
+    loadSecScan(); loadSecFwRules();
 }
 
 async function secToggleAppPublic(enable) {
     const msg = enable ? T.sec_app_public_enable_warn : T.sec_app_public_disable_warn;
     if (!await appConfirm(T.sec_app_public_title, msg, enable ? 'warning' : 'danger')) return;
-    const d = await api('sec-app-public-toggle', 'POST', { enable: enable ? '1' : '0' });
-    if (d.ok) loadSecScan();
+    const d = await apiSafe('sec-app-public-toggle', 'POST', { enable: enable ? '1' : '0' });
+    if (!d.ok) toast(apiErrorText(d), 'error');
+    loadSecScan();
 }
 
 function secApplyDefaults() { openModal('secDefaultsModal'); }
@@ -207,14 +214,17 @@ async function secApplyDefaultsConfirm() {
     });
     if (selected.length === 0) { closeModal('secDefaultsModal'); return; }
     closeModal('secDefaultsModal');
-    const d = await api('sec-fw-defaults', 'POST', { selected: JSON.stringify(selected) });
+    const d = await apiSafe('sec-fw-defaults', 'POST', { selected: JSON.stringify(selected) });
     if (d.ok) { loadSecScan(); loadSecFwRules(); }
-    else { toast((d.error || 'Fehler') + (d.output ? ': ' + d.output : ''), 'error'); loadSecFwRules(); }
+    else { toast(apiErrorText(d), 'error'); loadSecFwRules(); }
 }
 
 function secAddRuleModal() { openModal('secRuleModal'); }
+let _secSaving = false;
 async function secSaveRule() {
-    const d = await api('sec-fw-add-rule', 'POST', {
+    if (_secSaving) return; // Doppelklick
+    _secSaving = true;
+    const d = await apiSafe('sec-fw-add-rule', 'POST', {
         rule_action: document.getElementById('sarAction').value,
         type: document.getElementById('sarType').value,
         dport: document.getElementById('sarDport').value,
@@ -223,6 +233,7 @@ async function secSaveRule() {
         comment: document.getElementById('sarComment').value,
         level: document.getElementById('sarLevel').value
     });
+    _secSaving = false;
     if (d.ok) { closeModal('secRuleModal'); loadSecScan(); loadSecFwRules(); }
     else toast(d.error || 'Fehler', 'error');
 }

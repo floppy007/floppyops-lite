@@ -8,8 +8,11 @@ let _pveNode = '';
 
 async function loadDashboardVms() {
     try {
-        const d = await api('pve-vms');
-        if (!d.ok) return;
+        const d = await apiSafe('pve-vms');
+        if (!d.ok) { // eine schon gezeigte Liste stehen lassen
+            if (!document.querySelector('#dashVmList table')) showLoadError('dashVmList', d);
+            return;
+        }
         document.getElementById('pveVmCount').textContent = d.vms.length;
         const el = document.getElementById('dashVmList');
         if (!d.vms.length) { el.innerHTML = '<span style="color:var(--text3)">Keine VMs/CTs</span>'; return; }
