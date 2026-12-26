@@ -657,6 +657,30 @@ function apiWriteLock(?string $file = null, float $wait = 20.0) {
     return $fh;
 }
 
+// Short-lived results of slow list calls, in data/ (not /tmp, which every local
+// user can write to). Every changing request drops them, so a list never shows
+// the state from before the change.
+function cacheRead(string $name, int $ttl): ?string {
+    $file = __DIR__ . '/data/cache-' . $name . '.json';
+    clearstatcache(true, $file);
+    if (!is_file($file) || time() - filemtime($file) >= $ttl) return null;
+    $json = @file_get_contents($file);
+    return is_string($json) && $json !== '' ? $json : null;
+}
+
+// $started: when reading began. Skipped if something was changed since then.
+function cacheWrite(string $name, string $json, float $started): void {
+    $epoch = __DIR__ . '/data/cache-epoch';
+    clearstatcache(true, $epoch);
+    if (is_file($epoch) && filemtime($epoch) >= (int)$started) return;
+    @file_put_contents(__DIR__ . '/data/cache-' . $name . '.json', $json, LOCK_EX);
+}
+
+function cacheDropAll(): void {
+    @touch(__DIR__ . '/data/cache-epoch');
+    foreach (glob(__DIR__ . '/data/cache-*.json') ?: [] as $f) @unlink($f);
+}
+
 function csrf_check(): void {
     $token = $_POST['_csrf'] ?? '';
     if (!is_string($token) || empty($_SESSION['csrf']) || !hash_equals($_SESSION['csrf'], $token)) {
@@ -694,6 +718,7 @@ if (isset($_GET['api'])) {
     // The session lock used to serialise changes as a side effect. Keep that
     // for POST, now across all logins: configs are read, changed and written.
     $apiLock = $_SERVER['REQUEST_METHOD'] === 'POST' ? apiWriteLock() : null;
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && $apiLock !== false) register_shutdown_function('cacheDropAll');
     if ($apiLock === false) {
         http_response_code(409);
         echo json_encode(['ok' => false, 'error' => $lang === 'en'

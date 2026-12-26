@@ -22,9 +22,9 @@ function handleZfsAPI(string $action): bool {
     // GET: ZFS Pools, Datasets, Snapshots und Auto-Snapshot Status
     if ($action === 'zfs-status') {
         // Cache for 5 seconds to avoid repeated slow calls
-        $cacheFile = '/tmp/floppyops-lite-zfs-cache.json';
-        if (file_exists($cacheFile) && (time() - filemtime($cacheFile)) < 5) {
-            echo file_get_contents($cacheFile);
+        $started = microtime(true);
+        if (($cached = cacheRead('zfs', 5)) !== null) {
+            echo $cached;
             return true;
         }
 
@@ -84,7 +84,7 @@ function handleZfsAPI(string $action): bool {
         }
 
         $json = json_encode(['ok' => true, 'pools' => $pools, 'datasets' => $datasets, 'snapshots' => array_reverse($snapshots), 'auto_installed' => $autoInstalled, 'auto_crons' => $autoCrons]);
-        @file_put_contents($cacheFile, $json);
+        cacheWrite('zfs', $json, $started);
         echo $json;
         return true;
     }

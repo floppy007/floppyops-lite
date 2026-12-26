@@ -59,6 +59,10 @@ async function loadDashboardVms() {
 }
 
 async function pveVmAction(vmid, type, action) {
+    if (action !== 'start') {
+        const label = (type === 'qemu' ? 'VM ' : 'CT ') + vmid;
+        if (!await appConfirm(label, action === 'stop' ? T.vm_stop_confirm : T.vm_restart_confirm)) return;
+    }
     toast(action + ' ' + vmid + '...');
     try {
         const res = await api('pve-control', 'POST', { vmid, type, action });

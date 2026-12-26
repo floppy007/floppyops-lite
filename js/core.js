@@ -227,16 +227,17 @@ function appConfirm(title, message, type = 'danger') {
             modal = document.createElement('div');
             modal.id = 'appConfirmModal';
             modal.className = 'modal-overlay';
-            modal.innerHTML = '<div class="modal" style="max-width:400px"><div class="modal-head"><div class="modal-title" id="appConfirmTitle"></div><button class="modal-close" id="appConfirmClose">&times;</button></div><div class="modal-body" id="appConfirmBody" style="font-size:.82rem"></div><div class="modal-foot"><button class="btn" id="appConfirmNo">Abbrechen</button><button class="btn" id="appConfirmYes">OK</button></div></div>';
+            modal.innerHTML = '<div class="modal" style="max-width:400px"><div class="modal-head"><div class="modal-title" id="appConfirmTitle"></div><button class="modal-close" id="appConfirmClose">&times;</button></div><div class="modal-body" id="appConfirmBody" style="font-size:.82rem"></div><div class="modal-foot"><button class="btn" id="appConfirmNo">' + T.cancel + '</button><button class="btn" id="appConfirmYes">OK</button></div></div>';
             document.body.appendChild(modal);
         }
         document.getElementById('appConfirmTitle').textContent = title;
         document.getElementById('appConfirmBody').innerHTML = message;
         const yesBtn = document.getElementById('appConfirmYes');
         yesBtn.className = type === 'danger' ? 'btn btn-red' : 'btn btn-accent';
-        yesBtn.textContent = type === 'danger' ? 'Ja, fortfahren' : 'OK';
+        yesBtn.textContent = type === 'danger' ? T.yes_proceed : 'OK';
         modal.classList.add('active');
-        const cleanup = (val) => { modal.classList.remove('active'); resolve(val); };
+        const cleanup = (val) => { modal._dismiss = null; modal.classList.remove('active'); resolve(val); };
+        modal._dismiss = () => cleanup(false);
         document.getElementById('appConfirmYes').onclick = () => cleanup(true);
         document.getElementById('appConfirmNo').onclick = () => cleanup(false);
         document.getElementById('appConfirmClose').onclick = () => cleanup(false);
@@ -250,7 +251,7 @@ function appPrompt(title, label, defaultVal = '') {
             modal = document.createElement('div');
             modal.id = 'appPromptModal';
             modal.className = 'modal-overlay';
-            modal.innerHTML = '<div class="modal" style="max-width:420px"><div class="modal-head"><div class="modal-title" id="appPromptTitle"></div><button class="modal-close" id="appPromptClose">&times;</button></div><div class="modal-body"><div style="font-size:.8rem;margin-bottom:8px" id="appPromptLabel"></div><input class="form-input" id="appPromptInput" style="font-family:var(--mono);font-size:.8rem"></div><div class="modal-foot"><button class="btn" id="appPromptNo">Abbrechen</button><button class="btn btn-accent" id="appPromptYes">OK</button></div></div>';
+            modal.innerHTML = '<div class="modal" style="max-width:420px"><div class="modal-head"><div class="modal-title" id="appPromptTitle"></div><button class="modal-close" id="appPromptClose">&times;</button></div><div class="modal-body"><div style="font-size:.8rem;margin-bottom:8px" id="appPromptLabel"></div><input class="form-input" id="appPromptInput" style="font-family:var(--mono);font-size:.8rem"></div><div class="modal-foot"><button class="btn" id="appPromptNo">' + T.cancel + '</button><button class="btn btn-accent" id="appPromptYes">OK</button></div></div>';
             document.body.appendChild(modal);
         }
         document.getElementById('appPromptTitle').textContent = title;
@@ -259,7 +260,8 @@ function appPrompt(title, label, defaultVal = '') {
         input.value = defaultVal;
         modal.classList.add('active');
         setTimeout(() => input.focus(), 100);
-        const cleanup = (val) => { modal.classList.remove('active'); resolve(val); };
+        const cleanup = (val) => { modal._dismiss = null; modal.classList.remove('active'); resolve(val); };
+        modal._dismiss = () => cleanup(null);
         document.getElementById('appPromptYes').onclick = () => cleanup(input.value.trim());
         document.getElementById('appPromptNo').onclick = () => cleanup(null);
         document.getElementById('appPromptClose').onclick = () => cleanup(null);
@@ -269,7 +271,12 @@ function appPrompt(title, label, defaultVal = '') {
 
 // ── Modal-Management ────────────────────────────────
 function openModal(id) { document.getElementById(id).classList.add('active'); }
-function closeModal(id) { document.getElementById(id).classList.remove('active'); }
+function closeModal(id) {
+    const m = document.getElementById(id);
+    m.classList.remove('active');
+    // appConfirm/appPrompt warten auf eine Antwort: Schließen heißt Abbrechen
+    if (m._dismiss) m._dismiss();
+}
 
 document.querySelectorAll('.modal-overlay').forEach(m => {
     m.addEventListener('click', e => {
@@ -278,7 +285,11 @@ document.querySelectorAll('.modal-overlay').forEach(m => {
 });
 
 document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') document.querySelectorAll('.modal-overlay.active').forEach(m => closeModal(m.id));
+    if (e.key !== 'Escape') return;
+    // Eine offene Rückfrage liegt über dem Dialog, der sie gestellt hat: nur sie schließen
+    const ask = document.querySelector('#appConfirmModal.active, #appPromptModal.active');
+    if (ask) closeModal(ask.id);
+    else document.querySelectorAll('.modal-overlay.active').forEach(m => closeModal(m.id));
 });
 
 // ── Bottom Sheet (Telefon): am Griff nach unten ziehen schließt ──

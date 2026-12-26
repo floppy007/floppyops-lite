@@ -186,6 +186,37 @@
     }
 
 /**
+ * Firewall-Optionen, Regelanzahl und Netz-Config eines Gasts direkt aus /etc/pve
+ * (fuer www-data lesbar). null = nicht lesbar, dann ueber pvesh fragen.
+ */
+function fwGuestFromFiles(string $type, int $vmid, string $pve = '/etc/pve'): ?array {
+    $conf = @file_get_contents($pve . '/' . ($type === 'qemu' ? 'qemu-server' : 'lxc') . "/$vmid.conf");
+    if ($conf === false) return null;
+    $config = [];
+    foreach (explode("\n", $conf) as $line) {
+        if (str_starts_with($line, '[')) break; // ab hier Snapshots
+        if (preg_match('/^(net\d+):\s*(.+)$/', $line, $m)) $config[$m[1]] = trim($m[2]);
+    }
+    $options = [];
+    $rules = 0;
+    $file = "$pve/firewall/$vmid.fw";
+    clearstatcache(true, $file);
+    if (file_exists($file)) {
+        $fw = @file_get_contents($file);
+        if ($fw === false) return null;
+        $section = '';
+        foreach (explode("\n", $fw) as $line) {
+            $line = trim($line);
+            if ($line === '' || $line[0] === '#') continue;
+            if (preg_match('/^\[(\w+)/', $line, $m)) { $section = strtoupper($m[1]); continue; }
+            if ($section === 'RULES') $rules++;
+            elseif ($section === 'OPTIONS' && preg_match('/^(\w+):\s*(\S+)/', $line, $m)) $options[strtolower($m[1])] = $m[2];
+        }
+    }
+    return ['options' => $options, 'rule_count' => $rules, 'config' => $config];
+}
+
+/**
  * VM/CT Firewall Templates: Vordefinierte Regelsaetze fuer Server-Rollen
  * (Mailserver, Webserver, etc.), Custom Templates, VM-Firewall verwalten.
  *
@@ -263,9 +294,9 @@ function handleFirewallAPI(string $action): bool {
         $quick = !empty($_GET['quick']);
 
         // Full-data cache (nur fuer non-quick)
-        $fwCache = '/tmp/floppyops-lite-fw-vmlist.json';
-        if (!$quick && file_exists($fwCache) && (time() - filemtime($fwCache)) < 30) {
-            echo file_get_contents($fwCache);
+        $started = microtime(true);
+        if (!$quick && ($cached = cacheRead('fw-vm-list', 30)) !== null) {
+            echo $cached;
             return true;
         }
 
@@ -301,14 +332,21 @@ function handleFirewallAPI(string $action): bool {
 
         foreach ($guests as &$g) {
             $prefix = $g['type'] === 'qemu' ? 'qemu' : 'lxc';
-            $opts = pveGet("/nodes/$node/$prefix/{$g['vmid']}/firewall/options");
+            // Read the files PVE keeps in /etc/pve: three pvesh calls per guest
+            // take several seconds each and exceed the time limit with many guests
+            $local = fwGuestFromFiles($g['type'], $g['vmid']);
+            if ($local === null) {
+                $local = [
+                    'options' => pveGet("/nodes/$node/$prefix/{$g['vmid']}/firewall/options"),
+                    'rule_count' => count(pveGet("/nodes/$node/$prefix/{$g['vmid']}/firewall/rules")),
+                    'config' => pveGet("/nodes/$node/$prefix/{$g['vmid']}/config"),
+                ];
+            }
+            $opts = $local['options'];
             $g['fw_enabled'] = !empty($opts['enable']);
             $g['fw_policy_in'] = $opts['policy_in'] ?? 'ACCEPT';
-            $rules = pveGet("/nodes/$node/$prefix/{$g['vmid']}/firewall/rules");
-            $g['rule_count'] = count($rules);
-
-            // Get IPs from CT/VM config via pvesh
-            $confData = pveGet("/nodes/$node/$prefix/{$g['vmid']}/config");
+            $g['rule_count'] = $local['rule_count'];
+            $confData = $local['config'];
             $g['ips'] = [];
             $g['is_public'] = false;
             for ($ni = 0; $ni < 8; $ni++) {
@@ -332,7 +370,7 @@ function handleFirewallAPI(string $action): bool {
         }
         unset($g);
         $json = json_encode(['ok' => true, 'guests' => $guests, 'node' => $node]);
-        @file_put_contents($fwCache, $json);
+        cacheWrite('fw-vm-list', $json, $started);
         echo $json;
         return true;
     }

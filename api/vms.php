@@ -77,10 +77,10 @@ function vmsValidateSnapCloneInput(array $in): ?string {
 function handleVmsAPI(string $action): bool {
     // GET: Alle VMs und CTs auf diesem Node via pvesh
     if ($action === 'pve-vms') {
-        $cacheFile = '/tmp/floppyops-lite-pve-vms.json';
+        $started = microtime(true);
         $force = ($_GET['force'] ?? '') === '1';
-        if (!$force && file_exists($cacheFile) && (time() - filemtime($cacheFile)) < 15) {
-            echo file_get_contents($cacheFile);
+        if (!$force && ($cached = cacheRead('pve-vms', 15)) !== null) {
+            echo $cached;
             return true;
         }
 
@@ -113,7 +113,7 @@ function handleVmsAPI(string $action): bool {
         }
         usort($result, fn($a, $b) => $a['vmid'] - $b['vmid']);
         $json = json_encode(['ok' => true, 'vms' => $result, 'node' => $node]);
-        @file_put_contents($cacheFile, $json);
+        cacheWrite('pve-vms', $json, $started);
         echo $json;
         return true;
     }
@@ -381,7 +381,6 @@ function handleVmsAPI(string $action): bool {
         $statusCmd = $act === 'restart' ? 'reboot' : $act;
         $r = runRootHelper('pvesh-create', ["/nodes/$node/$endpoint/status/$statusCmd"]);
         $out = rootHelperText($r);
-        @unlink('/tmp/floppyops-lite-pve-vms.json'); // invalidate cache
         echo json_encode(['ok' => $r['ok'] && !str_contains($out, 'ERROR'), 'output' => $out]);
         return true;
     }

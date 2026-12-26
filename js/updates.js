@@ -253,7 +253,7 @@ async function aptRefresh() {
 }
 
 async function aptUpgrade() {
-    if (!confirm(UPD_TEXT.confirmInstall)) return;
+    if (!await appConfirm(UPD_TEXT.installUpdates, UPD_TEXT.confirmInstall, 'warning')) return;
     const btn = document.getElementById('btnAptUpgrade');
     const outEl = document.getElementById('updOutput');
     btn.disabled = true; btn.innerHTML = '<span class="spinner-small"></span> ' + UPD_TEXT.installing;

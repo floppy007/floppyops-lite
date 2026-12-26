@@ -1680,7 +1680,7 @@ async function wgAddPeerCreate() {
 }
 
 async function wgRemovePeer(iface, pubkey) {
-    if (!confirm(T.confirm_remove_peer)) return;
+    if (!await appConfirm(T.remove_peer, T.confirm_remove_peer)) return;
     try {
         const res = await api('wg-remove-peer', 'POST', { iface, public_key: pubkey });
         if (res.ok) {
@@ -1693,7 +1693,7 @@ async function wgRemovePeer(iface, pubkey) {
 }
 
 async function wgDelete(iface) {
-    if (!confirm((T.confirm_delete_tunnel || 'Dieses WireGuard-Netz wirklich löschen?') + '\n\n' + iface)) return;
+    if (!await appConfirm(iface, T.confirm_delete_tunnel)) return;
     try {
         const res = await api('wg-delete', 'POST', { iface });
         if (res.ok) {
