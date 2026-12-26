@@ -2321,7 +2321,12 @@ def v_f2b_log(args):
     nargs(args, 0)
     try:
         with open(P(F2B_LOG), 'rb') as fh:
-            lines = fh.read().decode('utf-8', 'replace').splitlines()[-80:]
+            # Only the end of the file: the log can be large
+            start = max(0, fh.seek(0, os.SEEK_END) - 256 * 1024)
+            fh.seek(start)
+            if start:
+                fh.readline()
+            lines = fh.read(256 * 1024).decode('utf-8', 'replace').splitlines()[-80:]
     except OSError:
         sys.exit(1)
     sys.stdout.write('\n'.join(lines) + ('\n' if lines else ''))

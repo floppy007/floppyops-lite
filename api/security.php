@@ -40,12 +40,27 @@ function secCreateRule(string $path, array $opts): array {
     return ['ok' => $r['ok'], 'output' => rootHelperText($r)];
 }
 
-// Macros of PVE for services a host typically offers ("proto:port").
+// The TCP/UDP macros of PVE 9 ("proto ports"), from PVE::Firewall::get_macros().
+// Left out: SMB udp 1024:65535, it only means answers from source port 137.
 const SEC_MACROS = [
-    'ssh' => ['tcp:22'], 'http' => ['tcp:80'], 'https' => ['tcp:443'], 'web' => ['tcp:80', 'tcp:443'],
-    'dns' => ['tcp:53', 'udp:53'], 'ntp' => ['udp:123'], 'openvpn' => ['udp:1194'], 'squid' => ['tcp:3128'], 'webcache' => ['tcp:8080'],
-    'smtp' => ['tcp:25'], 'smtps' => ['tcp:465'], 'submission' => ['tcp:587'], 'mail' => ['tcp:25', 'tcp:465', 'tcp:587'],
-    'imap' => ['tcp:143'], 'imaps' => ['tcp:993'], 'pop3' => ['tcp:110'], 'pop3s' => ['tcp:995'],
+    'amanda' => ['udp 10080', 'tcp 10080'], 'auth' => ['tcp 113'], 'bgp' => ['tcp 179'], 'bittorrent' => ['tcp 6881:6889', 'udp 6881'],
+    'bittorrent32' => ['tcp 6881:6999', 'udp 6881'], 'ceph' => ['tcp 6789', 'tcp 3300', 'tcp 6800:7300'],
+    'citrix' => ['tcp 1494', 'udp 1604', 'tcp 2598'], 'cvs' => ['tcp 2401'], 'daap' => ['tcp 3689', 'udp 3689'], 'dcc' => ['tcp 6277'],
+    'dhcpfwd' => ['udp 67:68'], 'dhcpv6' => ['udp 546:547'], 'ipsec' => ['udp 500'], 'ipsecah' => ['udp 500'],
+    'distcc' => ['tcp 3632'], 'dns' => ['udp 53', 'tcp 53'], 'finger' => ['tcp 79'], 'ftp' => ['tcp 21'], 'git' => ['tcp 9418'],
+    'gnunet' => ['tcp 2086', 'udp 2086', 'tcp 1080', 'udp 1080'], 'hkp' => ['tcp 11371'], 'http' => ['tcp 80'], 'https' => ['tcp 443'],
+    'icpv2' => ['udp 3130'], 'icq' => ['tcp 5190'], 'imap' => ['tcp 143'], 'imaps' => ['tcp 993'], 'ipsecnat' => ['udp 500', 'udp 4500'],
+    'irc' => ['tcp 6667'], 'jetdirect' => ['tcp 9100'], 'l2tp' => ['udp 1701'], 'ldap' => ['tcp 389'], 'ldaps' => ['tcp 636'],
+    'mail' => ['tcp 25', 'tcp 465', 'tcp 587'], 'mdns' => ['udp 5353'], 'msnp' => ['tcp 1863'], 'mssql' => ['tcp 1433'], 'munin' => ['tcp 4949'],
+    'mysql' => ['tcp 3306'], 'nntp' => ['tcp 119'], 'nntps' => ['tcp 563'], 'ntp' => ['udp 123'], 'openvpn' => ['udp 1194'],
+    'pca' => ['udp 5632', 'tcp 5631'], 'pmg' => ['tcp 8006'], 'pop3' => ['tcp 110'], 'pop3s' => ['tcp 995'], 'postgresql' => ['tcp 5432'],
+    'pptp' => ['tcp 1723'], 'printer' => ['tcp 515'], 'razor' => ['tcp 2703'], 'rdate' => ['tcp 37'], 'rdp' => ['tcp 3389'], 'rip' => ['udp 520'],
+    'rndc' => ['tcp 953'], 'rsync' => ['tcp 873'], 'sane' => ['tcp 6566'], 'sixxs' => ['tcp 3874', 'udp 3740', 'udp 5072,8374'],
+    'smb' => ['udp 135,445', 'udp 137:139', 'tcp 135,139,445'], 'smbswat' => ['tcp 901'], 'smtp' => ['tcp 25'], 'smtps' => ['tcp 465'],
+    'snmp' => ['udp 161:162', 'tcp 161'], 'spamd' => ['tcp 783'], 'spiceproxy' => ['tcp 3128'], 'squid' => ['tcp 3128'], 'ssh' => ['tcp 22'],
+    'submission' => ['tcp 587'], 'svn' => ['tcp 3690'], 'syslog' => ['udp 514', 'tcp 514'], 'telnet' => ['tcp 23'], 'telnets' => ['tcp 992'],
+    'tftp' => ['udp 69'], 'time' => ['tcp 37'], 'trcrt' => ['udp 33434:33524'], 'vnc' => ['tcp 5900:5999'], 'vncl' => ['tcp 5500'],
+    'web' => ['tcp 80', 'tcp 443'], 'webcache' => ['tcp 8080'], 'webmin' => ['tcp 10000'], 'whois' => ['tcp 43'],
 ];
 
 // Is this an enabled rule for incoming traffic that names $port: as port, list
@@ -53,9 +68,18 @@ const SEC_MACROS = [
 function secRuleCovers(array $r, string $proto, int $port): bool {
     if (($r['type'] ?? '') !== 'in' || empty($r['enable'])) return false;
     $dport = (string)($r['dport'] ?? '');
-    if ($dport === '') return in_array("$proto:$port", SEC_MACROS[strtolower((string)($r['macro'] ?? ''))] ?? [], true);
-    if (!in_array(strtolower((string)($r['proto'] ?? '')), [$proto, ''], true)) return false;
-    foreach (explode(',', $dport) as $part) {
+    if ($dport === '') {
+        foreach (SEC_MACROS[strtolower((string)($r['macro'] ?? ''))] ?? [] as $entry) {
+            [$macroProto, $ports] = explode(' ', $entry);
+            if ($macroProto === $proto && secPortsInclude($ports, $proto, $port)) return true;
+        }
+        return false;
+    }
+    return in_array(strtolower((string)($r['proto'] ?? '')), [$proto, ''], true) && secPortsInclude($dport, $proto, $port);
+}
+
+function secPortsInclude(string $ports, string $proto, int $port): bool {
+    foreach (explode(',', $ports) as $part) {
         $ends = array_map(fn($p) => ctype_digit($p) ? (int)$p : (int)getservbyname($p, $proto), preg_split('/[:]/', trim($part)));
         if ($ends[0] > 0 && $port >= $ends[0] && $port <= end($ends)) return true;
     }

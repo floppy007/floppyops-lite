@@ -179,6 +179,10 @@ $own = [['type' => 'in', 'action' => 'ACCEPT', 'enable' => 1, 'macro' => 'Web', 
     ['type' => 'in', 'action' => 'ACCEPT', 'enable' => 1, 'proto' => 'tcp', 'dport' => '22,8006', 'source' => '10.0.0.0/8']];
 $plan = secFwEnablePlan($tcp, '', [], $own, 8443);
 check($plan['open'] === [], 'Plan: Makro, Liste und Bereich zählen als eigene Regel', $names($plan['open']));
+$macro = fn(string $m) => ['type' => 'in', 'action' => 'ACCEPT', 'enable' => 1, 'macro' => $m, 'source' => '10.0.0.0/8'];
+$plan = secFwEnablePlan("LISTEN 0 1 *:3128 *:*\nLISTEN 0 1 *:6801 *:*\n", "UNCONN 0 0 0.0.0.0:500 0.0.0.0:*\n", [51820],
+    [$macro('SSH'), $macro('PMG'), $macro('SPICEproxy'), $macro('Ceph'), $macro('IPsec'), $macro('SMB')], 8006);
+check($names($plan['open']) === '51820/udp', 'Plan: alle PVE-Makros zählen, auch mit Bereich; SMB gibt WireGuard nicht als geregelt aus', $names($plan['open']));
 check(!secHasAcceptRule([$own[1]], 9000) && !secHasAcceptRule([$own[0]], 443, 'udp'), 'Port außerhalb des Bereichs und anderes Protokoll zählen nicht');
 check(secNodeFirewallOn(['enable' => 1], []) && !secNodeFirewallOn(['enable' => 1], ['enable' => 0]) && !secNodeFirewallOn([], ['enable' => 1]),
     'Node filtert, sobald das Datacenter an ist, außer sie ist ausdrücklich aus');

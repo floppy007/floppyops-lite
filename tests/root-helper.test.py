@@ -1058,6 +1058,9 @@ def t_f2b():
     R.write('/var/log/fail2ban.log', ''.join('line %d\n' % i for i in range(200)))
     rc, out, _ = h('f2b-log')
     ok(rc == 0 and out.splitlines()[0] == 'line 120' and len(out.splitlines()) == 80, 'f2b-log letzte 80 Zeilen')
+    R.write('/var/log/fail2ban.log', ''.join('line %d\n' % i for i in range(100000)))
+    rc, out, _ = h('f2b-log')
+    ok(rc == 0 and out.splitlines() == ['line %d' % i for i in range(99920, 100000)], 'f2b-log: großes Log, nur das Ende')
 
 
 def t_unit(mod):

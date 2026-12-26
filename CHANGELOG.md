@@ -11,7 +11,7 @@ Every page was operated in a real browser against a Proxmox test host, and each 
 - **Locked out?** On the host as root: `pveum user tfa list`, then `pveum user tfa unlock <user>` or `pveum user tfa delete <user>`.
 
 ### Fixed: could lock you out or damage data
-- **Enabling the firewall** opened only 22 and 8006. Now every port in use (panel, nginx, WireGuard, other services) gets an ACCEPT rule first. The dialog lists what is opened, which risky services will be closed, and which guests have their own firewall that takes effect. Ports already named by a rule (port, list, range or macro) keep that rule.
+- **Enabling the firewall** opened only 22 and 8006. Now every port in use (panel, nginx, WireGuard, other services) gets an ACCEPT rule first. The dialog lists what is opened, which risky services will be closed, and which guests have their own firewall that takes effect. Ports already named by a rule (port, list, range or any PVE macro) keep that rule.
 - **Node firewall status:** with the datacenter firewall on, a node counts as protected unless it is switched off explicitly, as in PVE. Before, it was shown as off with an enable button.
 - **"Close" for the panel** inserted fixed networks. Now it uses the address list that was configured before, or asks for one, and refuses a list without your own address. All server blocks of the panel vhost are covered; allow/deny rules of single locations stay.
 - **ZFS rollback** is refused while the guest is running.
